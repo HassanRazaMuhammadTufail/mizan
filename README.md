@@ -48,6 +48,7 @@ Mizan is an attempt at those problems rather than at feature count.
 
 | Area | State |
 |---|---|
+| Decision records (5) | **written** |
 | Domain model + migrations | planned |
 | Ledger: entries, balances, invariants | planned |
 | Transfers with idempotency keys | planned |
@@ -64,7 +65,13 @@ Mizan is an attempt at those problems rather than at feature count.
 ## Decision records
 
 Design reasoning lives in [`docs/adr/`](docs/adr/). These are the point of the
-repository as much as the code is.
+repository as much as the code is — five are written:
+
+- [ADR-001 — Double-entry ledger with immutable entries](docs/adr/001-double-entry-ledger.md)
+- [ADR-002 — Idempotency for money movement](docs/adr/002-idempotency.md)
+- [ADR-003 — Outbox pattern over two-phase commit](docs/adr/003-outbox-over-2pc.md)
+- [ADR-004 — RTO/RPO, disaster recovery and UAE data residency](docs/adr/004-rto-rpo-data-residency.md)
+- [ADR-005 — Why not blockchain](docs/adr/005-why-not-blockchain.md)
 
 ## Not doing
 
