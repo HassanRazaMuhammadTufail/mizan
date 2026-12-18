@@ -68,12 +68,14 @@ balance matches its entries, nothing is posted twice, every event is delivered.
 | Idempotency across the payments → ledger boundary | planned |
 | Outbox → Kafka | planned |
 | Proof harness (concurrency, retries, crash recovery) | planned |
+| Hot internal accounts: batched balance updates ([ADR-006](docs/adr/006-hot-accounts.md)) | planned |
 | AML rules engine | planned |
 | AI alert triage agent | planned |
 | Analyst console (TypeScript) | planned |
 | Kong gateway | planned |
 | Reconciliation against rail settlement files | planned |
 | Product engine: savings with daily interest, Murabaha financing | planned |
+| Hot customer accounts (e.g. a large merchant): batching windows or sub-accounts | later |
 | Open finance consent API | later |
 | ClickHouse reporting | later |
 | Terraform (AWS UAE, multi-AZ) | later |
@@ -81,14 +83,16 @@ balance matches its entries, nothing is posted twice, every event is delivered.
 ## Decision records
 
 Design reasoning lives in [`docs/adr/`](docs/adr/). These are the point of the
-repository as much as the code is. Five are written, and all five are
-**proposed**: they are being reviewed before any code is built against them.
+repository as much as the code is. Six are written. ADR-006 is **accepted**;
+ADRs 001–005 are **proposed** and being revised before any code is built
+against them.
 
 - [ADR-001 — Double-entry ledger with immutable entries](docs/adr/001-double-entry-ledger.md)
 - [ADR-002 — Idempotency for money movement](docs/adr/002-idempotency.md)
 - [ADR-003 — Outbox pattern over two-phase commit](docs/adr/003-outbox-over-2pc.md)
 - [ADR-004 — RTO/RPO, disaster recovery and UAE data residency](docs/adr/004-rto-rpo-data-residency.md)
 - [ADR-005 — Why not blockchain](docs/adr/005-why-not-blockchain.md)
+- [ADR-006 — Hot accounts: batched balance updates for internal accounts](docs/adr/006-hot-accounts.md)
 
 ## Not doing
 
