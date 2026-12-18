@@ -76,6 +76,7 @@ balance matches its entries, nothing is posted twice, every event is delivered.
 | Audit log: append-only, in every service | planned |
 | Proof harness (concurrency, retries, crash recovery) | planned |
 | Customers service: KYC status, tiers and limits, sanctions screening, IBAN validation | planned |
+| Customer data protection: personal data only in the customers service, ID numbers encrypted, masked in logs and events (CBUAE rules; the PDPL excludes bank data they cover) | planned |
 | Payments service: transfers, saga against the mock rail, KYC and limit checks | planned |
 | Mock rail speaking ISO 20022 (pacs.008, pacs.002, camt.053) | planned |
 | Payee sanctions screening before outbound payments | planned |
@@ -83,13 +84,16 @@ balance matches its entries, nothing is posted twice, every event is delivered.
 | Outbox → Kafka | planned |
 | Card authorisations from an ISO 8583-style card network simulator | planned |
 | PCI DSS scope note: no card numbers stored, tokens only | planned |
+| Refunds and chargebacks: disputes with provisional credit, merchant response, final outcome | planned |
 | AML rules engine | planned |
 | AI alert triage agent, measured on a labelled test set | planned |
 | Suspicious transaction reports (STR/SAR), exported in a goAML-style format | planned |
 | Operations console (TypeScript): alerts, approvals, KYC review | planned |
 | Kong gateway | planned |
 | Reconciliation against the rail's camt.053 statements | planned |
+| End of day: business date close, hold expiry, interest accrual, monthly customer statements | planned |
 | Product engine: savings with daily interest, Murabaha financing | planned |
+| Interest and fee conventions: day count, rounding, accrual at higher precision than posting | planned |
 | Hot customer accounts (e.g. a large merchant): batching windows or sub-accounts | later |
 | Open finance consent API | later |
 | ClickHouse reporting | later |
