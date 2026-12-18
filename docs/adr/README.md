@@ -6,7 +6,7 @@ but not yet running, it says so.
 
 | # | Decision | Short version |
 |---|---|---|
-| [001](001-double-entry-ledger.md) | Double-entry ledger with immutable entries | Balances are derived, never mutated. The zero-sum invariant is enforced in the database. |
+| [001](001-double-entry-ledger.md) | Double-entry ledger with immutable entries | Entries are the truth; balances are a cache of them. Debits equal credits per currency, holds are pending transfers, all enforced in the database. |
 | [002](002-idempotency.md) | Idempotency for money movement | Client-supplied keys, claimed by insert-not-check, committed atomically with the ledger entries. |
 | [003](003-outbox-over-2pc.md) | Outbox pattern over two-phase commit | Event and entries commit together in Postgres; a publisher ships to Kafka at-least-once. |
 | [004](004-rto-rpo-data-residency.md) | RTO/RPO, DR and UAE data residency | RPO 0 for the ledger, synchronous replicas across AZs in `me-central-1`. Region loss is a documented gap. |

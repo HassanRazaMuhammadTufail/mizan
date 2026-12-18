@@ -17,7 +17,8 @@ Mizan is an attempt at those problems rather than at feature count.
 ## Design principles
 
 - **Double-entry, always.** Every movement writes a balanced set of entries. Entries
-  are immutable. Balances are derived, never stored as mutable truth.
+  are immutable. Balances are a cache of the entries, always rebuildable and checked
+  against them.
 - **Integer minor units.** Amounts are `int64` fils. No floats, anywhere, ever.
 - **Idempotent by construction.** Every money-moving endpoint takes an idempotency
   key. A replay returns the original result; it does not move money twice.
