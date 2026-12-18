@@ -1,6 +1,6 @@
 # ADR-001 — Double-entry ledger with immutable entries
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** proposed · **Date:** 2026-12-17
 
 ## Context
 

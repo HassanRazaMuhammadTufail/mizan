@@ -1,6 +1,6 @@
 # ADR-003 — Outbox pattern over two-phase commit
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** proposed · **Date:** 2026-12-17
 
 ## Context
 

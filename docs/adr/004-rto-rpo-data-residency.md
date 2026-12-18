@@ -1,11 +1,11 @@
 # ADR-004 — RTO/RPO, disaster recovery and UAE data residency
 
-**Status:** accepted (design) · **Date:** 2026-12-17
+**Status:** proposed (design) · **Date:** 2026-12-17
 
-> **Honesty note.** This records a *design*, not a running deployment. Mizan
-> runs locally under Docker Compose. The Terraform here describes what a real
-> deployment would look like and has been validated with `terraform plan`, not
-> applied — a multi-AZ RDS cluster costs real money and this is a personal
+> **Honesty note.** This records a *design*, not a running deployment. Mizan is
+> meant to run locally under Docker Compose; no cloud infrastructure exists for
+> it. Terraform for the setup below is planned but not written, and nothing has
+> been deployed — a multi-AZ RDS cluster costs real money and this is a personal
 > project. Where something is unproven, this document says so.
 
 ## Context

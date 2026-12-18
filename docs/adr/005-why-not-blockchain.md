@@ -1,6 +1,6 @@
 # ADR-005 — Why not blockchain
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** proposed · **Date:** 2026-12-17
 
 ## Context
 

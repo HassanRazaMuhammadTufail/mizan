@@ -24,39 +24,55 @@ Mizan is an attempt at those problems rather than at feature count.
 - **Events leave the database transactionally.** Outbox pattern, not dual writes.
 - **Humans approve consequential things.** The AML agent drafts; a person decides.
 
-## Architecture
+## Architecture (planned)
+
+Three Go services, a simulated payment rail, and a TypeScript console for AML
+analysts. Nothing below is built yet; see [Status](#status).
 
 ```
-                  ┌──────────────┐
-   HTTP (TS API) →│ payments svc │→ saga orchestration
-                  └──────┬───────┘
-                         │
-                  ┌──────▼───────┐
-                  │  ledger svc  │  double-entry, immutable entries
-                  └──────┬───────┘
-                         │ outbox
-                  ┌──────▼───────┐
-                  │    Kafka     │
-                  └──────┬───────┘
-                         │
-                  ┌──────▼───────┐
-                  │   AML svc    │→ rules engine → AI triage agent → human review
-                  └──────────────┘
+                 clients
+                    │
+             ┌──────▼──────┐
+             │    Kong     │  API gateway: routing, API keys, rate limits
+             └──────┬──────┘
+             ┌──────▼──────┐          ┌─────────────┐
+             │  payments   │─────────▶│  mock rail  │  simulated UAE payment rail:
+             │  (Go) saga  │◀─────────│             │  slow, failing, duplicate replies
+             └──────┬──────┘          └─────────────┘
+                    │ idempotent postings
+             ┌──────▼──────┐
+             │   ledger    │  double-entry, append-only entries, holds
+             │    (Go)     │
+             └──────┬──────┘
+                    │ transactional outbox
+             ┌──────▼──────┐
+             │    Kafka    │
+             └──────┬──────┘
+             ┌──────▼──────┐          ┌──────────────────┐
+             │ AML + agent │─────────▶│ analyst console  │  TypeScript;
+             │    (Go)     │          │                  │  a person decides
+             └─────────────┘          └──────────────────┘
 ```
+
+A **proof harness** runs concurrent transfers, retries, and crashes against the
+whole stack, then checks the invariants: every transaction sums to zero, every
+balance matches its entries, nothing is posted twice, every event is delivered.
 
 ## Status
 
 | Area | State |
 |---|---|
-| Decision records (5) | **written** |
-| Domain model + migrations | planned |
-| Ledger: entries, balances, invariants | planned |
-| Transfers with idempotency keys | planned |
-| Holds and capture | planned |
+| Decision records (5) | **written, under review** |
+| Ledger service: accounts, entries, balances, holds | planned |
+| Payments service: transfers, saga against the mock rail | planned |
+| Idempotency across the payments → ledger boundary | planned |
 | Outbox → Kafka | planned |
-| Audit log | planned |
+| Proof harness (concurrency, retries, crash recovery) | planned |
 | AML rules engine | planned |
 | AI alert triage agent | planned |
+| Analyst console (TypeScript) | planned |
+| Kong gateway | planned |
+| Reconciliation against rail settlement files | planned |
 | Open finance consent API | later |
 | Product engine (configurable account rules) | later |
 | ClickHouse reporting | later |
@@ -65,7 +81,8 @@ Mizan is an attempt at those problems rather than at feature count.
 ## Decision records
 
 Design reasoning lives in [`docs/adr/`](docs/adr/). These are the point of the
-repository as much as the code is — five are written:
+repository as much as the code is. Five are written, and all five are
+**proposed**: they are being reviewed before any code is built against them.
 
 - [ADR-001 — Double-entry ledger with immutable entries](docs/adr/001-double-entry-ledger.md)
 - [ADR-002 — Idempotency for money movement](docs/adr/002-idempotency.md)
@@ -84,11 +101,7 @@ behaviour such as interest and fees configured as code — and integrates nothin
 
 ## Running it
 
-```bash
-docker compose up -d     # postgres + kafka
-make migrate
-make test
-```
+Nothing runs yet. This section will list the real commands once they work.
 
 ## Licence
 

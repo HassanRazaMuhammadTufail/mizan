@@ -1,6 +1,6 @@
 # ADR-002 — Idempotency for money movement
 
-**Status:** accepted · **Date:** 2026-12-17
+**Status:** proposed · **Date:** 2026-12-17
 
 ## Context
 
