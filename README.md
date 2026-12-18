@@ -27,6 +27,9 @@ Mizan is an attempt at those problems rather than at feature count.
   key. A replay returns the original result; it does not move money twice.
 - **Events leave the database transactionally.** Outbox pattern, not dual writes.
 - **Humans approve consequential things.** The AML agent drafts; a person decides.
+- **Security from the first commit, not a final phase.** Each phase ships with its own
+  controls, checked against a written threat model. What a local project cannot prove
+  (a real HSM, penetration testing, certification) is stated, not implied.
 
 ## Architecture (planned)
 
@@ -70,7 +73,14 @@ balance matches its entries, nothing is posted twice, every event is delivered.
 | Area | State |
 |---|---|
 | Decision records (6) | **written**; ADR-006 accepted, 001–005 under review |
-| Ledger schema | **drafted and tested in Postgres**, under review ([design](docs/design/ledger-schema.md)) |
+| Ledger schema | **drafted and tested in Postgres**; v2 being written against the full requirements ([design](docs/design/ledger-schema.md)) |
+| Threat model and security baseline (ADR-007) | planned, before any service code |
+| CI security checks: secret scanning, gosec, govulncheck, container image scanning, pinned dependencies | planned, from the first service commit |
+| Separate database roles per service: owner/migrations, runtime, read-only reporting; no superuser | planned |
+| Encryption in transit everywhere: TLS to Postgres and Kafka, mutual TLS between services | planned |
+| Service identity and per-call authorisation on gRPC (e.g. only payments may post to the ledger) | planned |
+| Secrets kept out of the repo and compose files; secrets-manager pattern | planned |
+| Envelope encryption of ID numbers; a local key service stands in for an HSM or cloud KMS (design only) | planned |
 | Ledger service: accounts, entries, balances, holds | planned |
 | Hot internal accounts: batched balance updates ([ADR-006](docs/adr/006-hot-accounts.md)) | planned |
 | Audit log: append-only, in every service | planned |
@@ -87,9 +97,10 @@ balance matches its entries, nothing is posted twice, every event is delivered.
 | Refunds and chargebacks: disputes with provisional credit, merchant response, final outcome | planned |
 | AML rules engine | planned |
 | AI alert triage agent, measured on a labelled test set | planned |
+| Prompt-injection defences for the agent: read-only tools, output only to a person, tests with malicious payee names and references | planned |
 | Suspicious transaction reports (STR/SAR), exported in a goAML-style format | planned |
 | Operations console (TypeScript): alerts, approvals, KYC review | planned |
-| Kong gateway | planned |
+| Kong gateway: client authentication, rate limits, request validation, no internal errors leaked | planned |
 | Reconciliation against the rail's camt.053 statements | planned |
 | End of day: business date close, hold expiry, interest accrual, monthly customer statements | planned |
 | Product engine: savings with daily interest, Murabaha financing | planned |
