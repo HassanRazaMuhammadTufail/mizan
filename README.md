@@ -19,7 +19,10 @@ Mizan is an attempt at those problems rather than at feature count.
 - **Double-entry, always.** Every movement writes a balanced set of entries. Entries
   are immutable. Balances are a cache of the entries, always rebuildable and checked
   against them.
-- **Integer minor units.** Amounts are `int64` fils. No floats, anywhere, ever.
+- **Integer minor units.** Amounts are `int64` in the currency's minor unit (fils for
+  AED), with currencies and their minor units from ISO 4217. No floats, anywhere, ever.
+- **Compliance in the flow, not beside it.** KYC status and sanctions screening gate
+  payments; large payments and account changes need a second person to approve.
 - **Idempotent by construction.** Every money-moving endpoint takes an idempotency
   key. A replay returns the original result; it does not move money twice.
 - **Events leave the database transactionally.** Outbox pattern, not dual writes.
@@ -27,33 +30,36 @@ Mizan is an attempt at those problems rather than at feature count.
 
 ## Architecture (planned)
 
-Three Go services, a simulated payment rail, and a TypeScript console for AML
-analysts. Nothing below is built yet; see [Status](#status).
+Five Go services, a simulated payment rail and card network, and a TypeScript
+operations console. Nothing below is built yet; see [Status](#status).
 
 ```
-                 clients
-                    │
-             ┌──────▼──────┐
-             │    Kong     │  API gateway: routing, API keys, rate limits
-             └──────┬──────┘
-             ┌──────▼──────┐          ┌─────────────┐
-             │  payments   │─────────▶│  mock rail  │  simulated UAE payment rail:
-             │  (Go) saga  │◀─────────│             │  slow, failing, duplicate replies
-             └──────┬──────┘          └─────────────┘
-                    │ idempotent postings
-             ┌──────▼──────┐
-             │   ledger    │  double-entry, append-only entries, holds
-             │    (Go)     │
-             └──────┬──────┘
-                    │ transactional outbox
-             ┌──────▼──────┐
-             │    Kafka    │
-             └──────┬──────┘
-             ┌──────▼──────┐          ┌──────────────────┐
-             │ AML + agent │─────────▶│ analyst console  │  TypeScript;
-             │    (Go)     │          │                  │  a person decides
-             └─────────────┘          └──────────────────┘
+                       clients
+                          │
+                   ┌──────▼──────┐
+                   │    Kong     │  API gateway: routing, API keys, rate limits
+                   └──────┬──────┘
+ ┌─────────────┐   ┌──────▼──────┐          ┌──────────────────┐
+ │  customers  │◀──│  payments   │─────────▶│  mock rail       │  ISO 20022 (pacs.008 / pacs.002,
+ │    (Go)     │   │  (Go) saga  │◀─────────│  + card network  │  camt.053); ISO 8583 card auths
+ │ KYC, sanc-  │   └──────┬──────┘          └──────────────────┘
+ │ tions, IBAN │          │ idempotent postings (gRPC)
+ └─────────────┘   ┌──────▼──────┐          ┌──────────────────┐
+                   │   ledger    │◀─────────│  product engine  │  savings interest,
+                   │    (Go)     │          │      (Go)        │  Murabaha financing
+                   └──────┬──────┘          └──────────────────┘
+                          │ transactional outbox (every service)
+                   ┌──────▼──────┐
+                   │    Kafka    │
+                   └──────┬──────┘
+                   ┌──────▼──────┐          ┌──────────────────┐
+                   │ AML + agent │─────────▶│ operations       │  TypeScript: alerts and
+                   │    (Go)     │          │ console          │  STRs, approvals, KYC review
+                   └─────────────┘          └──────────────────┘
 ```
+
+Each service owns its Postgres database, keeps an append-only audit log, and
+talks to the others over gRPC or Kafka events.
 
 A **proof harness** runs concurrent transfers, retries, and crashes against the
 whole stack, then checks the invariants: every transaction sums to zero, every
@@ -63,18 +69,26 @@ balance matches its entries, nothing is posted twice, every event is delivered.
 
 | Area | State |
 |---|---|
-| Decision records (5) | **written, under review** |
+| Decision records (6) | **written**; ADR-006 accepted, 001–005 under review |
+| Ledger schema | **drafted and tested in Postgres**, under review ([design](docs/design/ledger-schema.md)) |
 | Ledger service: accounts, entries, balances, holds | planned |
-| Payments service: transfers, saga against the mock rail | planned |
-| Idempotency across the payments → ledger boundary | planned |
-| Outbox → Kafka | planned |
-| Proof harness (concurrency, retries, crash recovery) | planned |
 | Hot internal accounts: batched balance updates ([ADR-006](docs/adr/006-hot-accounts.md)) | planned |
+| Audit log: append-only, in every service | planned |
+| Proof harness (concurrency, retries, crash recovery) | planned |
+| Customers service: KYC status, tiers and limits, sanctions screening, IBAN validation | planned |
+| Payments service: transfers, saga against the mock rail, KYC and limit checks | planned |
+| Mock rail speaking ISO 20022 (pacs.008, pacs.002, camt.053) | planned |
+| Payee sanctions screening before outbound payments | planned |
+| Maker-checker approval for large payments and account changes | planned |
+| Outbox → Kafka | planned |
+| Card authorisations from an ISO 8583-style card network simulator | planned |
+| PCI DSS scope note: no card numbers stored, tokens only | planned |
 | AML rules engine | planned |
-| AI alert triage agent | planned |
-| Analyst console (TypeScript) | planned |
+| AI alert triage agent, measured on a labelled test set | planned |
+| Suspicious transaction reports (STR/SAR), exported in a goAML-style format | planned |
+| Operations console (TypeScript): alerts, approvals, KYC review | planned |
 | Kong gateway | planned |
-| Reconciliation against rail settlement files | planned |
+| Reconciliation against the rail's camt.053 statements | planned |
 | Product engine: savings with daily interest, Murabaha financing | planned |
 | Hot customer accounts (e.g. a large merchant): batching windows or sub-accounts | later |
 | Open finance consent API | later |
