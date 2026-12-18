@@ -1,6 +1,6 @@
 # ADR-005 — Why not blockchain
 
-**Status:** proposed · **Date:** 2026-12-17
+**Status:** proposed (revised) · **Date:** 2026-12-17 · Revised 2026-12-19
 
 ## Context
 
@@ -37,15 +37,25 @@ elsewhere:**
 |---|---|---|
 | Immutable history | Consensus | Append-only table, revoked `UPDATE`/`DELETE` grants |
 | Auditability | Public chain | Audit log + PITR + derived balances |
-| Tamper evidence | Hash chain | Hash chain over entries (**no consensus needed**) |
+| Tamper evidence | Hash chain | A chained digest of each closed business day, signed with a key outside the database, and a hash-chained audit log (**no consensus needed**) |
 | No single point of failure | Replication across untrusted nodes | Synchronous replicas across AZs ([ADR-004](004-rto-rpo-data-residency.md)) |
 
 Tamper evidence is the interesting row. If the requirement is *detect
-unauthorised modification*, a hash chain gives you that on its own — each entry
-carries the hash of its predecessor, so altering a historical row invalidates
-every hash after it. That is a hundred lines of code, not a consensus protocol.
+unauthorised modification*, a hash chain gives you that on its own: altering a
+historical row invalidates every hash after it. Mizan does not chain every
+entry, because one chain over every posting would make every posting wait for
+the previous one. Instead, when a business day closes (after which nothing can
+post into it), the ledger writes one digest of that day's transactions and
+entries, chained to the previous day's. The audit log, which is low volume, is
+chained row by row. A chain stored only in the database it protects could be
+rewritten by its owner, so each day's digest is signed with a key the database
+cannot reach. That is a few hundred lines of code, not a consensus protocol.
 Consensus is only required when you cannot trust the operator, and in a
 licensed bank, trusting the operator is the regulatory model.
+
+The seals and the audit chain are in the [ledger schema](../design/ledger-schema.md)
+and tested, including detection of a tampered row. Signing the seals is not
+built yet.
 
 **What blockchain would actively cost:**
 
@@ -83,8 +93,10 @@ privacy, clean regulatory fit.
 grants, append-only enforcement, audit logging, verified restores — rather than
 on cryptographic consensus. A sufficiently privileged insider with direct
 database access is a threat the architecture does not eliminate. It is
-mitigated by maker-checker on privileged operations, separation of duties, and
-the hash chain making tampering *detectable* even when it is not *impossible*.
+mitigated by maker-checker on privileged operations (in the ledger schema for
+account changes; for manual postings with the operations console), separation
+of duties, and the signed seals making tampering *detectable* even when it is
+not *impossible*.
 That is a real residual risk and it is named here rather than waved away.
 
 **Bad.** It is not fashionable, and "we evaluated blockchain and chose not to"

@@ -1,6 +1,6 @@
 # Mizan
 
-A core banking platform in Go: double-entry ledger, payments, AML monitoring.
+A core banking platform in Go: double-entry ledger, payments, compliance, AML monitoring.
 
 **Status: in progress.** Started December 2026. This README describes what is built
 and what is planned — the distinction is kept honest on purpose.
@@ -21,34 +21,40 @@ Mizan is an attempt at those problems rather than at feature count.
   against them.
 - **Integer minor units.** Amounts are `int64` in the currency's minor unit (fils for
   AED), with currencies and their minor units from ISO 4217. No floats, anywhere, ever.
-- **Compliance in the flow, not beside it.** KYC status and sanctions screening gate
-  payments; large payments and account changes need a second person to approve.
+- **Compliance in the flow, not beside it.** KYC status, limits and sanctions screening
+  gate every payment. A sanctions match freezes the account at once. Staff actions
+  (lifting a freeze, changing a limit, manual postings, filing a report) need a second
+  person: maker-checker.
 - **Idempotent by construction.** Every money-moving endpoint takes an idempotency
   key. A replay returns the original result; it does not move money twice.
 - **Events leave the database transactionally.** Outbox pattern, not dual writes.
 - **Humans approve consequential things.** The AML agent drafts; a person decides.
 - **Security from the first commit, not a final phase.** Each phase ships with its own
-  controls, checked against a written threat model. What a local project cannot prove
-  (a real HSM, penetration testing, certification) is stated, not implied.
+  controls, checked against a written threat model ([ADR-007](docs/adr/007-security-baseline.md)).
+  What a local project cannot prove (a real HSM, penetration testing, certification)
+  is stated, not implied.
+- **Claims are tested.** The proof harness ([ADR-008](docs/adr/008-proof-harness.md))
+  checks invariants from outside the system and must fail when a safeguard is removed.
 
 ## Architecture (planned)
 
-Five Go services, a simulated payment rail and card network, and a TypeScript
-operations console. Nothing below is built yet; see [Status](#status).
+Five Go services, one simulator binary (a UAE payment rail and a card network), and a
+TypeScript operations console. Only the ledger schema exists so far; see [Status](#status).
 
 ```
                        clients
                           │
                    ┌──────▼──────┐
-                   │    Kong     │  API gateway: routing, API keys, rate limits
+                   │    Kong     │  API gateway: client auth (JWT), rate limits, validation
                    └──────┬──────┘
  ┌─────────────┐   ┌──────▼──────┐          ┌──────────────────┐
- │  customers  │◀──│  payments   │─────────▶│  mock rail       │  ISO 20022 (pacs.008 / pacs.002,
- │    (Go)     │   │  (Go) saga  │◀─────────│  + card network  │  camt.053); ISO 8583 card auths
- │ KYC, sanc-  │   └──────┬──────┘          └──────────────────┘
- │ tions, IBAN │          │ idempotent postings (gRPC)
- └─────────────┘   ┌──────▼──────┐          ┌──────────────────┐
-                   │   ledger    │◀─────────│  product engine  │  savings interest,
+ │  customers  │◀──│  payments   │─────────▶│  simulators      │  rail: ISO 20022 (pacs.008,
+ │    (Go)     │   │  (Go) saga, │◀─────────│  rail + cards    │  pacs.002, pacs.004, camt.053)
+ │ KYC, sanc-  │   │  fraud rules│          └──────────────────┘  cards: ISO 8583-style auths
+ │ tions, IBAN │   └──────┬──────┘
+ └─────────────┘          │ idempotent postings (gRPC, mTLS)
+                   ┌──────▼──────┐          ┌──────────────────┐
+                   │   ledger    │◀─────────│  product engine  │  Wakala savings profit,
                    │    (Go)     │          │      (Go)        │  Murabaha financing
                    └──────┬──────┘          └──────────────────┘
                           │ transactional outbox (every service)
@@ -57,65 +63,56 @@ operations console. Nothing below is built yet; see [Status](#status).
                    └──────┬──────┘
                    ┌──────▼──────┐          ┌──────────────────┐
                    │ AML + agent │─────────▶│ operations       │  TypeScript: alerts and
-                   │    (Go)     │          │ console          │  STRs, approvals, KYC review
+                   │ (Go, worker)│          │ console          │  STRs, approvals
                    └─────────────┘          └──────────────────┘
 ```
 
-Each service owns its Postgres database, keeps an append-only audit log, and
-talks to the others over gRPC or Kafka events.
+Each service owns its Postgres database (one server locally, one database and role set
+per service), keeps an append-only audit log, and talks to the others over gRPC with
+mutual TLS or over Kafka events. Mizan models one Islamic digital bank: savings are a
+Wakala deposit with an expected profit rate, and financing is Murabaha.
 
 A **proof harness** runs concurrent transfers, retries, and crashes against the
-whole stack, then checks the invariants: every transaction sums to zero, every
-balance matches its entries, nothing is posted twice, every event is delivered.
+whole stack, then checks the invariants from its own record of what it sent: every
+transaction sums to zero, every balance matches its entries, nothing is posted twice,
+every event is delivered ([ADR-008](docs/adr/008-proof-harness.md)).
 
 ## Status
 
-| Area | State |
+**Before code**
+
+| Item | State |
 |---|---|
-| Decision records (6) | **written**; ADR-006 accepted, 001–005 under review |
-| Ledger schema | **drafted and tested in Postgres**; v2 being written against the full requirements ([design](docs/design/ledger-schema.md)) |
-| Threat model and security baseline (ADR-007) | planned, before any service code |
-| CI security checks: secret scanning, gosec, govulncheck, container image scanning, pinned dependencies | planned, from the first service commit |
-| Separate database roles per service: owner/migrations, runtime, read-only reporting; no superuser | planned |
-| Encryption in transit everywhere: TLS to Postgres and Kafka, mutual TLS between services | planned |
-| Service identity and per-call authorisation on gRPC (e.g. only payments may post to the ledger) | planned |
-| Secrets kept out of the repo and compose files; secrets-manager pattern | planned |
-| Envelope encryption of ID numbers; a local key service stands in for an HSM or cloud KMS (design only) | planned |
-| Ledger service: accounts, entries, balances, holds | planned |
-| Hot internal accounts: batched balance updates ([ADR-006](docs/adr/006-hot-accounts.md)) | planned |
-| Audit log: append-only, in every service | planned |
-| Proof harness (concurrency, retries, crash recovery) | planned |
-| Customers service: KYC status, tiers and limits, sanctions screening, IBAN validation | planned |
-| Customer data protection: personal data only in the customers service, ID numbers encrypted, masked in logs and events (CBUAE rules; the PDPL excludes bank data they cover) | planned |
-| Payments service: transfers, saga against the mock rail, KYC and limit checks | planned |
-| Mock rail speaking ISO 20022 (pacs.008, pacs.002, camt.053) | planned |
-| Payee sanctions screening before outbound payments | planned |
-| Maker-checker approval for large payments and account changes | planned |
-| Outbox → Kafka | planned |
-| Card authorisations from an ISO 8583-style card network simulator | planned |
-| PCI DSS scope note: no card numbers stored, tokens only | planned |
-| Refunds and chargebacks: disputes with provisional credit, merchant response, final outcome | planned |
-| AML rules engine | planned |
-| AI alert triage agent, measured on a labelled test set | planned |
-| Prompt-injection defences for the agent: read-only tools, output only to a person, tests with malicious payee names and references | planned |
-| Suspicious transaction reports (STR/SAR), exported in a goAML-style format | planned |
-| Operations console (TypeScript): alerts, approvals, KYC review | planned |
-| Kong gateway: client authentication, rate limits, request validation, no internal errors leaked | planned |
-| Reconciliation against the rail's camt.053 statements | planned |
-| End of day: business date close, hold expiry, interest accrual, monthly customer statements | planned |
-| Product engine: savings with daily interest, Murabaha financing | planned |
-| Interest and fee conventions: day count, rounding, accrual at higher precision than posting | planned |
-| Hot customer accounts (e.g. a large merchant): batching windows or sub-accounts | later |
-| Open finance consent API | later |
-| ClickHouse reporting | later |
-| Terraform (AWS UAE, multi-AZ) | later |
+| Decision records (8) | **written**; ADR-006 accepted, the others proposed and under review |
+| Ledger schema v2, from 24 written requirements | **written and tested in Postgres 17**: 94 rule checks, a negative control, a 20,000-request concurrency test ([design](docs/design/ledger-schema.md)); waiting for approval |
+| Threat model and security baseline | **written** ([ADR-007](docs/adr/007-security-baseline.md)), design |
+| Proof harness design | **written** ([ADR-008](docs/adr/008-proof-harness.md)), nothing built |
+| Repo foundations: one Go module, protobuf contracts, migrations, CI with security checks | planned |
+
+**Phases**, each finished and shown working before the next. Everything below is planned.
+
+| Phase | Scope |
+|---|---|
+| 1. Ledger | gRPC service on the v2 schema; hot accounts; audit log; seal signing; separate database roles; TLS to Postgres; secrets out of the repo; CI security checks; proof harness v1 |
+| 2. Customers | KYC status, tiers and limits; sanctions and PEP screening; IBAN validation; Emirates ID numbers envelope-encrypted; personal data only here, masked in logs and events |
+| 3. Payments and rail | Saga to the rail over ISO 20022 (pacs.008, pacs.002, pacs.004 returns); payees; KYC, limit and payee screening checks; fraud rules (new-payee cap, velocity, step-up); mTLS and per-call authorisation; daily reconciliation against camt.053 |
+| 4. Outbox and Kafka | Every service publishes through its outbox; one publisher at a time; TLS and per-service topic permissions; traces across services |
+| 5. AML and the AI agent | Rules on the event stream, one alert per pattern; agent drafts STR/SAR reports for the compliance officer, in a goAML-style format; read-only, measured on a labelled set, tested against prompt injection; synthetic data only |
+| 6. Console and Kong | Alerts, report approval, maker-checker approvals; Kong client auth, rate limits, validation, no internal errors leaked |
+| 7. Cards | ISO 8583-style authorisations as holds, captures, refunds, chargebacks; PCI DSS scope reduced by holding tokens only |
+| 8. End of day | Business date close, expired holds, monthly customer statements, reconciliation breaks to suspense |
+| 9. Product engine | Wakala savings with daily profit accrual; Murabaha financing; written day-count and rounding rules |
+
+**Later:** goAML freeze and partial-match reports (FFR, PNMR); re-screening customers
+when sanctions lists change; device binding and account-takeover controls; SLOs; a local
+backup-and-restore drill; hot customer accounts (e.g. a large merchant); open finance;
+ClickHouse reporting; Terraform validated in CI (design only, not applied).
 
 ## Decision records
 
 Design reasoning lives in [`docs/adr/`](docs/adr/). These are the point of the
-repository as much as the code is. Six are written. ADR-006 is **accepted**;
-ADRs 001–005 are **proposed** and being revised before any code is built
-against them.
+repository as much as the code is. Eight are written. ADR-006 is **accepted**; the
+others are **proposed** and under review before code is built against them.
 
 - [ADR-001 — Double-entry ledger with immutable entries](docs/adr/001-double-entry-ledger.md)
 - [ADR-002 — Idempotency for money movement](docs/adr/002-idempotency.md)
@@ -123,6 +120,8 @@ against them.
 - [ADR-004 — RTO/RPO, disaster recovery and UAE data residency](docs/adr/004-rto-rpo-data-residency.md)
 - [ADR-005 — Why not blockchain](docs/adr/005-why-not-blockchain.md)
 - [ADR-006 — Hot accounts: batched balance updates for internal accounts](docs/adr/006-hot-accounts.md)
+- [ADR-007 — Security baseline and threat model](docs/adr/007-security-baseline.md)
+- [ADR-008 — The proof harness](docs/adr/008-proof-harness.md)
 
 ## Not doing
 
@@ -135,7 +134,16 @@ behaviour such as interest and fees configured as code — and integrates nothin
 
 ## Running it
 
-Nothing runs yet. This section will list the real commands once they work.
+No service runs yet. The ledger schema's tests run against throwaway Postgres 17
+containers (Docker needed):
+
+```bash
+docs/design/run-schema-tests.sh
+```
+
+```bash
+docs/design/ledger-concurrency-test.sh
+```
 
 ## Licence
 

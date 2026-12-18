@@ -1,6 +1,6 @@
 # ADR-004 — RTO/RPO, disaster recovery and UAE data residency
 
-**Status:** proposed (design) · **Date:** 2026-12-17
+**Status:** proposed (design, revised) · **Date:** 2026-12-17 · Revised 2026-12-19
 
 > **Honesty note.** This records a *design*, not a running deployment. Mizan is
 > meant to run locally under Docker Compose; no cloud infrastructure exists for
@@ -19,10 +19,21 @@ discovered during an incident:
 
 They are not aspirations. They are the budget that dictates the architecture.
 
-A UAE deployment adds a hard constraint on top: CBUAE regulation requires
-customer financial data to stay inside the country. That removes cross-region
-replication to Ireland or Frankfurt — the usual cheap answer to DR — from the
-table entirely. The design has to achieve durability **within `me-central-1`**.
+A UAE deployment adds a constraint on top. Bank customer data falls under the
+CBUAE's banking secrecy rules (the general data protection law, the PDPL,
+excludes bank data that other legislation covers), and practitioner guides
+describe the 2025 Central Bank law as allowing confidential customer data
+outside the UAE only with CBUAE approval and the customer's written consent.
+Hosting on a cloud provider is also a material outsourcing that the CBUAE must
+be told about or approve. The exact instruments still need citing from the
+official texts; until then this design takes the conservative reading:
+**customer data stays in the UAE by default**. That removes cross-region
+replication to Ireland or Frankfurt, the usual cheap answer to DR. The design
+has to achieve durability **within one UAE region**.
+
+**Provider.** AWS `me-central-1` is used in this design because it is the
+provider the author knows best. Azure UAE North, Google Cloud and Oracle's
+UAE regions are equivalent choices; nothing here depends on AWS.
 
 ## Decision
 
@@ -74,6 +85,11 @@ Untested DR is not DR — it is a document. The design calls for:
 - Quarterly failover drill with the RTO measured, not estimated.
 
 **Neither has been run. They are design requirements, not evidence.**
+
+A smaller version can be run locally and is planned: back up the local
+Postgres with WAL archiving to a local object store (MinIO), restore to a
+point in time into a fresh container, and run `verify_ledger()` and the proof
+harness's checks on the restored copy.
 
 ## Alternatives considered
 

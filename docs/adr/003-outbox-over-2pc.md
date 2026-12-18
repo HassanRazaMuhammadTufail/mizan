@@ -1,6 +1,6 @@
 # ADR-003 — Outbox pattern over two-phase commit
 
-**Status:** proposed · **Date:** 2026-12-17
+**Status:** proposed (revised) · **Date:** 2026-12-17 · Revised 2026-12-19
 
 ## Context
 
@@ -30,10 +30,13 @@ transaction as the ledger entries:
 
 ```sql
 CREATE TABLE outbox (
-  id            BIGSERIAL PRIMARY KEY,
-  aggregate_id  UUID        NOT NULL,
+  id            BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  event_id      UUID        NOT NULL UNIQUE,   -- consumers deduplicate on this
+  topic         TEXT        NOT NULL,
+  aggregate_id  UUID        NOT NULL,          -- also the Kafka message key
   event_type    TEXT        NOT NULL,
-  payload       JSONB       NOT NULL,
+  payload       JSONB       NOT NULL,          -- ids only, no personal data
+  headers       JSONB       NOT NULL DEFAULT '{}',  -- traceparent, schema version
   created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
   published_at  TIMESTAMPTZ
 );
@@ -46,9 +49,11 @@ BEGIN;
 COMMIT;                            ← one atomic unit, no window
 ```
 
-A separate publisher process reads unpublished rows in `id` order, publishes to
-Kafka, and marks them published. If it crashes mid-flight it republishes on
-restart.
+A separate publisher reads unpublished rows, publishes each to Kafka keyed by
+`aggregate_id`, and marks them published. If it crashes mid-flight it
+republishes on restart. **Only one publisher is active at a time**: it holds a
+Postgres advisory lock as a lease, and a standby takes over when the lease is
+released or its session dies.
 
 **Consumers must therefore be idempotent**, because this guarantees *at least
 once*, never *exactly once*. Exactly-once delivery across a process boundary
@@ -88,8 +93,17 @@ a guarantee — it is an apology.
 ## Consequences
 
 **Good.** No lost events and no phantom events, under any crash. The event
-schema is explicit and decoupled from table layout. Ordering per aggregate is
-preserved by reading in `id` order.
+schema is explicit and decoupled from table layout. Trace context travels in
+the headers, so one trace follows a payment from the API through Kafka to AML.
+
+**Ordering, stated precisely.** Transactions commit out of `id` order, so `id`
+order is not commit order across the table. What consumers need is order per
+aggregate (per account or payment). Writes to one aggregate are serialised by
+its row lock and the outbox row is written after the lock is taken, so one
+aggregate's events are committed in order; one publisher sends them in order
+to one Kafka partition (same key). Consumers still check the aggregate's
+version and ignore anything older than what they have seen, so a republished
+or late event cannot move them backwards.
 
 **Bad.** Added latency — events appear downstream after the publisher polls,
 not at commit. Polling every 100ms bounds this acceptably for AML and
@@ -97,10 +111,11 @@ reporting. Anything needing true real-time delivery would need a different
 mechanism, and nothing in scope does.
 
 **Bad.** The outbox table is write-heavy and needs reaping; published rows are
-deleted after 7 days.
+deleted after 7 days. The database refuses to delete an unpublished row.
 
-**Bad.** The publisher is a single point of failure for event flow. It runs
-with multiple replicas using `SELECT ... FOR UPDATE SKIP LOCKED` so replicas do
-not duplicate work, while accepting that `SKIP LOCKED` relaxes strict global
-ordering. Per-aggregate ordering, which is what consumers actually depend on,
-is preserved by partitioning on `aggregate_id`.
+**Bad.** One active publisher limits throughput and is a single point of
+failure for event flow until the standby takes the lease. An earlier draft
+ran several replicas with `SKIP LOCKED`; that was wrong, because two replicas
+can send one aggregate's events in either order. If one publisher ever becomes
+the bottleneck, the fix is to split the outbox by aggregate hash, one lease
+per slice, not to let replicas race.

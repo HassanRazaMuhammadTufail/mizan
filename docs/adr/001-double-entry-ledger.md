@@ -27,9 +27,11 @@ permanent and silent.
 
 ### Entries
 
-- `ledger_transactions`: one row per business event: its kind, idempotency
-  key, reference, effective date and posting time.
-- `ledger_entries`: two or more rows per transaction. Each is a positive amount
+- `ledger.transactions`: one row per business event: its kind, transaction
+  code, idempotency key, statement fields, the business date, the posting
+  time and who initiated it. The database sets the dates and the identity;
+  the caller cannot.
+- `ledger.entries`: two or more rows per transaction. Each is a positive amount
   in minor units on one side, debit or credit, against one account.
 - **Append-only.** The service's database role has no `UPDATE` or `DELETE`
   rights on either table, and triggers reject `UPDATE`, `DELETE` and
@@ -138,8 +140,10 @@ entries. Mitigated by updating it only through database functions, and by
 
 **Bad.** The table owner can still disable triggers. The append-only rule
 protects against the service and against mistakes, not against a database
-superuser. Separation of duties and audit logging cover that, as
-[ADR-005](005-why-not-blockchain.md) discusses.
+superuser. Signed, chained seals of each closed day make such an edit
+detectable, as [ADR-005](005-why-not-blockchain.md) discusses; separation of
+duties keeps owner rights away from any running service.
 
 **Bad.** Storage grows without bound. Partitioning entries by month is the
-planned answer, and is not designed yet.
+planned answer; the entries' key already includes the business date so it can
+be added without changing the key.
