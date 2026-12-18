@@ -73,8 +73,8 @@ balance matches its entries, nothing is posted twice, every event is delivered.
 | Analyst console (TypeScript) | planned |
 | Kong gateway | planned |
 | Reconciliation against rail settlement files | planned |
+| Product engine: savings with daily interest, Murabaha financing | planned |
 | Open finance consent API | later |
-| Product engine (configurable account rules) | later |
 | ClickHouse reporting | later |
 | Terraform (AWS UAE, multi-AZ) | later |
 
