@@ -1,3 +1,14 @@
-mizan
+# Secrets and local config: never committed
+.secrets/
 *.env
+.env*
+
+# Build and test output
+/bin/
+*.out
+coverage.*
+
+# OS and editors
 .DS_Store
+.idea/
+.vscode/

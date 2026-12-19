@@ -23,7 +23,7 @@ psql_su()  { docker exec -i "$C" psql -U postgres -v ON_ERROR_STOP=1 -qtA "$@"; 
 psql_svc() { docker exec -i "$C" psql -U ledger_svc -d postgres -v ON_ERROR_STOP=1 -qtA "$@"; }
 
 docker rm -f "$C" >/dev/null 2>&1 || true
-docker run -d --name "$C" -e POSTGRES_PASSWORD=test postgres:17 >/dev/null
+docker run -d --name "$C" -e POSTGRES_PASSWORD=test "${PG_IMAGE:-postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a}" >/dev/null
 until docker logs "$C" 2>&1 | grep -q 'init process complete'; do sleep 1; done
 until docker exec "$C" pg_isready -U postgres -q 2>/dev/null; do sleep 1; done
 trap 'docker rm -f "$C" >/dev/null 2>&1 || true; rm -rf "$TMPD"' EXIT

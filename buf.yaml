@@ -1,0 +1,11 @@
+# Protobuf contracts between services. `make proto-lint` checks style;
+# `make proto-breaking` refuses changes that would break existing clients.
+version: v2
+modules:
+  - path: proto
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

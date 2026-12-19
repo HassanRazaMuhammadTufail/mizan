@@ -1,0 +1,33 @@
+# Local stack. Services join in the phase that builds them; until then only
+# Postgres runs. Profiles: core (databases, services), obs (tracing and
+# metrics, phase 4), ai (AML agent, phase 5), console (phase 6).
+#
+# The Postgres password is read from .secrets/, which `make secrets` creates
+# and git ignores. Ports bind to localhost only.
+name: mizan
+
+services:
+  postgres:
+    profiles: [core]
+    image: postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    environment:
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets:
+      - postgres_password
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+secrets:
+  postgres_password:
+    file: ./.secrets/postgres_password
+
+volumes:
+  pgdata:

@@ -87,7 +87,7 @@ every event is delivered ([ADR-008](docs/adr/008-proof-harness.md)).
 | Ledger schema v2, from 24 written requirements | **written and tested in Postgres 17**: 94 rule checks, a negative control, a 20,000-request concurrency test ([design](docs/design/ledger-schema.md)); waiting for approval |
 | Threat model and security baseline | **written** ([ADR-007](docs/adr/007-security-baseline.md)), design |
 | Proof harness design | **written** ([ADR-008](docs/adr/008-proof-harness.md)), nothing built |
-| Repo foundations: one Go module, protobuf contracts, migrations, CI with security checks | planned |
+| Repo foundations: one Go module, CI (golangci-lint with gosec, race-detector tests, govulncheck, gitleaks, the schema tests), actions and images pinned by digest, compose with Postgres, a log masker | **built**; contract and migration folders set up, empty until phase 1 |
 
 **Phases**, each finished and shown working before the next. Everything below is planned.
 
@@ -134,16 +134,32 @@ behaviour such as interest and fees configured as code — and integrates nothin
 
 ## Running it
 
-No service runs yet. The ledger schema's tests run against throwaway Postgres 17
-containers (Docker needed):
+No service runs yet. You need Go 1.27 and Docker.
 
 ```bash
-docs/design/run-schema-tests.sh
+make check
+```
+
+Runs what CI runs on the Go code: lint (including gosec), tests with the race
+detector, govulncheck and a secret scan of the whole history.
+
+```bash
+make schema-test
 ```
 
 ```bash
-docs/design/ledger-concurrency-test.sh
+make concurrency-test
 ```
+
+The ledger schema's rule tests and load test, each in a throwaway Postgres 17
+container.
+
+```bash
+make up
+```
+
+Starts Postgres with one database per service, listening on localhost only.
+`make help` lists every target.
 
 ## Licence
 

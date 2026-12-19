@@ -1,0 +1,16 @@
+version: "2"
+linters:
+  default: standard        # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - gosec                # security problems
+    - bodyclose
+    - errorlint
+    - noctx
+    - rowserrcheck
+    - sqlclosecheck
+    - misspell
+    - revive
+formatters:
+  enable:
+    - gofmt
+    - goimports
