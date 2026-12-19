@@ -134,7 +134,7 @@ behaviour such as interest and fees configured as code — and integrates nothin
 
 ## Running it
 
-No service runs yet. You need Go 1.27 and Docker.
+No service runs yet. You need Go 1.27.5 or later and Docker.
 
 ```bash
 make check
