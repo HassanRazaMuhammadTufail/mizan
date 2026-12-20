@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/service"
 )
@@ -26,6 +27,7 @@ func files(m map[string]string) func(string) ([]byte, error) {
 var base = map[string]string{ //nolint:gosec // file paths, not credentials
 	"TLS_CERT_FILE": "/c/customers.crt", "TLS_KEY_FILE": "/c/customers.key", "TLS_CA_FILE": "/c/ca.crt",
 	"OPENBAO_ADDR": "https://openbao:8200", "OPENBAO_TOKEN_FILE": "/run/secrets/openbao_customers_token",
+	"LEDGER_ADDR": "ledger:9090",
 }
 
 var secretFiles = map[string]string{"/run/secrets/openbao_customers_token": "fake-token-for-tests\n"}
@@ -38,6 +40,9 @@ func TestConfigDefaults(t *testing.T) {
 	if c.Insecure || c.TLS.Cert != "/c/customers.crt" || c.GRPCAddr != ":9090" || c.Reflection {
 		t.Errorf("config = %+v", c)
 	}
+	if c.LedgerAddr != "ledger:9090" || c.LedgerServerName != "ledger" || c.MaintenanceEvery != 30*time.Second {
+		t.Errorf("ledger config = %+v", c)
+	}
 	if c.Transit.Addr != "https://openbao:8200" || c.Transit.Token != "fake-token-for-tests" || c.Transit.PIIKey != "customers-pii" {
 		t.Errorf("transit = %v", c.Transit)
 	}
@@ -48,7 +53,7 @@ func TestConfigNeedsTLSAndOpenBao(t *testing.T) {
 	if err == nil {
 		t.Fatal("started without TLS or OpenBao")
 	}
-	for _, name := range []string{"TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_CA_FILE", "OPENBAO_ADDR", "OPENBAO_TOKEN"} {
+	for _, name := range []string{"TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_CA_FILE", "OPENBAO_ADDR", "OPENBAO_TOKEN", "LEDGER_ADDR"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("error %q does not name %s", err, name)
 		}
@@ -57,7 +62,7 @@ func TestConfigNeedsTLSAndOpenBao(t *testing.T) {
 
 func TestConfigInsecureNeedsNoTLS(t *testing.T) {
 	kv := map[string]string{"GRPC_INSECURE_FOR_TESTS": "true", "OPENBAO_ADDR": "http://openbao:8200", //nolint:gosec // a file path, not a credential
-		"OPENBAO_TOKEN_FILE": "/run/secrets/openbao_customers_token"}
+		"OPENBAO_TOKEN_FILE": "/run/secrets/openbao_customers_token", "LEDGER_ADDR": "ledger:9090"}
 	c, err := loadCustomersConfig(env(kv), files(secretFiles))
 	if err != nil || !c.Insecure {
 		t.Fatalf("config %+v, err %v", c, err)
@@ -78,8 +83,10 @@ func TestConfigRejectsBadValues(t *testing.T) {
 	}
 	kv["GRPC_REFLECTION"] = "maybe"
 	kv["LOG_LEVEL"] = "loud"
+	kv["MAINTENANCE_INTERVAL"] = "soon"
 	_, err := loadCustomersConfig(env(kv), files(secretFiles))
-	if err == nil || !strings.Contains(err.Error(), "GRPC_REFLECTION") || !strings.Contains(err.Error(), "LOG_LEVEL") {
+	if err == nil || !strings.Contains(err.Error(), "GRPC_REFLECTION") || !strings.Contains(err.Error(), "LOG_LEVEL") ||
+		!strings.Contains(err.Error(), "MAINTENANCE_INTERVAL") {
 		t.Fatalf("err = %v", err)
 	}
 }

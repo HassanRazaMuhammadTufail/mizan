@@ -1,7 +1,7 @@
 // Package service is the customers service's gRPC API
-// (proto/mizan/customers/v1, docs/design/customers.md). This is the P2.2
-// skeleton: CreateCustomer and GetCustomer work end to end; the other RPCs
-// return UNIMPLEMENTED until P2.5 to P2.8 build them.
+// (proto/mizan/customers/v1, docs/design/customers.md). CreateCustomer,
+// GetCustomer and (P2.5) SubmitKyc, GetKycStatus and GetCustomerLimits work
+// end to end; RevealCustomerPii returns UNIMPLEMENTED until P2.8.
 //
 // Personal data is handled here and in the store only. It is never logged,
 // never put in an error message or audit detail, and leaves the service
@@ -57,6 +57,10 @@ type Service struct {
 	customersv1.UnimplementedCustomerServiceServer
 
 	store    Store
+	kyc      KycStore
+	ledger   Ledger
+	verifier IDVerifier
+	sysSvc   string
 	sealer   Sealer
 	hasher   envelope.Hasher
 	identity IdentityFromContext
@@ -68,21 +72,36 @@ type Service struct {
 // Deps are what New needs.
 type Deps struct {
 	Store    Store
-	Sealer   Sealer          // encrypts Emirates ID numbers
-	Hasher   envelope.Hasher // computes their blind index
-	Identity IdentityFromContext
-	Logger   *slog.Logger
+	Kyc      KycStore   // KYC, accounts and limits; *store.Store
+	Ledger   Ledger     // opens customer accounts; *ledgerclient.Client
+	Verifier IDVerifier // the ID document check; only a mock exists
+	// SystemService is the service name recorded for steps the service
+	// takes itself (the KYC decision, expiry, finishing an account
+	// opening). Default "customers".
+	SystemService string
+	Sealer        Sealer          // encrypts Emirates ID numbers
+	Hasher        envelope.Hasher // computes their blind index
+	Identity      IdentityFromContext
+	Logger        *slog.Logger
 }
 
 // New returns the customers service.
 func New(d Deps) (*Service, error) {
-	if d.Store == nil || d.Sealer == nil || d.Hasher == nil || d.Identity == nil {
-		return nil, errors.New("customers service: store, sealer, hasher and identity are required")
+	if d.Store == nil || d.Kyc == nil || d.Ledger == nil || d.Verifier == nil ||
+		d.Sealer == nil || d.Hasher == nil || d.Identity == nil {
+		return nil, errors.New("customers service: store, kyc store, ledger, verifier, sealer, hasher and identity are required")
+	}
+	if d.SystemService == "" {
+		d.SystemService = "customers"
+	}
+	if !servicePattern.MatchString(d.SystemService) {
+		return nil, errors.New("customers service: SystemService is not a valid service name")
 	}
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	return &Service{store: d.Store, sealer: d.Sealer, hasher: d.Hasher, identity: d.Identity,
+	return &Service{store: d.Store, kyc: d.Kyc, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
+		sealer: d.Sealer, hasher: d.Hasher, identity: d.Identity,
 		log: d.Logger, now: time.Now, newID: uuid.NewV7}, nil
 }
 

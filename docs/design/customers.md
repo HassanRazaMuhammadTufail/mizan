@@ -1,6 +1,6 @@
 # Customers service: schema and contract
 
-**Status:** proposed, for review at the phase 2 gate · task P2.2 (#17)
+**Status:** proposed, for review at the phase 2 gate · tasks P2.2 (#17) and P2.5 (#20)
 
 The customers service is the only place in Mizan that holds personal data
 ([ADR-007](../adr/007-security-baseline.md)). This note covers its first
@@ -118,17 +118,120 @@ intent, idempotency key on writes, identity from the certificate and
 | CreateCustomer (idempotent) | yes | onboarding, prove |
 | GetCustomer (masked) | yes | onboarding, console, prove |
 | RevealCustomerPii (full, audited, with a purpose and case ref) | P2.8 | console, prove |
-| SubmitKyc (idempotent) | P2.5 | onboarding, prove |
-| GetKycStatus | P2.5 | onboarding, console, payments, aml, prove |
-| GetCustomerLimits | P2.5 | onboarding, console, payments, prove |
+| SubmitKyc (idempotent) | yes (P2.5) | onboarding, prove |
+| GetKycStatus | yes (P2.5) | onboarding, console, payments, aml, prove |
+| GetCustomerLimits | yes (P2.5) | onboarding, console, payments, prove |
 
-Unbuilt RPCs return `UNIMPLEMENTED`. The policy table is in
+Unbuilt RPCs (RevealCustomerPii) return `UNIMPLEMENTED`. The policy table is in
 `internal/customers/service/authz.go`; a test fails if an RPC has no row.
 
 Caller identities: `onboarding` (the customer-facing onboarding backend
 behind Kong) and `console` (the operations console backend for staff) are
 new names; `payments`, `aml` and `prove` exist. Neither new name has a
 certificate in `scripts/certs.sh` yet.
+
+## Onboarding and KYC (P2.5)
+
+`SubmitKyc` records a pending KYC record, runs the ID check, decides the
+record and, on verification, opens the customer's account, all in one call.
+The second migration (`00002_account_numbers.sql`) adds the sequence IBAN
+account numbers come from and a unique index so a customer has one account
+per currency and product.
+
+**The ID check is a mock.** `service.IDVerifier` is the interface;
+`MockIDVerifier` is its only implementation and looks at no document and
+calls nothing. It rejects a customer the test lists (with a reason code) and
+a document whose expiry date has passed (`document_expired`), and verifies
+everything else. cmd/customers logs a warning at start-up saying so. A real
+integration (UAE Pass, ICP) would replace it behind the same interface.
+
+### States and what each allows
+
+| KYC state | Customer | Tier | May |
+|---|---|---|---|
+| none / pending | pending | basic | hold no account, no payments |
+| verified | active | standard | hold the AED current account, pay within standard limits |
+| rejected (final) | stays pending | basic | submit again (a new record) |
+| expired (final) | suspended | unchanged | see below; submit again to renew |
+
+Allowed KYC moves are the table seeded in migration 00001 and enforced by
+trigger (MC001): pending to verified, rejected or expired; verified to
+expired. Nothing leaves rejected or expired. The service never issues
+another move; the test drives every pair against the database.
+
+**What an expired customer may do.** The customer is suspended, their ledger
+account and IBAN stay, and money may still arrive. Everything else is for the
+callers: payments must refuse new outbound payments when
+`GetKycStatus.customer_status` is not ACTIVE (enforced in P3, not here), and
+the ledger lets customers lift a `kyc_expired` debit block on renewal
+(migration ledger 00001). Renewal is a new SubmitKyc: a verified record
+reactivates a suspended customer, unless the customer is suspended by a
+screening result (`potential_match` or `confirmed_match`), which only
+P2.6/P2.7 clear.
+
+Expiry is `ExpireKyc` (service method, run every `MAINTENANCE_INTERVAL` by
+`RunMaintenance`): verified records whose `expires_at` (end of the document's
+expiry date, Asia/Dubai) has passed become expired and an active customer is
+suspended, one transaction per record, with audit rows. Safe from several
+workers (row lock) and to repeat.
+
+### Verification, step by step, and what a crash leaves
+
+1. `InsertKyc`: pending record plus `kyc.submitted` audit row, one
+   transaction. Idempotent per (calling service, key); the request hash
+   (customer, method, document date) tells a replay from key reuse.
+2. The mock verifier runs (outside any transaction; it must be idempotent).
+3. `Decide`: locks the record, sets verified or rejected, and for verified
+   activates the customer and raises tier basic to standard, with audit rows
+   (`kyc.verified`, `customer.activated`), one transaction. This is the
+   durable intent to open an account: an active customer with verified KYC
+   and no link.
+4. Ledger `OpenAccount` with code `cust:<customer id>:AED`. The ledger is
+   idempotent by code and attributes, so the code is the idempotency key.
+5. `NextAccountNumber` (sequence), build the IBAN with
+   `iban.New("AE", MizanBankCode, 16 digits)`, `LinkAccount` writes the
+   link and `customer.account_opened` audit row; a unique index makes a
+   repeat a no-op.
+
+| Crash or failure after | Left behind | Recovery |
+|---|---|---|
+| 1 | pending record | retry with the same key resumes at 2 |
+| 2 (verifier unavailable) | pending record | `ID_VERIFIER_UNAVAILABLE`; retry |
+| 3 | verified, active, no ledger account | retry, or the reconciler `CompleteAccountOpenings`, resumes at 4 |
+| 4 (ledger down) | same | `LEDGER_UNAVAILABLE`; retry or reconciler |
+| 4, before the reply | ledger account exists, no link | the retry's `OpenAccount` returns the same account, then links it |
+| 5, sequence value taken, link not written | a gap in account numbers | harmless; the next attempt takes a new number |
+
+Never two accounts: the ledger's code is unique and derived from the
+customer, and the link is unique per customer, currency and product. Never
+two IBANs for one ledger account, for the same reason. The reconciler lists
+active customers with a verified record and no link; both it and SubmitKyc
+retries run the same `ensureAccount`, so they can overlap safely. Tests
+inject a failure after the real ledger call and recover by retry and by the
+reconciler, with the real ledger in process.
+
+Audit rows hold ids and codes only (record id, tier, reason code, ledger
+account id); the IBAN is not logged or audited, and responses carry it
+masked. The service speaks to the ledger as `customers` (its mTLS
+certificate, `LEDGER_ADDR`, `LEDGER_SERVER_NAME`) with actor
+`system:kyc-onboarding`; the decision and expiry run as `system:kyc-verifier`
+and `system:kyc-expiry`, recorded under the service's own name.
+
+### Added decisions for review
+
+13. **Tier on verification is `standard`;** premium is never automatic.
+14. **One AED `current` account per customer** at verification; other
+    currencies and products come with the product engine.
+15. **Expired KYC suspends the customer** (allowed by the status table);
+    blocking payments is the callers' job, and the ledger block is requested
+    through RequestAccountChange later (not built here).
+16. **The IBAN comes from a database sequence** (starting at 10^9, padded to
+    16 digits), so uniqueness needs no lookup. Sequential numbers are
+    guessable; if that matters, a keyed permutation can replace it without
+    schema change.
+17. **Every SubmitKyc runs the check inline** and returns the decided
+    record; a real asynchronous provider would leave the record pending and
+    call back, which needs a decision-recording RPC not in this version.
 
 ## Decisions for review
 

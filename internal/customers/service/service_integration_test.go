@@ -60,7 +60,7 @@ func TestCustomersEndToEnd(t *testing.T) {
 	}
 	logs := &syncBuffer{}
 	log := logging.New(logs, "customers", slog.LevelDebug)
-	svc, err := New(Deps{Store: st, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{}, Logger: log})
+	svc, err := New(Deps{Store: st, Kyc: st, Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{}, Logger: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,7 +207,7 @@ func TestCustomersEndToEnd(t *testing.T) {
 		wantStatus(t, err, codes.PermissionDenied, "RPC_NOT_ALLOWED")
 	})
 
-	t.Run("the skeleton's other RPCs are UNIMPLEMENTED", func(t *testing.T) {
+	t.Run("RevealCustomerPii is UNIMPLEMENTED until P2.8", func(t *testing.T) {
 		console := as(Console, "user:staff-7")
 		_, err := client.RevealCustomerPii(console, &customersv1.RevealCustomerPiiRequest{CustomerId: cid.String()})
 		wantCode := func(err error) {
@@ -216,12 +216,6 @@ func TestCustomersEndToEnd(t *testing.T) {
 				t.Fatalf("got %v", err)
 			}
 		}
-		wantCode(err)
-		_, err = client.SubmitKyc(onboarding, &customersv1.SubmitKycRequest{CustomerId: cid.String()})
-		wantCode(err)
-		_, err = client.GetKycStatus(console, &customersv1.GetKycStatusRequest{CustomerId: cid.String()})
-		wantCode(err)
-		_, err = client.GetCustomerLimits(console, &customersv1.GetCustomerLimitsRequest{CustomerId: cid.String()})
 		wantCode(err)
 	})
 

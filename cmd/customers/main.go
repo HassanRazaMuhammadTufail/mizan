@@ -14,6 +14,12 @@
 //	GRPC_INSECURE_FOR_TESTS  "true" serves plaintext and takes the caller's service
 //	                     from the x-mizan-service header. Tests only; default false.
 //	GRPC_REFLECTION      "true" to expose gRPC reflection, default false
+//	LEDGER_ADDR          the ledger's gRPC address, host:port (required). Customers
+//	                     calls its OpenAccount with its own certificate (mTLS) when
+//	                     a customer's KYC is verified.
+//	LEDGER_SERVER_NAME   the name the ledger's certificate must carry, default "ledger"
+//	MAINTENANCE_INTERVAL how often the KYC expiry and unfinished-account-opening
+//	                     passes run, default 30s
 //	OPENBAO_ADDR         OpenBao, for the customers-pii and customers-index transit
 //	                     keys (required); see envelope.LoadTransitConfig for
 //	                     OPENBAO_TOKEN(_FILE) and the rest
@@ -29,9 +35,11 @@ import (
 	"net"
 	"os"
 	"strconv"
+	"time"
 
 	"google.golang.org/grpc/credentials"
 
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/service"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
@@ -53,6 +61,10 @@ type customersConfig struct {
 	TLS      mtls.Files
 
 	Transit envelope.TransitConfig
+
+	LedgerAddr       string
+	LedgerServerName string
+	MaintenanceEvery time.Duration
 }
 
 func loadCustomersConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (customersConfig, error) {
@@ -75,6 +87,13 @@ func loadCustomersConfig(lookup func(string) (string, bool), readFile func(strin
 		problems = append(problems, errors.New("LOG_LEVEL (want debug, info, warn or error)"))
 	}
 	c.Transit = envelope.LoadTransitConfig(l)
+	c.LedgerAddr = l.Required("LEDGER_ADDR")
+	c.LedgerServerName = l.Optional("LEDGER_SERVER_NAME", "ledger")
+	every, err := time.ParseDuration(l.Optional("MAINTENANCE_INTERVAL", "30s"))
+	if err != nil || every < time.Second {
+		problems = append(problems, errors.New("MAINTENANCE_INTERVAL (want a duration of at least 1s, such as 30s)"))
+	}
+	c.MaintenanceEvery = every
 
 	var errs []error
 	if err := l.Err(); err != nil {
@@ -128,11 +147,25 @@ func run(ctx context.Context) error {
 		pool.Close()
 		return err
 	}
-	svc, err := service.New(service.Deps{Store: st, Sealer: cipher, Hasher: transit, Identity: identity, Logger: log})
+	ledgerCreds, err := ledgerTransport(cc)
 	if err != nil {
 		pool.Close()
 		return err
 	}
+	ledger, ledgerConn, err := ledgerclient.Dial(cc.LedgerAddr, ledgerCreds)
+	if err != nil {
+		pool.Close()
+		return err
+	}
+	defer func() { _ = ledgerConn.Close() }()
+	log.Warn("the ID document check is a MOCK (service.MockIDVerifier): it verifies every customer whose document has not expired; no real identity check happens")
+	svc, err := service.New(service.Deps{Store: st, Kyc: st, Ledger: ledger, Verifier: service.MockIDVerifier{},
+		Sealer: cipher, Hasher: transit, Identity: identity, Logger: log})
+	if err != nil {
+		pool.Close()
+		return err
+	}
+	go svc.RunMaintenance(ctx, cc.MaintenanceEvery)
 	opts.Reflection, opts.Logger = cc.Reflection, log
 	srv := service.NewGRPCServer(svc, opts)
 
@@ -166,6 +199,20 @@ func run(ctx context.Context) error {
 			func(context.Context) error { pool.Close(); return nil },
 		},
 	})
+}
+
+// ledgerTransport is how customers calls the ledger: mutual TLS with its own
+// certificate, which names it "customers" (the ledger's policy lets that
+// name open accounts), or plaintext under GRPC_INSECURE_FOR_TESTS.
+func ledgerTransport(cc customersConfig) (credentials.TransportCredentials, error) {
+	if cc.Insecure {
+		return nil, nil
+	}
+	tcfg, err := mtls.ClientConfig(cc.TLS, cc.LedgerServerName)
+	if err != nil {
+		return nil, err
+	}
+	return credentials.NewTLS(tcfg), nil
 }
 
 // transport picks the gRPC transport, identity source and authorisation:

@@ -419,6 +419,13 @@ const (
 	ErrorReason_ERROR_REASON_KEY_SERVICE_UNAVAILABLE ErrorReason = 10
 	// INTERNAL. Not caused by the caller; do not retry blindly.
 	ErrorReason_ERROR_REASON_INTERNAL ErrorReason = 11
+	// UNAVAILABLE. The ledger did not answer while opening the customer's
+	// account. The KYC decision is recorded; retry the same request (same
+	// idempotency key) to finish opening the account.
+	ErrorReason_ERROR_REASON_LEDGER_UNAVAILABLE ErrorReason = 12
+	// UNAVAILABLE. The ID document check could not be run. The KYC record
+	// stays PENDING; retry the same request.
+	ErrorReason_ERROR_REASON_ID_VERIFIER_UNAVAILABLE ErrorReason = 13
 )
 
 // Enum value maps for ErrorReason.
@@ -436,6 +443,8 @@ var (
 		9:  "ERROR_REASON_STATUS_TRANSITION_NOT_ALLOWED",
 		10: "ERROR_REASON_KEY_SERVICE_UNAVAILABLE",
 		11: "ERROR_REASON_INTERNAL",
+		12: "ERROR_REASON_LEDGER_UNAVAILABLE",
+		13: "ERROR_REASON_ID_VERIFIER_UNAVAILABLE",
 	}
 	ErrorReason_value = map[string]int32{
 		"ERROR_REASON_UNSPECIFIED":                   0,
@@ -450,6 +459,8 @@ var (
 		"ERROR_REASON_STATUS_TRANSITION_NOT_ALLOWED": 9,
 		"ERROR_REASON_KEY_SERVICE_UNAVAILABLE":       10,
 		"ERROR_REASON_INTERNAL":                      11,
+		"ERROR_REASON_LEDGER_UNAVAILABLE":            12,
+		"ERROR_REASON_ID_VERIFIER_UNAVAILABLE":       13,
 	}
 )
 
@@ -824,6 +835,80 @@ func (x *KycRecord) GetRejectionReason() string {
 	return ""
 }
 
+// CustomerAccount is a customer's ledger account. The full IBAN is personal
+// data and is not returned; only its masked form.
+type CustomerAccount struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The ledger's account id.
+	LedgerAccountId string `protobuf:"bytes,1,opt,name=ledger_account_id,json=ledgerAccountId,proto3" json:"ledger_account_id,omitempty"`
+	// For example "AE07****3456".
+	IbanMasked string `protobuf:"bytes,2,opt,name=iban_masked,json=ibanMasked,proto3" json:"iban_masked,omitempty"`
+	// ISO 4217 code.
+	Currency string `protobuf:"bytes,3,opt,name=currency,proto3" json:"currency,omitempty"`
+	// For example "current".
+	ProductCode   string `protobuf:"bytes,4,opt,name=product_code,json=productCode,proto3" json:"product_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CustomerAccount) Reset() {
+	*x = CustomerAccount{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[3]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CustomerAccount) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CustomerAccount) ProtoMessage() {}
+
+func (x *CustomerAccount) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[3]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CustomerAccount.ProtoReflect.Descriptor instead.
+func (*CustomerAccount) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *CustomerAccount) GetLedgerAccountId() string {
+	if x != nil {
+		return x.LedgerAccountId
+	}
+	return ""
+}
+
+func (x *CustomerAccount) GetIbanMasked() string {
+	if x != nil {
+		return x.IbanMasked
+	}
+	return ""
+}
+
+func (x *CustomerAccount) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+func (x *CustomerAccount) GetProductCode() string {
+	if x != nil {
+		return x.ProductCode
+	}
+	return ""
+}
+
 // Limit is one limit in minor units of its currency.
 type Limit struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -838,7 +923,7 @@ type Limit struct {
 
 func (x *Limit) Reset() {
 	*x = Limit{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[3]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -850,7 +935,7 @@ func (x *Limit) String() string {
 func (*Limit) ProtoMessage() {}
 
 func (x *Limit) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[3]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -863,7 +948,7 @@ func (x *Limit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Limit.ProtoReflect.Descriptor instead.
 func (*Limit) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{3}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *Limit) GetKind() LimitKind {
@@ -907,7 +992,7 @@ type CreateCustomerRequest struct {
 
 func (x *CreateCustomerRequest) Reset() {
 	*x = CreateCustomerRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[4]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -919,7 +1004,7 @@ func (x *CreateCustomerRequest) String() string {
 func (*CreateCustomerRequest) ProtoMessage() {}
 
 func (x *CreateCustomerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[4]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -932,7 +1017,7 @@ func (x *CreateCustomerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCustomerRequest.ProtoReflect.Descriptor instead.
 func (*CreateCustomerRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{4}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *CreateCustomerRequest) GetIdempotencyKey() string {
@@ -996,7 +1081,7 @@ type CreateCustomerResponse struct {
 
 func (x *CreateCustomerResponse) Reset() {
 	*x = CreateCustomerResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[5]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1008,7 +1093,7 @@ func (x *CreateCustomerResponse) String() string {
 func (*CreateCustomerResponse) ProtoMessage() {}
 
 func (x *CreateCustomerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[5]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1021,7 +1106,7 @@ func (x *CreateCustomerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCustomerResponse.ProtoReflect.Descriptor instead.
 func (*CreateCustomerResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{5}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateCustomerResponse) GetCustomer() *Customer {
@@ -1047,7 +1132,7 @@ type GetCustomerRequest struct {
 
 func (x *GetCustomerRequest) Reset() {
 	*x = GetCustomerRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[6]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1059,7 +1144,7 @@ func (x *GetCustomerRequest) String() string {
 func (*GetCustomerRequest) ProtoMessage() {}
 
 func (x *GetCustomerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[6]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1072,7 +1157,7 @@ func (x *GetCustomerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCustomerRequest.ProtoReflect.Descriptor instead.
 func (*GetCustomerRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{6}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *GetCustomerRequest) GetCustomerId() string {
@@ -1091,7 +1176,7 @@ type GetCustomerResponse struct {
 
 func (x *GetCustomerResponse) Reset() {
 	*x = GetCustomerResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[7]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1103,7 +1188,7 @@ func (x *GetCustomerResponse) String() string {
 func (*GetCustomerResponse) ProtoMessage() {}
 
 func (x *GetCustomerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[7]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1116,7 +1201,7 @@ func (x *GetCustomerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCustomerResponse.ProtoReflect.Descriptor instead.
 func (*GetCustomerResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{7}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GetCustomerResponse) GetCustomer() *Customer {
@@ -1139,7 +1224,7 @@ type RevealCustomerPiiRequest struct {
 
 func (x *RevealCustomerPiiRequest) Reset() {
 	*x = RevealCustomerPiiRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[8]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1151,7 +1236,7 @@ func (x *RevealCustomerPiiRequest) String() string {
 func (*RevealCustomerPiiRequest) ProtoMessage() {}
 
 func (x *RevealCustomerPiiRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[8]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1164,7 +1249,7 @@ func (x *RevealCustomerPiiRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevealCustomerPiiRequest.ProtoReflect.Descriptor instead.
 func (*RevealCustomerPiiRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{8}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *RevealCustomerPiiRequest) GetCustomerId() string {
@@ -1197,7 +1282,7 @@ type RevealCustomerPiiResponse struct {
 
 func (x *RevealCustomerPiiResponse) Reset() {
 	*x = RevealCustomerPiiResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[9]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1209,7 +1294,7 @@ func (x *RevealCustomerPiiResponse) String() string {
 func (*RevealCustomerPiiResponse) ProtoMessage() {}
 
 func (x *RevealCustomerPiiResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[9]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1222,7 +1307,7 @@ func (x *RevealCustomerPiiResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevealCustomerPiiResponse.ProtoReflect.Descriptor instead.
 func (*RevealCustomerPiiResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{9}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RevealCustomerPiiResponse) GetPii() *CustomerPii {
@@ -1246,7 +1331,7 @@ type SubmitKycRequest struct {
 
 func (x *SubmitKycRequest) Reset() {
 	*x = SubmitKycRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[10]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1258,7 +1343,7 @@ func (x *SubmitKycRequest) String() string {
 func (*SubmitKycRequest) ProtoMessage() {}
 
 func (x *SubmitKycRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[10]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1271,7 +1356,7 @@ func (x *SubmitKycRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitKycRequest.ProtoReflect.Descriptor instead.
 func (*SubmitKycRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{10}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SubmitKycRequest) GetIdempotencyKey() string {
@@ -1306,14 +1391,17 @@ type SubmitKycResponse struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Record *KycRecord             `protobuf:"bytes,1,opt,name=record,proto3" json:"record,omitempty"`
 	// True if an earlier request with the same key created this record.
-	Replayed      bool `protobuf:"varint,2,opt,name=replayed,proto3" json:"replayed,omitempty"`
+	Replayed bool `protobuf:"varint,2,opt,name=replayed,proto3" json:"replayed,omitempty"`
+	// The customer's ledger accounts, once KYC is VERIFIED and the account is
+	// open.
+	Accounts      []*CustomerAccount `protobuf:"bytes,3,rep,name=accounts,proto3" json:"accounts,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SubmitKycResponse) Reset() {
 	*x = SubmitKycResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[11]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1325,7 +1413,7 @@ func (x *SubmitKycResponse) String() string {
 func (*SubmitKycResponse) ProtoMessage() {}
 
 func (x *SubmitKycResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[11]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1338,7 +1426,7 @@ func (x *SubmitKycResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitKycResponse.ProtoReflect.Descriptor instead.
 func (*SubmitKycResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{11}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SubmitKycResponse) GetRecord() *KycRecord {
@@ -1355,6 +1443,13 @@ func (x *SubmitKycResponse) GetReplayed() bool {
 	return false
 }
 
+func (x *SubmitKycResponse) GetAccounts() []*CustomerAccount {
+	if x != nil {
+		return x.Accounts
+	}
+	return nil
+}
+
 type GetKycStatusRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CustomerId    string                 `protobuf:"bytes,1,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
@@ -1364,7 +1459,7 @@ type GetKycStatusRequest struct {
 
 func (x *GetKycStatusRequest) Reset() {
 	*x = GetKycStatusRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[12]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1376,7 +1471,7 @@ func (x *GetKycStatusRequest) String() string {
 func (*GetKycStatusRequest) ProtoMessage() {}
 
 func (x *GetKycStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[12]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1389,7 +1484,7 @@ func (x *GetKycStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetKycStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetKycStatusRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{12}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *GetKycStatusRequest) GetCustomerId() string {
@@ -1406,13 +1501,15 @@ type GetKycStatusResponse struct {
 	// The latest record. Unset if none.
 	Latest         *KycRecord     `protobuf:"bytes,2,opt,name=latest,proto3" json:"latest,omitempty"`
 	CustomerStatus CustomerStatus `protobuf:"varint,3,opt,name=customer_status,json=customerStatus,proto3,enum=mizan.customers.v1.CustomerStatus" json:"customer_status,omitempty"`
-	unknownFields  protoimpl.UnknownFields
-	sizeCache      protoimpl.SizeCache
+	// The customer's ledger accounts. Empty until KYC is verified.
+	Accounts      []*CustomerAccount `protobuf:"bytes,4,rep,name=accounts,proto3" json:"accounts,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetKycStatusResponse) Reset() {
 	*x = GetKycStatusResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[13]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1424,7 +1521,7 @@ func (x *GetKycStatusResponse) String() string {
 func (*GetKycStatusResponse) ProtoMessage() {}
 
 func (x *GetKycStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[13]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1437,7 +1534,7 @@ func (x *GetKycStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetKycStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetKycStatusResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{13}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetKycStatusResponse) GetState() KycState {
@@ -1461,6 +1558,13 @@ func (x *GetKycStatusResponse) GetCustomerStatus() CustomerStatus {
 	return CustomerStatus_CUSTOMER_STATUS_UNSPECIFIED
 }
 
+func (x *GetKycStatusResponse) GetAccounts() []*CustomerAccount {
+	if x != nil {
+		return x.Accounts
+	}
+	return nil
+}
+
 type GetCustomerLimitsRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	CustomerId    string                 `protobuf:"bytes,1,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
@@ -1470,7 +1574,7 @@ type GetCustomerLimitsRequest struct {
 
 func (x *GetCustomerLimitsRequest) Reset() {
 	*x = GetCustomerLimitsRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[14]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1482,7 +1586,7 @@ func (x *GetCustomerLimitsRequest) String() string {
 func (*GetCustomerLimitsRequest) ProtoMessage() {}
 
 func (x *GetCustomerLimitsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[14]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1495,7 +1599,7 @@ func (x *GetCustomerLimitsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCustomerLimitsRequest.ProtoReflect.Descriptor instead.
 func (*GetCustomerLimitsRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{14}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetCustomerLimitsRequest) GetCustomerId() string {
@@ -1515,7 +1619,7 @@ type GetCustomerLimitsResponse struct {
 
 func (x *GetCustomerLimitsResponse) Reset() {
 	*x = GetCustomerLimitsResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[15]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1527,7 +1631,7 @@ func (x *GetCustomerLimitsResponse) String() string {
 func (*GetCustomerLimitsResponse) ProtoMessage() {}
 
 func (x *GetCustomerLimitsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[15]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1540,7 +1644,7 @@ func (x *GetCustomerLimitsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCustomerLimitsResponse.ProtoReflect.Descriptor instead.
 func (*GetCustomerLimitsResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{15}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetCustomerLimitsResponse) GetTier() string {
@@ -1599,7 +1703,13 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"decided_at\x18\a \x01(\v2\x1a.google.protobuf.TimestampR\tdecidedAt\x129\n" +
 	"\n" +
 	"expires_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12)\n" +
-	"\x10rejection_reason\x18\t \x01(\tR\x0frejectionReason\"y\n" +
+	"\x10rejection_reason\x18\t \x01(\tR\x0frejectionReason\"\x9d\x01\n" +
+	"\x0fCustomerAccount\x12*\n" +
+	"\x11ledger_account_id\x18\x01 \x01(\tR\x0fledgerAccountId\x12\x1f\n" +
+	"\viban_masked\x18\x02 \x01(\tR\n" +
+	"ibanMasked\x12\x1a\n" +
+	"\bcurrency\x18\x03 \x01(\tR\bcurrency\x12!\n" +
+	"\fproduct_code\x18\x04 \x01(\tR\vproductCode\"y\n" +
 	"\x05Limit\x121\n" +
 	"\x04kind\x18\x01 \x01(\x0e2\x1d.mizan.customers.v1.LimitKindR\x04kind\x12\x1a\n" +
 	"\bcurrency\x18\x02 \x01(\tR\bcurrency\x12!\n" +
@@ -1633,17 +1743,19 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\vcustomer_id\x18\x02 \x01(\tR\n" +
 	"customerId\x125\n" +
 	"\x06method\x18\x03 \x01(\x0e2\x1d.mizan.customers.v1.KycMethodR\x06method\x12A\n" +
-	"\x13document_expires_on\x18\x04 \x01(\v2\x11.google.type.DateR\x11documentExpiresOn\"f\n" +
+	"\x13document_expires_on\x18\x04 \x01(\v2\x11.google.type.DateR\x11documentExpiresOn\"\xa7\x01\n" +
 	"\x11SubmitKycResponse\x125\n" +
 	"\x06record\x18\x01 \x01(\v2\x1d.mizan.customers.v1.KycRecordR\x06record\x12\x1a\n" +
-	"\breplayed\x18\x02 \x01(\bR\breplayed\"6\n" +
+	"\breplayed\x18\x02 \x01(\bR\breplayed\x12?\n" +
+	"\baccounts\x18\x03 \x03(\v2#.mizan.customers.v1.CustomerAccountR\baccounts\"6\n" +
 	"\x13GetKycStatusRequest\x12\x1f\n" +
 	"\vcustomer_id\x18\x01 \x01(\tR\n" +
-	"customerId\"\xce\x01\n" +
+	"customerId\"\x8f\x02\n" +
 	"\x14GetKycStatusResponse\x122\n" +
 	"\x05state\x18\x01 \x01(\x0e2\x1c.mizan.customers.v1.KycStateR\x05state\x125\n" +
 	"\x06latest\x18\x02 \x01(\v2\x1d.mizan.customers.v1.KycRecordR\x06latest\x12K\n" +
-	"\x0fcustomer_status\x18\x03 \x01(\x0e2\".mizan.customers.v1.CustomerStatusR\x0ecustomerStatus\";\n" +
+	"\x0fcustomer_status\x18\x03 \x01(\x0e2\".mizan.customers.v1.CustomerStatusR\x0ecustomerStatus\x12?\n" +
+	"\baccounts\x18\x04 \x03(\v2#.mizan.customers.v1.CustomerAccountR\baccounts\";\n" +
 	"\x18GetCustomerLimitsRequest\x12\x1f\n" +
 	"\vcustomer_id\x18\x01 \x01(\tR\n" +
 	"customerId\"b\n" +
@@ -1683,7 +1795,7 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\x19REVEAL_PURPOSE_KYC_REVIEW\x10\x01\x12#\n" +
 	"\x1fREVEAL_PURPOSE_SANCTIONS_REVIEW\x10\x02\x12#\n" +
 	"\x1fREVEAL_PURPOSE_CUSTOMER_SUPPORT\x10\x03\x12%\n" +
-	"!REVEAL_PURPOSE_REGULATORY_REQUEST\x10\x04*\xcd\x03\n" +
+	"!REVEAL_PURPOSE_REGULATORY_REQUEST\x10\x04*\x9c\x04\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cERROR_REASON_INVALID_REQUEST\x10\x01\x12!\n" +
@@ -1697,7 +1809,9 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"*ERROR_REASON_STATUS_TRANSITION_NOT_ALLOWED\x10\t\x12(\n" +
 	"$ERROR_REASON_KEY_SERVICE_UNAVAILABLE\x10\n" +
 	"\x12\x19\n" +
-	"\x15ERROR_REASON_INTERNAL\x10\v2\xfb\x04\n" +
+	"\x15ERROR_REASON_INTERNAL\x10\v\x12#\n" +
+	"\x1fERROR_REASON_LEDGER_UNAVAILABLE\x10\f\x12(\n" +
+	"$ERROR_REASON_ID_VERIFIER_UNAVAILABLE\x10\r2\xfb\x04\n" +
 	"\x0fCustomerService\x12g\n" +
 	"\x0eCreateCustomer\x12).mizan.customers.v1.CreateCustomerRequest\x1a*.mizan.customers.v1.CreateCustomerResponse\x12^\n" +
 	"\vGetCustomer\x12&.mizan.customers.v1.GetCustomerRequest\x1a'.mizan.customers.v1.GetCustomerResponse\x12p\n" +
@@ -1719,7 +1833,7 @@ func file_mizan_customers_v1_customers_proto_rawDescGZIP() []byte {
 }
 
 var file_mizan_customers_v1_customers_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_mizan_customers_v1_customers_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_mizan_customers_v1_customers_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_mizan_customers_v1_customers_proto_goTypes = []any{
 	(CustomerStatus)(0),               // 0: mizan.customers.v1.CustomerStatus
 	(KycState)(0),                     // 1: mizan.customers.v1.KycState
@@ -1731,65 +1845,68 @@ var file_mizan_customers_v1_customers_proto_goTypes = []any{
 	(*Customer)(nil),                  // 7: mizan.customers.v1.Customer
 	(*CustomerPii)(nil),               // 8: mizan.customers.v1.CustomerPii
 	(*KycRecord)(nil),                 // 9: mizan.customers.v1.KycRecord
-	(*Limit)(nil),                     // 10: mizan.customers.v1.Limit
-	(*CreateCustomerRequest)(nil),     // 11: mizan.customers.v1.CreateCustomerRequest
-	(*CreateCustomerResponse)(nil),    // 12: mizan.customers.v1.CreateCustomerResponse
-	(*GetCustomerRequest)(nil),        // 13: mizan.customers.v1.GetCustomerRequest
-	(*GetCustomerResponse)(nil),       // 14: mizan.customers.v1.GetCustomerResponse
-	(*RevealCustomerPiiRequest)(nil),  // 15: mizan.customers.v1.RevealCustomerPiiRequest
-	(*RevealCustomerPiiResponse)(nil), // 16: mizan.customers.v1.RevealCustomerPiiResponse
-	(*SubmitKycRequest)(nil),          // 17: mizan.customers.v1.SubmitKycRequest
-	(*SubmitKycResponse)(nil),         // 18: mizan.customers.v1.SubmitKycResponse
-	(*GetKycStatusRequest)(nil),       // 19: mizan.customers.v1.GetKycStatusRequest
-	(*GetKycStatusResponse)(nil),      // 20: mizan.customers.v1.GetKycStatusResponse
-	(*GetCustomerLimitsRequest)(nil),  // 21: mizan.customers.v1.GetCustomerLimitsRequest
-	(*GetCustomerLimitsResponse)(nil), // 22: mizan.customers.v1.GetCustomerLimitsResponse
-	(*timestamppb.Timestamp)(nil),     // 23: google.protobuf.Timestamp
-	(*date.Date)(nil),                 // 24: google.type.Date
+	(*CustomerAccount)(nil),           // 10: mizan.customers.v1.CustomerAccount
+	(*Limit)(nil),                     // 11: mizan.customers.v1.Limit
+	(*CreateCustomerRequest)(nil),     // 12: mizan.customers.v1.CreateCustomerRequest
+	(*CreateCustomerResponse)(nil),    // 13: mizan.customers.v1.CreateCustomerResponse
+	(*GetCustomerRequest)(nil),        // 14: mizan.customers.v1.GetCustomerRequest
+	(*GetCustomerResponse)(nil),       // 15: mizan.customers.v1.GetCustomerResponse
+	(*RevealCustomerPiiRequest)(nil),  // 16: mizan.customers.v1.RevealCustomerPiiRequest
+	(*RevealCustomerPiiResponse)(nil), // 17: mizan.customers.v1.RevealCustomerPiiResponse
+	(*SubmitKycRequest)(nil),          // 18: mizan.customers.v1.SubmitKycRequest
+	(*SubmitKycResponse)(nil),         // 19: mizan.customers.v1.SubmitKycResponse
+	(*GetKycStatusRequest)(nil),       // 20: mizan.customers.v1.GetKycStatusRequest
+	(*GetKycStatusResponse)(nil),      // 21: mizan.customers.v1.GetKycStatusResponse
+	(*GetCustomerLimitsRequest)(nil),  // 22: mizan.customers.v1.GetCustomerLimitsRequest
+	(*GetCustomerLimitsResponse)(nil), // 23: mizan.customers.v1.GetCustomerLimitsResponse
+	(*timestamppb.Timestamp)(nil),     // 24: google.protobuf.Timestamp
+	(*date.Date)(nil),                 // 25: google.type.Date
 }
 var file_mizan_customers_v1_customers_proto_depIdxs = []int32{
 	0,  // 0: mizan.customers.v1.Customer.status:type_name -> mizan.customers.v1.CustomerStatus
 	3,  // 1: mizan.customers.v1.Customer.screening_status:type_name -> mizan.customers.v1.ScreeningStatus
 	1,  // 2: mizan.customers.v1.Customer.kyc_state:type_name -> mizan.customers.v1.KycState
-	23, // 3: mizan.customers.v1.Customer.created_at:type_name -> google.protobuf.Timestamp
-	23, // 4: mizan.customers.v1.Customer.updated_at:type_name -> google.protobuf.Timestamp
-	24, // 5: mizan.customers.v1.CustomerPii.date_of_birth:type_name -> google.type.Date
+	24, // 3: mizan.customers.v1.Customer.created_at:type_name -> google.protobuf.Timestamp
+	24, // 4: mizan.customers.v1.Customer.updated_at:type_name -> google.protobuf.Timestamp
+	25, // 5: mizan.customers.v1.CustomerPii.date_of_birth:type_name -> google.type.Date
 	2,  // 6: mizan.customers.v1.KycRecord.method:type_name -> mizan.customers.v1.KycMethod
 	1,  // 7: mizan.customers.v1.KycRecord.state:type_name -> mizan.customers.v1.KycState
-	24, // 8: mizan.customers.v1.KycRecord.document_expires_on:type_name -> google.type.Date
-	23, // 9: mizan.customers.v1.KycRecord.submitted_at:type_name -> google.protobuf.Timestamp
-	23, // 10: mizan.customers.v1.KycRecord.decided_at:type_name -> google.protobuf.Timestamp
-	23, // 11: mizan.customers.v1.KycRecord.expires_at:type_name -> google.protobuf.Timestamp
+	25, // 8: mizan.customers.v1.KycRecord.document_expires_on:type_name -> google.type.Date
+	24, // 9: mizan.customers.v1.KycRecord.submitted_at:type_name -> google.protobuf.Timestamp
+	24, // 10: mizan.customers.v1.KycRecord.decided_at:type_name -> google.protobuf.Timestamp
+	24, // 11: mizan.customers.v1.KycRecord.expires_at:type_name -> google.protobuf.Timestamp
 	4,  // 12: mizan.customers.v1.Limit.kind:type_name -> mizan.customers.v1.LimitKind
-	24, // 13: mizan.customers.v1.CreateCustomerRequest.date_of_birth:type_name -> google.type.Date
+	25, // 13: mizan.customers.v1.CreateCustomerRequest.date_of_birth:type_name -> google.type.Date
 	7,  // 14: mizan.customers.v1.CreateCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
 	7,  // 15: mizan.customers.v1.GetCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
 	5,  // 16: mizan.customers.v1.RevealCustomerPiiRequest.purpose:type_name -> mizan.customers.v1.RevealPurpose
 	8,  // 17: mizan.customers.v1.RevealCustomerPiiResponse.pii:type_name -> mizan.customers.v1.CustomerPii
 	2,  // 18: mizan.customers.v1.SubmitKycRequest.method:type_name -> mizan.customers.v1.KycMethod
-	24, // 19: mizan.customers.v1.SubmitKycRequest.document_expires_on:type_name -> google.type.Date
+	25, // 19: mizan.customers.v1.SubmitKycRequest.document_expires_on:type_name -> google.type.Date
 	9,  // 20: mizan.customers.v1.SubmitKycResponse.record:type_name -> mizan.customers.v1.KycRecord
-	1,  // 21: mizan.customers.v1.GetKycStatusResponse.state:type_name -> mizan.customers.v1.KycState
-	9,  // 22: mizan.customers.v1.GetKycStatusResponse.latest:type_name -> mizan.customers.v1.KycRecord
-	0,  // 23: mizan.customers.v1.GetKycStatusResponse.customer_status:type_name -> mizan.customers.v1.CustomerStatus
-	10, // 24: mizan.customers.v1.GetCustomerLimitsResponse.limits:type_name -> mizan.customers.v1.Limit
-	11, // 25: mizan.customers.v1.CustomerService.CreateCustomer:input_type -> mizan.customers.v1.CreateCustomerRequest
-	13, // 26: mizan.customers.v1.CustomerService.GetCustomer:input_type -> mizan.customers.v1.GetCustomerRequest
-	15, // 27: mizan.customers.v1.CustomerService.RevealCustomerPii:input_type -> mizan.customers.v1.RevealCustomerPiiRequest
-	17, // 28: mizan.customers.v1.CustomerService.SubmitKyc:input_type -> mizan.customers.v1.SubmitKycRequest
-	19, // 29: mizan.customers.v1.CustomerService.GetKycStatus:input_type -> mizan.customers.v1.GetKycStatusRequest
-	21, // 30: mizan.customers.v1.CustomerService.GetCustomerLimits:input_type -> mizan.customers.v1.GetCustomerLimitsRequest
-	12, // 31: mizan.customers.v1.CustomerService.CreateCustomer:output_type -> mizan.customers.v1.CreateCustomerResponse
-	14, // 32: mizan.customers.v1.CustomerService.GetCustomer:output_type -> mizan.customers.v1.GetCustomerResponse
-	16, // 33: mizan.customers.v1.CustomerService.RevealCustomerPii:output_type -> mizan.customers.v1.RevealCustomerPiiResponse
-	18, // 34: mizan.customers.v1.CustomerService.SubmitKyc:output_type -> mizan.customers.v1.SubmitKycResponse
-	20, // 35: mizan.customers.v1.CustomerService.GetKycStatus:output_type -> mizan.customers.v1.GetKycStatusResponse
-	22, // 36: mizan.customers.v1.CustomerService.GetCustomerLimits:output_type -> mizan.customers.v1.GetCustomerLimitsResponse
-	31, // [31:37] is the sub-list for method output_type
-	25, // [25:31] is the sub-list for method input_type
-	25, // [25:25] is the sub-list for extension type_name
-	25, // [25:25] is the sub-list for extension extendee
-	0,  // [0:25] is the sub-list for field type_name
+	10, // 21: mizan.customers.v1.SubmitKycResponse.accounts:type_name -> mizan.customers.v1.CustomerAccount
+	1,  // 22: mizan.customers.v1.GetKycStatusResponse.state:type_name -> mizan.customers.v1.KycState
+	9,  // 23: mizan.customers.v1.GetKycStatusResponse.latest:type_name -> mizan.customers.v1.KycRecord
+	0,  // 24: mizan.customers.v1.GetKycStatusResponse.customer_status:type_name -> mizan.customers.v1.CustomerStatus
+	10, // 25: mizan.customers.v1.GetKycStatusResponse.accounts:type_name -> mizan.customers.v1.CustomerAccount
+	11, // 26: mizan.customers.v1.GetCustomerLimitsResponse.limits:type_name -> mizan.customers.v1.Limit
+	12, // 27: mizan.customers.v1.CustomerService.CreateCustomer:input_type -> mizan.customers.v1.CreateCustomerRequest
+	14, // 28: mizan.customers.v1.CustomerService.GetCustomer:input_type -> mizan.customers.v1.GetCustomerRequest
+	16, // 29: mizan.customers.v1.CustomerService.RevealCustomerPii:input_type -> mizan.customers.v1.RevealCustomerPiiRequest
+	18, // 30: mizan.customers.v1.CustomerService.SubmitKyc:input_type -> mizan.customers.v1.SubmitKycRequest
+	20, // 31: mizan.customers.v1.CustomerService.GetKycStatus:input_type -> mizan.customers.v1.GetKycStatusRequest
+	22, // 32: mizan.customers.v1.CustomerService.GetCustomerLimits:input_type -> mizan.customers.v1.GetCustomerLimitsRequest
+	13, // 33: mizan.customers.v1.CustomerService.CreateCustomer:output_type -> mizan.customers.v1.CreateCustomerResponse
+	15, // 34: mizan.customers.v1.CustomerService.GetCustomer:output_type -> mizan.customers.v1.GetCustomerResponse
+	17, // 35: mizan.customers.v1.CustomerService.RevealCustomerPii:output_type -> mizan.customers.v1.RevealCustomerPiiResponse
+	19, // 36: mizan.customers.v1.CustomerService.SubmitKyc:output_type -> mizan.customers.v1.SubmitKycResponse
+	21, // 37: mizan.customers.v1.CustomerService.GetKycStatus:output_type -> mizan.customers.v1.GetKycStatusResponse
+	23, // 38: mizan.customers.v1.CustomerService.GetCustomerLimits:output_type -> mizan.customers.v1.GetCustomerLimitsResponse
+	33, // [33:39] is the sub-list for method output_type
+	27, // [27:33] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_mizan_customers_v1_customers_proto_init() }
@@ -1803,7 +1920,7 @@ func file_mizan_customers_v1_customers_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mizan_customers_v1_customers_proto_rawDesc), len(file_mizan_customers_v1_customers_proto_rawDesc)),
 			NumEnums:      7,
-			NumMessages:   16,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -40,8 +40,14 @@ service CustomerService {
   // audit row naming the caller, the actor and the purpose. Staff only.
   rpc RevealCustomerPii(RevealCustomerPiiRequest) returns (RevealCustomerPiiResponse);
 
-  // SubmitKyc opens a KYC record in state PENDING. A customer has at most one
-  // open (pending or verified) record at a time.
+  // SubmitKyc opens a KYC record, runs the ID document check on it and
+  // returns the record in its decided state: VERIFIED or REJECTED (or
+  // PENDING if the check could not be run; retry with the same key). The ID
+  // check is a mock in this version. On VERIFIED the customer becomes
+  // ACTIVE at tier "standard" and their ledger account and IBAN are opened;
+  // if that step is interrupted, retrying with the same key finishes it
+  // without opening a second account. A customer has at most one open
+  // (pending or verified) record at a time.
   rpc SubmitKyc(SubmitKycRequest) returns (SubmitKycResponse);
 
   // GetKycStatus returns the customer's current KYC state and latest record.
@@ -156,6 +162,13 @@ enum ErrorReason {
   ERROR_REASON_KEY_SERVICE_UNAVAILABLE = 10;
   // INTERNAL. Not caused by the caller; do not retry blindly.
   ERROR_REASON_INTERNAL = 11;
+  // UNAVAILABLE. The ledger did not answer while opening the customer's
+  // account. The KYC decision is recorded; retry the same request (same
+  // idempotency key) to finish opening the account.
+  ERROR_REASON_LEDGER_UNAVAILABLE = 12;
+  // UNAVAILABLE. The ID document check could not be run. The KYC record
+  // stays PENDING; retry the same request.
+  ERROR_REASON_ID_VERIFIER_UNAVAILABLE = 13;
 }
 
 // ---------------------------------------------------------------------------
@@ -216,6 +229,19 @@ message KycRecord {
   google.protobuf.Timestamp expires_at = 8;
   // For REJECTED: a reason code such as "document_expired". Never free text.
   string rejection_reason = 9;
+}
+
+// CustomerAccount is a customer's ledger account. The full IBAN is personal
+// data and is not returned; only its masked form.
+message CustomerAccount {
+  // The ledger's account id.
+  string ledger_account_id = 1;
+  // For example "AE07****3456".
+  string iban_masked = 2;
+  // ISO 4217 code.
+  string currency = 3;
+  // For example "current".
+  string product_code = 4;
 }
 
 // Limit is one limit in minor units of its currency.
@@ -286,6 +312,9 @@ message SubmitKycResponse {
   KycRecord record = 1;
   // True if an earlier request with the same key created this record.
   bool replayed = 2;
+  // The customer's ledger accounts, once KYC is VERIFIED and the account is
+  // open.
+  repeated CustomerAccount accounts = 3;
 }
 
 message GetKycStatusRequest {
@@ -298,6 +327,8 @@ message GetKycStatusResponse {
   // The latest record. Unset if none.
   KycRecord latest = 2;
   CustomerStatus customer_status = 3;
+  // The customer's ledger accounts. Empty until KYC is verified.
+  repeated CustomerAccount accounts = 4;
 }
 
 message GetCustomerLimitsRequest {
