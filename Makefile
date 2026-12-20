@@ -93,3 +93,16 @@ migrate: ledger-login ## Apply the ledger migrations to the local stack, as miza
 
 migrate-status: ledger-login ## Show which ledger migrations the local stack has
 	@$(GOOSE_LEDGER) status
+
+# sqlc generates internal/ledger/store/sqlcgen from the goose migration and
+# internal/ledger/store/queries. The generated code is committed.
+SQLC := go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
+
+.PHONY: sqlc sqlc-check
+sqlc: ## Regenerate the ledger store's sqlc code
+	$(SQLC) generate
+
+sqlc-check: ## Fail if the committed sqlc code is out of date
+	$(SQLC) generate
+	@git add -N internal/ledger/store/sqlcgen
+	@git diff --exit-code -- internal/ledger/store/sqlcgen || { echo "sqlc-check: generated code is stale; run 'make sqlc' and commit"; exit 1; }
