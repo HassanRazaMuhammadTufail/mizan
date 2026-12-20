@@ -106,3 +106,25 @@ sqlc-check: ## Fail if the committed sqlc code is out of date
 	$(SQLC) generate
 	@git add -N internal/ledger/store/sqlcgen
 	@git diff --exit-code -- internal/ledger/store/sqlcgen || { echo "sqlc-check: generated code is stale; run 'make sqlc' and commit"; exit 1; }
+
+# Container image: one Dockerfile for every service. Trivy runs from its
+# pinned image against a saved copy of the image (written under bin/, which is
+# git-ignored and overwritten on each run), so nothing is installed globally
+# and the Docker socket is never handed to a container.
+SERVICE     ?= ledger
+IMAGE       := mizan/$(SERVICE):dev
+IMAGE_TAR   := bin/image-$(SERVICE).tar
+TRIVY_IMAGE := aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+TRIVY       := docker run --rm -v mizan-trivycache:/root/.cache/trivy -v "$(CURDIR)/bin:/bin-in:ro" -v "$(CURDIR):/out" $(TRIVY_IMAGE) image --no-progress --input /bin-in/image-$(SERVICE).tar
+
+.PHONY: image image-scan sbom
+image: ## Build the SERVICE image (default ledger) as mizan/<service>:dev
+	docker build --build-arg SERVICE=$(SERVICE) --build-arg REVISION=$$(git rev-parse HEAD) -t $(IMAGE) .
+
+image-scan: ## Trivy: fail on HIGH/CRITICAL vulnerabilities that have a fix
+	@mkdir -p bin && docker save $(IMAGE) -o $(IMAGE_TAR)
+	$(TRIVY) --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1
+
+sbom: ## CycloneDX SBOM of the SERVICE image in sbom-<service>.cdx.json (git-ignored)
+	@mkdir -p bin && docker save $(IMAGE) -o $(IMAGE_TAR)
+	$(TRIVY) --format cyclonedx --output /out/sbom-$(SERVICE).cdx.json

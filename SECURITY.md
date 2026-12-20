@@ -18,6 +18,9 @@ rather than a public issue. I aim to reply within a week.
 - Known vulnerabilities in reachable dependencies, with govulncheck (`make vuln`)
 - Secrets anywhere in git history, with gitleaks (`make secrets-scan`)
 - The ledger schema's rule tests against a real Postgres (`make schema-test`)
+- The container image, built on a pinned distroless base and scanned with Trivy
+  for fixable HIGH and CRITICAL vulnerabilities (`make image-scan`)
+- A CycloneDX SBOM of the image, kept as a build artifact (`make sbom`)
 
 Workflow actions and container images are pinned by digest, the workflow token
 is read-only, and Dependabot proposes updates.
