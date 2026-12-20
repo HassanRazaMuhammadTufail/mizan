@@ -1,6 +1,6 @@
 # ADR-008: The proof harness
 
-**Status:** proposed · **Date:** 2026-12-19 · nothing built yet
+**Status:** proposed · **Date:** 2026-12-19 · built so far: `cmd/prove` with scenarios 1–5 and 9, invariants I1–I6 and both negative controls (phase 1 evidence)
 
 ## Context
 

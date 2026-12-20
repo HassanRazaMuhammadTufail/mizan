@@ -83,15 +83,15 @@ jobs:
           if-no-files-found: error
 
   prove:
-    name: proof harness (invariants and negative controls)
+    name: proof harness (invariants, scenarios 1-5 and 9, negative controls)
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
+      # make prove runs the harness in the pinned Go container on the
+      # runner's network (see the Makefile), so no host Go is needed.
       - run: make prove PROVE_SEED=20261220
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
