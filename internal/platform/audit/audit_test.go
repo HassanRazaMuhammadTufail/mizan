@@ -41,8 +41,13 @@ func newEnv(t *testing.T, schemas ...string) *env {
 	ctx := context.Background()
 	ctr, err := tcpostgres.Run(ctx, image,
 		tcpostgres.WithUsername("test"), tcpostgres.WithPassword("test"),
-		tcpostgres.BasicWaitStrategies(),
-		testcontainers.WithWaitStrategy(wait.ForListeningPort("5432/tcp").WithStartupTimeout(90*time.Second)),
+		// WithWaitStrategy replaces BasicWaitStrategies, so wait for both: the
+		// second "ready" line (the first comes from the temporary init server,
+		// which would answer 57P03) and the port.
+		testcontainers.WithWaitStrategy(wait.ForAll(
+			wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
+			wait.ForListeningPort("5432/tcp"),
+		).WithDeadline(90*time.Second)),
 	)
 	if err != nil {
 		t.Fatalf("start postgres (is Docker reachable?): %v", err)
