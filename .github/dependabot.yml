@@ -1,11 +1,23 @@
+# Updates go to develop, like every other change. Major versions (for
+# example Postgres 17 to 18) are a design decision, so they are skipped
+# here and planned by hand.
 version: 2
 updates:
   - package-ecosystem: github-actions
     directory: /
+    target-branch: develop
     schedule: { interval: weekly }
   - package-ecosystem: gomod
     directory: /
+    target-branch: develop
     schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
   - package-ecosystem: docker-compose
     directory: /
+    target-branch: develop
     schedule: { interval: weekly }
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
