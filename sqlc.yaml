@@ -1,0 +1,23 @@
+version: "2"
+sql:
+  - engine: postgresql
+    # The goose migration is the source of truth; sqlc reads only its Up section.
+    schema: migrations/ledger/00001_ledger_schema_v2.sql
+    queries: internal/ledger/store/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/ledger/store/sqlcgen
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.UUID
+          - db_type: date
+            go_type: time.Time
+          - db_type: date
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.Date
