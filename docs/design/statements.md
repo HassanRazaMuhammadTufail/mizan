@@ -107,21 +107,11 @@ ledger would need `pending_id` and the resolution on `ListEntriesResponse.Item`
 
 The generator calls `GetAccount` and `ListEntries` as service **`statements`**
 (the certificate's name; the actor is `system:statements`). The ledger policy
-(`internal/ledger/service/authz.go`) has no such service, and no existing one
-is a good fit: `payments`, `product`, `aml` and `prove` may read both, but
-`customers` may not list entries, and borrowing another service's identity
-puts a read-only job under a name that may also post. **Allow-list change
-needed**, two rows plus the table in the doc comment:
-
-```go
-ledgerv1.LedgerService_GetAccount_FullMethodName:  {payments, customers, product, aml, statements, prove},
-ledgerv1.LedgerService_ListEntries_FullMethodName: {payments, product, aml, statements, prove},
-```
-
-with `statements = "statements"` among the constants, and a certificate for
-`statements` in `scripts/certs.sh`. The statements job posts nothing, so no
-`txn_codes` change. Until then the tests, and a stop-gap deployment, use the
-`product` identity. `TestIntegrationStatementFromRealLedger` runs the real
+(`internal/ledger/service/authz.go`) gives `statements` exactly those two
+read RPCs and nothing else, so a leaked statements certificate cannot move
+money. Borrowing an existing identity was rejected: `customers` may not list
+entries, and `payments`, `product` and `aml` may also post. The job posts
+nothing, so there is no `txn_codes` change. `TestIntegrationStatementFromRealLedger` runs the real
 ledger server over mutual TLS with `LedgerPolicy()`.
 
 ## Running it
@@ -142,8 +132,8 @@ can be resumed or repeated safely, and produces the same bytes.
 
 ## Decisions for review
 
-1. Add the `statements` service to the ledger policy as above, or approve
-   running as `product`.
+1. A dedicated read-only `statements` service in the ledger policy (added in
+   this change), rather than running as `product`.
 2. Extend `ListEntries` with the hold id and resolution, if "open holds at
    month end" is wanted on the statement.
 3. Sign statements (like day seals) if the hash alone is not enough.

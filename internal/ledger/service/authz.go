@@ -41,37 +41,39 @@ func (p Policy) Allows(method, service string) bool {
 // post profit_accrual. The product engine's service name is "product" in
 // the certificate (scripts/certs.sh), here and in txn_codes.
 //
-//	RPC                    payments customers product  aml prove
-//	OpenAccount                -        x        x      -    x
-//	GetAccount                 x        x        x      x    x
-//	ListEntries                x        -        x      x    x
-//	Post                       x        -        x      -    x
-//	CreateHold                 x        -        -      -    x
-//	SettleHold                 x        -        -      -    x
-//	VoidHold                   x        -        -      -    x
-//	Reverse                    x        -        -      -    x
-//	RequestAccountChange       -        x        -      -    x
-//	ApproveAccountChange       -        x        -      -    x
+//	RPC                    payments customers product  aml statements prove
+//	OpenAccount                -        x        x      -       -        x
+//	GetAccount                 x        x        x      x       x        x
+//	ListEntries                x        -        x      x       x        x
+//	Post                       x        -        x      -       -        x
+//	CreateHold                 x        -        -      -       -        x
+//	SettleHold                 x        -        -      -       -        x
+//	VoidHold                   x        -        -      -       -        x
+//	Reverse                    x        -        -      -       -        x
+//	RequestAccountChange       -        x        -      -       -        x
+//	ApproveAccountChange       -        x        -      -       -        x
 //	grpc.health.v1.Health/*    any client with a verified certificate
 //	gRPC reflection            the same (registered only with GRPC_REFLECTION=true)
 //
-// prove is the test harness and may call everything. Any other name (ledger,
+// statements is the monthly statement job: read-only, so it can't post even
+// if its certificate leaks. prove is the test harness and may call everything. Any other name (ledger,
 // simulators, a certificate for "intruder") gets nothing. Settlement and
 // suspense accounts are opened by the product (bank set-up) identity or
 // prove; payments opens no accounts. Adding an RPC means adding a row:
 // TestPolicyCoversEveryRPC fails until it is there.
 func LedgerPolicy() Policy {
 	const (
-		payments  = "payments"
-		customers = "customers"
-		product   = "product"
-		aml       = "aml"
-		prove     = "prove"
+		payments   = "payments"
+		customers  = "customers"
+		product    = "product"
+		aml        = "aml"
+		statements = "statements"
+		prove      = "prove"
 	)
 	return Policy{
 		ledgerv1.LedgerService_OpenAccount_FullMethodName:          {customers, product, prove},
-		ledgerv1.LedgerService_GetAccount_FullMethodName:           {payments, customers, product, aml, prove},
-		ledgerv1.LedgerService_ListEntries_FullMethodName:          {payments, product, aml, prove},
+		ledgerv1.LedgerService_GetAccount_FullMethodName:           {payments, customers, product, aml, statements, prove},
+		ledgerv1.LedgerService_ListEntries_FullMethodName:          {payments, product, aml, statements, prove},
 		ledgerv1.LedgerService_Post_FullMethodName:                 {payments, product, prove},
 		ledgerv1.LedgerService_CreateHold_FullMethodName:           {payments, prove},
 		ledgerv1.LedgerService_SettleHold_FullMethodName:           {payments, prove},

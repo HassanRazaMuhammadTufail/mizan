@@ -29,11 +29,9 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/statements"
 )
 
-// statementsIdentity is the certificate name the generator uses in these
-// tests. The ledger's policy has no row for a "statements" service yet (see
-// docs/design/statements.md), so the tests use "product", which may call
-// both GetAccount and ListEntries.
-const statementsIdentity = "product"
+// statementsIdentity is the certificate name the generator uses: the
+// ledger policy's read-only "statements" service.
+const statementsIdentity = "statements"
 
 func leg(acct string, side ledgerv1.EntrySide, amt int64) *ledgerv1.Entry {
 	return &ledgerv1.Entry{AccountId: acct, Side: side, AmountMinor: amt, Currency: "AED"}
