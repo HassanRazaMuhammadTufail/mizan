@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.004.001.09">
+  <PmtRtr>
+    <GrpHdr>
+      <MsgId>RAIL20260314000002</MsgId>
+      <CreDtTm>2026-03-14T10:26:53Z</CreDtTm>
+      <NbOfTxs>1</NbOfTxs>
+      <SttlmInf>
+        <SttlmMtd>CLRG</SttlmMtd>
+      </SttlmInf>
+    </GrpHdr>
+    <TxInf>
+      <RtrId>RTR0000000001</RtrId>
+      <OrgnlEndToEndId>E2E-INV-2026-0042</OrgnlEndToEndId>
+      <OrgnlUETR>7b5a1c2e-3d4f-4a6b-8c7d-9e0f1a2b3c4d</OrgnlUETR>
+      <RtrdIntrBkSttlmAmt Ccy="AED">1250.50</RtrdIntrBkSttlmAmt>
+      <RtrRsnInf>
+        <Rsn>
+          <Cd>AC01</Cd>
+        </Rsn>
+      </RtrRsnInf>
+    </TxInf>
+  </PmtRtr>
+</Document>
