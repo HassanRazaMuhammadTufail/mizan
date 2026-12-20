@@ -132,8 +132,8 @@ Unbuilt RPCs (RevealCustomerPii) return `UNIMPLEMENTED`. The three screening RPC
 
 Caller identities: `onboarding` (the customer-facing onboarding backend
 behind Kong) and `console` (the operations console backend for staff) are
-new names; `payments`, `aml` and `prove` exist. Neither new name has a
-certificate in `scripts/certs.sh` yet.
+names added with this service; `payments`, `aml` and `prove` existed. All of
+them have certificates from `scripts/certs.sh`.
 
 ## Onboarding and KYC (P2.5)
 
