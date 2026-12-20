@@ -20,8 +20,10 @@ var update = flag.Bool("update", false, "rewrite golden files")
 // registered; IBANs are generated with the fictional bank codes 999 (Mizan)
 // and 998.
 const (
-	bicMizan = "MIZNAEA1XXX"
-	bicOther = "FKRLAEA2XXX"
+	// Fictional BICs. A location code ending in 0 marks a test and training
+	// BIC, so these can never be a live institution.
+	bicMizan = "MIZNAEA0XXX"
+	bicOther = "FKRLAEA0XXX"
 	uetr1    = "7b5a1c2e-3d4f-4a6b-8c7d-9e0f1a2b3c4d"
 	uetr2    = "c1d2e3f4-a5b6-4c7d-9e8f-0a1b2c3d4e5f"
 )
@@ -351,7 +353,7 @@ func TestParseRejects(t *testing.T) {
 		{"ccy unknown", g8, `Ccy="AED"`, `Ccy="ZZZ"`, p8Tx + "IntrBkSttlmAmt/@Ccy"},
 		{"ccy missing", g8, ` Ccy="AED"`, "", p8Tx + "IntrBkSttlmAmt/@Ccy"},
 		{"uetr", g8, uetr1, "7b5a1c2e-3d4f-4a6b-0c7d-9e0f1a2b3c4d", p8Tx + "PmtId/UETR"},
-		{"bic", g8, "<BICFI>MIZNAEA1XXX<", "<BICFI>MIZN<", p8Tx + "DbtrAgt/FinInstnId/BICFI"},
+		{"bic", g8, "<BICFI>MIZNAEA0XXX<", "<BICFI>MIZN<", p8Tx + "DbtrAgt/FinInstnId/BICFI"},
 		{"iban", g8, "<IBAN>" + ibanOf(t, iban.MizanBankCode, "0000000000000001") + "<", "<IBAN>AE000000000000000000000<", p8Tx + "DbtrAcct/Id/IBAN"},
 		{"name too long", g8, "Layla Example", strings.Repeat("x", 141), p8Tx + "Dbtr/Nm"},
 		{"two txs", g8, "</CdtTrfTxInf>", "</CdtTrfTxInf><CdtTrfTxInf/>", p8Tx[:len(p8Tx)-1]},

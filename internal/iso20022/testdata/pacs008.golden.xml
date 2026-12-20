@@ -27,12 +27,12 @@
       </DbtrAcct>
       <DbtrAgt>
         <FinInstnId>
-          <BICFI>MIZNAEA1XXX</BICFI>
+          <BICFI>MIZNAEA0XXX</BICFI>
         </FinInstnId>
       </DbtrAgt>
       <CdtrAgt>
         <FinInstnId>
-          <BICFI>FKRLAEA2XXX</BICFI>
+          <BICFI>FKRLAEA0XXX</BICFI>
         </FinInstnId>
       </CdtrAgt>
       <Cdtr>
