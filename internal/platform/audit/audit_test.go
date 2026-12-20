@@ -144,7 +144,7 @@ func TestRecordAndVerify(t *testing.T) {
 	// Atomic with the caller's transaction: a rolled-back change leaves no row.
 	boom := errors.New("boom")
 	err := db.WithIdentity(context.Background(), e.app, id, func(tx pgx.Tx) error {
-		_ = audit.Record(context.Background(), tx, "customer.updated", "x", nil) // unqualified: needs search_path
+		_ = mustRecorder(t, "demo").Record(context.Background(), tx, "customer.updated", "x", nil)
 		return boom
 	})
 	if !errors.Is(err, boom) {
@@ -154,23 +154,6 @@ func TestRecordAndVerify(t *testing.T) {
 	_ = e.auditor.QueryRow(context.Background(), `SELECT count(*) FROM demo.audit_log`).Scan(&n)
 	if n != 5 {
 		t.Fatalf("rows = %d, want 5", n)
-	}
-}
-
-func TestPackageRecordUsesSearchPath(t *testing.T) {
-	e := newEnv(t, "demo")
-	ctx := context.Background()
-	if _, err := e.super.Exec(ctx, `ALTER ROLE demo_svc SET search_path = demo`); err != nil {
-		t.Fatal(err)
-	}
-	e.app.Reset()
-	if err := db.WithIdentity(ctx, e.app, id, func(tx pgx.Tx) error {
-		return audit.Record(ctx, tx, "customer.created", "c1", map[string]any{"id": "c1"})
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if p := problems(t, e); len(p) != 0 {
-		t.Fatal(p)
 	}
 }
 
@@ -309,11 +292,11 @@ func TestSensitiveDetailsRejected(t *testing.T) {
 			Phone string `json:"phone"`
 		}{"1"},
 	} {
-		if err := audit.Record(ctx, nil, "customer.updated", "c1", d); !errors.Is(err, audit.ErrSensitiveDetails) {
+		if err := mustRecorder(t, "demo").Record(ctx, nil, "customer.updated", "c1", d); !errors.Is(err, audit.ErrSensitiveDetails) {
 			t.Errorf("%v: err = %v", d, err)
 		}
 	}
-	if err := audit.Record(ctx, nil, "customer.updated", "c1", []int{1}); err == nil {
+	if err := mustRecorder(t, "demo").Record(ctx, nil, "customer.updated", "c1", []int{1}); err == nil {
 		t.Error("non-object details accepted")
 	}
 }
@@ -362,4 +345,13 @@ func TestTwoSchemasTakeTheirOwnLock(t *testing.T) {
 		}
 		_ = tx.Rollback(ctx)
 	}
+}
+
+func mustRecorder(t *testing.T, schema string) audit.Recorder {
+	t.Helper()
+	r, err := audit.NewRecorder(schema)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }

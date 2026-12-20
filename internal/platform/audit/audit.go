@@ -89,15 +89,10 @@ func SQL(schema string) (string, error) {
 // ErrSensitiveDetails is returned when details carry a sensitive key.
 var ErrSensitiveDetails = errors.New("audit: details contain a sensitive key; pass ids, not PII")
 
-// Record writes one audit row in tx, which must carry an identity
-// (db.WithIdentity). It calls audit() unqualified, so the connection's
-// search_path must resolve to exactly one service schema; use
-// Recorder.Record to name the schema.
-func Record(ctx context.Context, tx pgx.Tx, action, subject string, details any) error {
-	return record(ctx, tx, "", action, subject, details)
-}
-
-// Recorder records into a named schema.
+// Recorder writes audit rows into one service schema. It always calls the
+// schema-qualified <schema>.audit(), never an unqualified audit(): resolving
+// the function through the caller's search_path would let a same-named
+// function earlier in the path receive the write.
 type Recorder struct{ schema string }
 
 // NewRecorder returns a Recorder for schema.
@@ -108,21 +103,21 @@ func NewRecorder(schema string) (Recorder, error) {
 	return Recorder{schema}, nil
 }
 
-// Record is Record with an explicit schema.
+// Record writes one audit row in tx, which must carry an identity
+// (db.WithIdentity), so the row commits or rolls back with the change.
 func (r Recorder) Record(ctx context.Context, tx pgx.Tx, action, subject string, details any) error {
 	return record(ctx, tx, r.schema, action, subject, details)
 }
 
 func record(ctx context.Context, tx pgx.Tx, schema, action, subject string, details any) error {
+	if schema == "" {
+		return errors.New("audit: use NewRecorder to name the schema")
+	}
 	js, err := encodeDetails(details)
 	if err != nil {
 		return err
 	}
-	fn := "audit"
-	if schema != "" {
-		fn = schema + ".audit"
-	}
-	if _, err := tx.Exec(ctx, "SELECT "+fn+"($1, $2, $3::jsonb)", action, subject, js); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT "+schema+".audit($1, $2, $3::jsonb)", action, subject, js); err != nil {
 		return fmt.Errorf("audit: record %s: %w", action, err)
 	}
 	return nil
