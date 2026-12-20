@@ -178,10 +178,8 @@ exactly 60,000 fils and charity 10,000.
 
 The Wakala postings use `profit_accrual`, which migration 00001 already
 grants to `product` on customer and expense accounts. Murabaha needs five
-new codes. This is the additive migration
-(`migrations/ledger/00002_product_codes.sql`, to be added by the ledger's
-owners; the engine's tests apply the identical
-`internal/product/testdata/ledger_00002_product_codes.sql`):
+new codes, added by the additive migration
+`migrations/ledger/00002_product_codes.sql`:
 
 ```sql
 INSERT INTO ledger.txn_codes VALUES

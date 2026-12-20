@@ -1,8 +1,5 @@
--- Proposed migrations/ledger/00002_product_codes.sql (additive). The product
--- engine's tests apply the Up section as mizan_ledger_owner on top of
--- 00001, because the ledger migrations belong to the ledger's owners and
--- are not changed from the product engine's branch. Keep the two identical.
--- Explained in docs/design/product-engine.md.
+-- Murabaha transaction codes for the product engine (P9.2). Additive to
+-- 00001; see docs/design/product-engine.md.
 
 -- +goose Up
 -- +goose StatementBegin

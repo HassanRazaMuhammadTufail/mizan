@@ -5,8 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"net"
-	"os"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -44,15 +42,6 @@ func newEnv(t *testing.T, openDay time.Time) *env {
 	ctx := context.Background()
 	ldb := ledgertest.New(t)
 
-	// The Murabaha transaction codes: the proposed additive migration.
-	sqlText, err := os.ReadFile("testdata/ledger_00002_product_codes.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	up, _, _ := strings.Cut(strings.SplitN(string(sqlText), "-- +goose Up", 2)[1], "-- +goose Down")
-	if _, err := ldb.Owner.Exec(ctx, up); err != nil {
-		t.Fatalf("apply product codes: %v", err)
-	}
 	// No posting exists yet, so the open day can simply be moved.
 	if _, err := ldb.Owner.Exec(ctx, "UPDATE ledger.business_days SET business_date = $1 WHERE status = 'open'", openDay); err != nil {
 		t.Fatal(err)

@@ -16,10 +16,8 @@ import (
 // MurabahaCode is the Murabaha financing product code.
 const MurabahaCode = "murabaha"
 
-// Ledger transaction codes Murabaha posts. They are not in ledger migration
-// 00001; docs/design/product-engine.md gives the additive migration
-// (internal/product/testdata/ledger_00002_product_codes.sql is the same SQL,
-// applied by the tests).
+// Ledger transaction codes Murabaha posts, added by ledger migration
+// 00002_product_codes.sql.
 const (
 	txnMurabahaPurchase      = "murabaha_purchase"
 	txnMurabahaSale          = "murabaha_sale"
