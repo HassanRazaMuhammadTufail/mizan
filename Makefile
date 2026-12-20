@@ -131,3 +131,17 @@ image-scan: ## Trivy: fail on HIGH/CRITICAL vulnerabilities that have a fix
 sbom: ## CycloneDX SBOM of the SERVICE image in sbom-<service>.cdx.json (git-ignored)
 	@mkdir -p bin && docker save $(IMAGE) -o $(IMAGE_TAR)
 	$(TRIVY) --format cyclonedx --output /out/sbom-$(SERVICE).cdx.json
+
+# Proof harness (ADR-008): an in-process ledger behind mTLS on a throwaway
+# Postgres (Docker), the main run, then the negative controls, which must
+# each make their invariant fail. Exit 0 only if the main run holds every
+# invariant and every control is caught. The JSON report is git-ignored
+# under bin/.
+PROVE_SEED   ?= 20261220
+PROVE_REPORT ?= bin/prove-report.json
+
+.PHONY: prove
+prove: ## Proof harness: invariants I1-I6 and the negative controls (Docker)
+	@mkdir -p $(dir $(PROVE_REPORT))
+	go run ./cmd/prove --embedded --seed $(PROVE_SEED) --controls \
+		--commit "$$(git rev-parse HEAD)" --report $(PROVE_REPORT)
