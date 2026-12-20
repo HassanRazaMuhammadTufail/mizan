@@ -327,10 +327,21 @@ func TestHoldExpiry(t *testing.T) {
 func (f *fixture) drainDeltas(t *testing.T) {
 	t.Helper()
 	j := ApplyBalanceDeltas{}
-	if err := runner(t, f.db.App, Options{}, j).RunOnce(context.Background(), j); err != nil {
-		t.Fatal(err)
+	// The worker's try-lock is transaction-scoped. A run that was just
+	// abandoned may still hold it while its backend shuts down; then RunOnce
+	// correctly applies nothing. Retry, as the next tick would in production.
+	deadline := time.Now().Add(10 * time.Second)
+	var n int64
+	for {
+		if err := runner(t, f.db.App, Options{}, j).RunOnce(context.Background(), j); err != nil {
+			t.Fatal(err)
+		}
+		if n = f.count(t, `SELECT count(*) FROM ledger.balance_deltas`); n == 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
 	}
-	if n := f.count(t, `SELECT count(*) FROM ledger.balance_deltas`); n != 0 {
+	if n != 0 {
 		t.Fatalf("%d deltas still queued", n)
 	}
 }
