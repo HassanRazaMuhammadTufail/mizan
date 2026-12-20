@@ -45,7 +45,7 @@ func (q *Queries) FindCustomerByEmiratesIDIndex(ctx context.Context, arg FindCus
 
 const getCustomer = `-- name: GetCustomer :one
 SELECT c.id, c.status, c.tier, c.full_name, c.date_of_birth, c.nationality, c.mobile, c.email,
-       c.screening_status, c.emirates_id_index_version, c.create_request_hash,
+       c.screening_status, c.enhanced_due_diligence, c.emirates_id_index_version, c.create_request_hash,
        c.created_at, c.updated_at,
        coalesce(k.state::text, '')::text AS kyc_state
 FROM customers.customers c
@@ -66,6 +66,7 @@ type GetCustomerRow struct {
 	Mobile                 string
 	Email                  string
 	ScreeningStatus        CustomersScreeningStatus
+	EnhancedDueDiligence   bool
 	EmiratesIDIndexVersion int32
 	CreateRequestHash      []byte
 	CreatedAt              pgtype.Timestamptz
@@ -87,6 +88,7 @@ func (q *Queries) GetCustomer(ctx context.Context, id uuid.UUID) (GetCustomerRow
 		&i.Mobile,
 		&i.Email,
 		&i.ScreeningStatus,
+		&i.EnhancedDueDiligence,
 		&i.EmiratesIDIndexVersion,
 		&i.CreateRequestHash,
 		&i.CreatedAt,

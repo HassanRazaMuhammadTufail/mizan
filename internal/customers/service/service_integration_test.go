@@ -60,7 +60,7 @@ func TestCustomersEndToEnd(t *testing.T) {
 	}
 	logs := &syncBuffer{}
 	log := logging.New(logs, "customers", slog.LevelDebug)
-	svc, err := New(Deps{Store: st, Kyc: st, Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{}, Logger: log})
+	svc, err := New(Deps{Store: st, Kyc: st, Screening: st, Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{}, Logger: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -189,7 +189,7 @@ func TestCustomersEndToEnd(t *testing.T) {
 			c.GetEmailMasked() != "m***@example.ae" || c.GetNationality() != "AE" || c.GetTier() != "basic" ||
 			c.GetStatus() != customersv1.CustomerStatus_CUSTOMER_STATUS_PENDING ||
 			c.GetKycState() != customersv1.KycState_KYC_STATE_NOT_SUBMITTED ||
-			c.GetScreeningStatus() != customersv1.ScreeningStatus_SCREENING_STATUS_NOT_SCREENED {
+			c.GetScreeningStatus() != customersv1.ScreeningStatus_SCREENING_STATUS_CLEAR {
 			t.Fatalf("customer %v", c)
 		}
 		raw := c.String()

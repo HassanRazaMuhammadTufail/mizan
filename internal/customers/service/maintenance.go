@@ -72,7 +72,8 @@ func (s *Service) CompleteAccountOpenings(ctx context.Context) (int, error) {
 	return done, errors.Join(errs...)
 }
 
-// RunMaintenance runs ExpireKyc and CompleteAccountOpenings every interval
+// RunMaintenance runs ExpireKyc, CompleteAccountOpenings, ScreenUnscreened and
+// SyncScreeningLedger every interval
 // until ctx ends. Failures are logged and retried at the next tick.
 func (s *Service) RunMaintenance(ctx context.Context, every time.Duration) {
 	t := time.NewTicker(every)
@@ -87,6 +88,16 @@ func (s *Service) RunMaintenance(ctx context.Context, every time.Duration) {
 			s.log.ErrorContext(ctx, "account opening pass failed", "completed", n)
 		} else if n > 0 {
 			s.log.InfoContext(ctx, "account opening pass", "completed", n)
+		}
+		if n, err := s.ScreenUnscreened(ctx); err != nil {
+			s.log.ErrorContext(ctx, "unscreened customers pass failed", "screened", n)
+		} else if n > 0 {
+			s.log.InfoContext(ctx, "unscreened customers pass", "screened", n)
+		}
+		if n, err := s.SyncScreeningLedger(ctx); err != nil {
+			s.log.ErrorContext(ctx, "screening ledger sync pass failed", "synced", n)
+		} else if n > 0 {
+			s.log.InfoContext(ctx, "screening ledger sync pass", "synced", n)
 		}
 		select {
 		case <-ctx.Done():

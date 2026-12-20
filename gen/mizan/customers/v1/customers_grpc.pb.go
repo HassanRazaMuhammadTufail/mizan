@@ -35,12 +35,15 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	CustomerService_CreateCustomer_FullMethodName    = "/mizan.customers.v1.CustomerService/CreateCustomer"
-	CustomerService_GetCustomer_FullMethodName       = "/mizan.customers.v1.CustomerService/GetCustomer"
-	CustomerService_RevealCustomerPii_FullMethodName = "/mizan.customers.v1.CustomerService/RevealCustomerPii"
-	CustomerService_SubmitKyc_FullMethodName         = "/mizan.customers.v1.CustomerService/SubmitKyc"
-	CustomerService_GetKycStatus_FullMethodName      = "/mizan.customers.v1.CustomerService/GetKycStatus"
-	CustomerService_GetCustomerLimits_FullMethodName = "/mizan.customers.v1.CustomerService/GetCustomerLimits"
+	CustomerService_CreateCustomer_FullMethodName            = "/mizan.customers.v1.CustomerService/CreateCustomer"
+	CustomerService_GetCustomer_FullMethodName               = "/mizan.customers.v1.CustomerService/GetCustomer"
+	CustomerService_RevealCustomerPii_FullMethodName         = "/mizan.customers.v1.CustomerService/RevealCustomerPii"
+	CustomerService_SubmitKyc_FullMethodName                 = "/mizan.customers.v1.CustomerService/SubmitKyc"
+	CustomerService_GetKycStatus_FullMethodName              = "/mizan.customers.v1.CustomerService/GetKycStatus"
+	CustomerService_GetCustomerLimits_FullMethodName         = "/mizan.customers.v1.CustomerService/GetCustomerLimits"
+	CustomerService_ListScreeningCases_FullMethodName        = "/mizan.customers.v1.CustomerService/ListScreeningCases"
+	CustomerService_ResolveScreeningMatch_FullMethodName     = "/mizan.customers.v1.CustomerService/ResolveScreeningMatch"
+	CustomerService_ApproveScreeningDismissal_FullMethodName = "/mizan.customers.v1.CustomerService/ApproveScreeningDismissal"
 )
 
 // CustomerServiceClient is the client API for CustomerService service.
@@ -76,6 +79,21 @@ type CustomerServiceClient interface {
 	// GetCustomerLimits returns the limits that apply to the customer now,
 	// from their tier.
 	GetCustomerLimits(ctx context.Context, in *GetCustomerLimitsRequest, opts ...grpc.CallOption) (*GetCustomerLimitsResponse, error)
+	// ListScreeningCases returns sanctions screening cases a person has to
+	// decide or that are being closed, oldest first. Staff only.
+	ListScreeningCases(ctx context.Context, in *ListScreeningCasesRequest, opts ...grpc.CallOption) (*ListScreeningCasesResponse, error)
+	// ResolveScreeningMatch records a person's decision on a case. CONFIRM
+	// freezes the customer and their ledger accounts at once. DISMISS restores
+	// the customer; if they have a ledger account the unblock needs a second
+	// person (ApproveScreeningDismissal), and the case is DISMISSAL_REQUESTED
+	// until then. Idempotent: repeating a decision returns the case and
+	// finishes any ledger step left undone. Staff only.
+	ResolveScreeningMatch(ctx context.Context, in *ResolveScreeningMatchRequest, opts ...grpc.CallOption) (*ResolveScreeningMatchResponse, error)
+	// ApproveScreeningDismissal is the second person's approval of a dismissal
+	// that waits on the ledger's maker-checker. The approver must be a
+	// different person from the one who dismissed it (SAME_MAKER_AND_CHECKER).
+	// Staff only.
+	ApproveScreeningDismissal(ctx context.Context, in *ApproveScreeningDismissalRequest, opts ...grpc.CallOption) (*ApproveScreeningDismissalResponse, error)
 }
 
 type customerServiceClient struct {
@@ -146,6 +164,36 @@ func (c *customerServiceClient) GetCustomerLimits(ctx context.Context, in *GetCu
 	return out, nil
 }
 
+func (c *customerServiceClient) ListScreeningCases(ctx context.Context, in *ListScreeningCasesRequest, opts ...grpc.CallOption) (*ListScreeningCasesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListScreeningCasesResponse)
+	err := c.cc.Invoke(ctx, CustomerService_ListScreeningCases_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *customerServiceClient) ResolveScreeningMatch(ctx context.Context, in *ResolveScreeningMatchRequest, opts ...grpc.CallOption) (*ResolveScreeningMatchResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveScreeningMatchResponse)
+	err := c.cc.Invoke(ctx, CustomerService_ResolveScreeningMatch_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *customerServiceClient) ApproveScreeningDismissal(ctx context.Context, in *ApproveScreeningDismissalRequest, opts ...grpc.CallOption) (*ApproveScreeningDismissalResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApproveScreeningDismissalResponse)
+	err := c.cc.Invoke(ctx, CustomerService_ApproveScreeningDismissal_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CustomerServiceServer is the server API for CustomerService service.
 // All implementations must embed UnimplementedCustomerServiceServer
 // for forward compatibility.
@@ -179,6 +227,21 @@ type CustomerServiceServer interface {
 	// GetCustomerLimits returns the limits that apply to the customer now,
 	// from their tier.
 	GetCustomerLimits(context.Context, *GetCustomerLimitsRequest) (*GetCustomerLimitsResponse, error)
+	// ListScreeningCases returns sanctions screening cases a person has to
+	// decide or that are being closed, oldest first. Staff only.
+	ListScreeningCases(context.Context, *ListScreeningCasesRequest) (*ListScreeningCasesResponse, error)
+	// ResolveScreeningMatch records a person's decision on a case. CONFIRM
+	// freezes the customer and their ledger accounts at once. DISMISS restores
+	// the customer; if they have a ledger account the unblock needs a second
+	// person (ApproveScreeningDismissal), and the case is DISMISSAL_REQUESTED
+	// until then. Idempotent: repeating a decision returns the case and
+	// finishes any ledger step left undone. Staff only.
+	ResolveScreeningMatch(context.Context, *ResolveScreeningMatchRequest) (*ResolveScreeningMatchResponse, error)
+	// ApproveScreeningDismissal is the second person's approval of a dismissal
+	// that waits on the ledger's maker-checker. The approver must be a
+	// different person from the one who dismissed it (SAME_MAKER_AND_CHECKER).
+	// Staff only.
+	ApproveScreeningDismissal(context.Context, *ApproveScreeningDismissalRequest) (*ApproveScreeningDismissalResponse, error)
 	mustEmbedUnimplementedCustomerServiceServer()
 }
 
@@ -206,6 +269,15 @@ func (UnimplementedCustomerServiceServer) GetKycStatus(context.Context, *GetKycS
 }
 func (UnimplementedCustomerServiceServer) GetCustomerLimits(context.Context, *GetCustomerLimitsRequest) (*GetCustomerLimitsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetCustomerLimits not implemented")
+}
+func (UnimplementedCustomerServiceServer) ListScreeningCases(context.Context, *ListScreeningCasesRequest) (*ListScreeningCasesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListScreeningCases not implemented")
+}
+func (UnimplementedCustomerServiceServer) ResolveScreeningMatch(context.Context, *ResolveScreeningMatchRequest) (*ResolveScreeningMatchResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveScreeningMatch not implemented")
+}
+func (UnimplementedCustomerServiceServer) ApproveScreeningDismissal(context.Context, *ApproveScreeningDismissalRequest) (*ApproveScreeningDismissalResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApproveScreeningDismissal not implemented")
 }
 func (UnimplementedCustomerServiceServer) mustEmbedUnimplementedCustomerServiceServer() {}
 func (UnimplementedCustomerServiceServer) testEmbeddedByValue()                         {}
@@ -336,6 +408,60 @@ func _CustomerService_GetCustomerLimits_Handler(srv interface{}, ctx context.Con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CustomerService_ListScreeningCases_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListScreeningCasesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CustomerServiceServer).ListScreeningCases(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CustomerService_ListScreeningCases_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CustomerServiceServer).ListScreeningCases(ctx, req.(*ListScreeningCasesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CustomerService_ResolveScreeningMatch_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveScreeningMatchRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CustomerServiceServer).ResolveScreeningMatch(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CustomerService_ResolveScreeningMatch_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CustomerServiceServer).ResolveScreeningMatch(ctx, req.(*ResolveScreeningMatchRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CustomerService_ApproveScreeningDismissal_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApproveScreeningDismissalRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CustomerServiceServer).ApproveScreeningDismissal(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CustomerService_ApproveScreeningDismissal_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CustomerServiceServer).ApproveScreeningDismissal(ctx, req.(*ApproveScreeningDismissalRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CustomerService_ServiceDesc is the grpc.ServiceDesc for CustomerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -366,6 +492,18 @@ var CustomerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetCustomerLimits",
 			Handler:    _CustomerService_GetCustomerLimits_Handler,
+		},
+		{
+			MethodName: "ListScreeningCases",
+			Handler:    _CustomerService_ListScreeningCases_Handler,
+		},
+		{
+			MethodName: "ResolveScreeningMatch",
+			Handler:    _CustomerService_ResolveScreeningMatch_Handler,
+		},
+		{
+			MethodName: "ApproveScreeningDismissal",
+			Handler:    _CustomerService_ApproveScreeningDismissal_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

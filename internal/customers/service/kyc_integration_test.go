@@ -20,6 +20,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
+	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerstest"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store"
@@ -36,14 +37,14 @@ import (
 // has opened the account, to model a crash between the ledger call and the
 // link being recorded.
 type crashLedger struct {
-	inner   Ledger
+	Ledger               // the real client; the screening calls pass straight through
 	crashes atomic.Int32 // calls still to fail after the real call
 	calls   atomic.Int32
 }
 
 func (c *crashLedger) OpenCustomerAccount(ctx context.Context, id uuid.UUID, cur, prod string) (uuid.UUID, error) {
 	c.calls.Add(1)
-	acc, err := c.inner.OpenCustomerAccount(ctx, id, cur, prod)
+	acc, err := c.Ledger.OpenCustomerAccount(ctx, id, cur, prod)
 	if err == nil && c.crashes.Add(-1) >= 0 {
 		return uuid.Nil, errors.New("injected crash after the ledger call")
 	}
@@ -56,6 +57,7 @@ type kycEnv struct {
 	svc    *Service
 	client customersv1.CustomerServiceClient
 	ledger *crashLedger
+	lraw   ledgerv1.LedgerServiceClient // the real ledger, for fixtures and for what the ledger refuses
 	mock   MockIDVerifier
 	logs   *syncBuffer
 	clock  atomic.Pointer[time.Time]
@@ -84,7 +86,8 @@ func newKycEnv(t *testing.T) *kycEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	e.ledger = &crashLedger{inner: lc}
+	e.ledger = &crashLedger{Ledger: lc}
+	e.lraw = ledgerv1.NewLedgerServiceClient(conn)
 
 	keys := customerstest.NewFakeKeys()
 	ciph, err := envelope.New(keys)
@@ -96,7 +99,7 @@ func newKycEnv(t *testing.T) *kycEnv {
 		t.Fatal(err)
 	}
 	log := logging.New(e.logs, "customers", slog.LevelDebug)
-	e.svc, err = New(Deps{Store: st, Kyc: st, Ledger: e.ledger, Verifier: e.mock, Sealer: ciph, Hasher: keys,
+	e.svc, err = New(Deps{Store: st, Kyc: st, Screening: st, Lists: testLists(t), Ledger: e.ledger, Verifier: e.mock, Sealer: ciph, Hasher: keys,
 		Identity: MetadataIdentity{}, Logger: log})
 	if err != nil {
 		t.Fatal(err)
@@ -507,7 +510,7 @@ func walkSQL(to string) string {
 	return `UPDATE customers.kyc_records SET state='pending' WHERE id=$1`
 }
 
-type failingLedger struct{}
+type failingLedger struct{ nopLedger }
 
 func (failingLedger) OpenCustomerAccount(context.Context, uuid.UUID, string, string) (uuid.UUID, error) {
 	return uuid.Nil, unavailable()

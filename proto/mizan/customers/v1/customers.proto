@@ -56,6 +56,24 @@ service CustomerService {
   // GetCustomerLimits returns the limits that apply to the customer now,
   // from their tier.
   rpc GetCustomerLimits(GetCustomerLimitsRequest) returns (GetCustomerLimitsResponse);
+
+  // ListScreeningCases returns sanctions screening cases a person has to
+  // decide or that are being closed, oldest first. Staff only.
+  rpc ListScreeningCases(ListScreeningCasesRequest) returns (ListScreeningCasesResponse);
+
+  // ResolveScreeningMatch records a person's decision on a case. CONFIRM
+  // freezes the customer and their ledger accounts at once. DISMISS restores
+  // the customer; if they have a ledger account the unblock needs a second
+  // person (ApproveScreeningDismissal), and the case is DISMISSAL_REQUESTED
+  // until then. Idempotent: repeating a decision returns the case and
+  // finishes any ledger step left undone. Staff only.
+  rpc ResolveScreeningMatch(ResolveScreeningMatchRequest) returns (ResolveScreeningMatchResponse);
+
+  // ApproveScreeningDismissal is the second person's approval of a dismissal
+  // that waits on the ledger's maker-checker. The approver must be a
+  // different person from the one who dismissed it (SAME_MAKER_AND_CHECKER).
+  // Staff only.
+  rpc ApproveScreeningDismissal(ApproveScreeningDismissalRequest) returns (ApproveScreeningDismissalResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -106,6 +124,38 @@ enum ScreeningStatus {
   SCREENING_STATUS_POTENTIAL_MATCH = 3;
   // Confirmed; the customer's accounts are frozen.
   SCREENING_STATUS_CONFIRMED_MATCH = 4;
+}
+
+// ScreeningCaseState is where a sanctions case is.
+enum ScreeningCaseState {
+  SCREENING_CASE_STATE_UNSPECIFIED = 0;
+  // Suspended, waiting for a person to confirm or dismiss it.
+  SCREENING_CASE_STATE_OPEN = 1;
+  // Confirmed: the customer is frozen (status SUSPENDED, screening status
+  // CONFIRMED_MATCH) and their ledger accounts are frozen.
+  SCREENING_CASE_STATE_CONFIRMED = 2;
+  // Dismissed by one person; the ledger unblock waits for a second.
+  SCREENING_CASE_STATE_DISMISSAL_REQUESTED = 3;
+  // Dismissed; the customer is restored. Final.
+  SCREENING_CASE_STATE_DISMISSED = 4;
+}
+
+// ScreeningBand is how strong a screening candidate scored.
+enum ScreeningBand {
+  SCREENING_BAND_UNSPECIFIED = 0;
+  SCREENING_BAND_CLEAR = 1;
+  // Needs a person's review.
+  SCREENING_BAND_POTENTIAL = 2;
+  // A near-certain name match. Still needs a person's confirmation: nothing
+  // is frozen on a score alone.
+  SCREENING_BAND_STRONG = 3;
+}
+
+// ScreeningDecision is a person's decision on a case.
+enum ScreeningDecision {
+  SCREENING_DECISION_UNSPECIFIED = 0;
+  SCREENING_DECISION_CONFIRM = 1;
+  SCREENING_DECISION_DISMISS = 2;
 }
 
 // LimitKind is what a limit bounds.
@@ -169,6 +219,16 @@ enum ErrorReason {
   // UNAVAILABLE. The ID document check could not be run. The KYC record
   // stays PENDING; retry the same request.
   ERROR_REASON_ID_VERIFIER_UNAVAILABLE = 13;
+  // NOT_FOUND. No such screening case.
+  ERROR_REASON_SCREENING_CASE_NOT_FOUND = 14;
+  // FAILED_PRECONDITION. The case is not in a state that allows this.
+  ERROR_REASON_SCREENING_CASE_STATE_NOT_ALLOWED = 15;
+  // PERMISSION_DENIED. The approver is the person who made the request; the
+  // ledger requires a different person.
+  ERROR_REASON_SAME_MAKER_AND_CHECKER = 16;
+  // UNAVAILABLE. Sanctions screening could not run (the lists are not
+  // loaded). Nothing was recorded; retry.
+  ERROR_REASON_SCREENING_UNAVAILABLE = 17;
 }
 
 // ---------------------------------------------------------------------------
@@ -196,6 +256,36 @@ message Customer {
   KycState kyc_state = 9;
   google.protobuf.Timestamp created_at = 10;
   google.protobuf.Timestamp updated_at = 11;
+  // Politically exposed person: staff must apply enhanced due diligence.
+  // Not a block. Only for staff callers; false for every other caller, as is
+  // screening_status (UNSPECIFIED for them) so a customer-facing caller
+  // cannot tip a customer off. status is still shown.
+  bool enhanced_due_diligence = 12;
+}
+
+// ScreeningCase is a sanctions candidate a person decides. It holds ids and a
+// score, never a name.
+message ScreeningCase {
+  string id = 1;
+  string customer_id = 2;
+  ScreeningCaseState state = 3;
+  ScreeningBand band = 4;
+  // 0 to 1.
+  double score = 5;
+  // The id of the listed entry in the sanctions list.
+  string list_entry_id = 6;
+  // Which lists, as loaded, produced the match.
+  string list_version = 7;
+  google.protobuf.Timestamp opened_at = 8;
+  // `user:<id>` of the person who decided, and when. Empty while OPEN.
+  string decided_by = 9;
+  google.protobuf.Timestamp decided_at = 10;
+  // `user:<id>` of the person who approved the dismissal, and when.
+  string approved_by = 11;
+  google.protobuf.Timestamp approved_at = 12;
+  // False while the ledger accounts do not yet reflect an OPEN (debit
+  // blocked) or CONFIRMED (frozen) case; a background pass finishes it.
+  bool ledger_synced = 13;
 }
 
 // CustomerPii is a customer's full personal data. Returned only by
@@ -338,4 +428,35 @@ message GetCustomerLimitsRequest {
 message GetCustomerLimitsResponse {
   string tier = 1;
   repeated Limit limits = 2;
+}
+
+message ListScreeningCasesRequest {
+  // Only cases in this state. Unspecified lists every case that is not
+  // DISMISSED.
+  ScreeningCaseState state = 1;
+  // Only this customer's cases, including dismissed ones.
+  string customer_id = 2;
+  // 1 to 100; default 50.
+  int32 page_size = 3;
+}
+
+message ListScreeningCasesResponse {
+  repeated ScreeningCase cases = 1;
+}
+
+message ResolveScreeningMatchRequest {
+  string case_id = 1;
+  ScreeningDecision decision = 2;
+}
+
+message ResolveScreeningMatchResponse {
+  ScreeningCase screening_case = 1;
+}
+
+message ApproveScreeningDismissalRequest {
+  string case_id = 1;
+}
+
+message ApproveScreeningDismissalResponse {
+  ScreeningCase screening_case = 1;
 }
