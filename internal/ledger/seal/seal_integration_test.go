@@ -314,8 +314,13 @@ func startLedgerDB(ctx context.Context, t *testing.T) (super, app, auditor *pgxp
 		tcpostgres.WithPassword("test"),
 		tcpostgres.WithOrderedInitScripts(
 			filepath.Join(initDir, "01-databases.sql"), filepath.Join(initDir, "02-ledger-roles.sql")),
-		tcpostgres.BasicWaitStrategies(),
-		testcontainers.WithWaitStrategy(wait.ForListeningPort("5432/tcp").WithStartupTimeout(90*time.Second)),
+		// WithWaitStrategy replaces BasicWaitStrategies, so the log wait is
+		// restated here: the init scripts run on a temporary server, and only
+		// the second "ready" line is the real one.
+		testcontainers.WithWaitStrategy(wait.ForAll(
+			wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
+			wait.ForListeningPort("5432/tcp"),
+		).WithDeadline(90*time.Second)),
 	)
 	if err != nil {
 		t.Fatalf("start postgres (is Docker reachable?): %v", err)
@@ -327,7 +332,16 @@ func startLedgerDB(ctx context.Context, t *testing.T) (super, app, auditor *pgxp
 	}
 	open := func(user, pw string) *pgxpool.Pool {
 		dsn := fmt.Sprintf("postgres://%s:%s@%s/ledger?sslmode=disable", user, pw, hostPort)
-		p, err := db.Open(ctx, db.Config{DSN: dsn, AllowInsecureForTests: true})
+		var p *pgxpool.Pool
+		var err error
+		// Belt and braces: retry while Postgres still answers 57P03.
+		for attempt := 0; attempt < 20; attempt++ {
+			p, err = db.Open(ctx, db.Config{DSN: dsn, AllowInsecureForTests: true})
+			if err == nil || !strings.Contains(err.Error(), "57P03") {
+				break
+			}
+			time.Sleep(250 * time.Millisecond)
+		}
 		if err != nil {
 			t.Fatalf("connect as %s: %v", user, err)
 		}
