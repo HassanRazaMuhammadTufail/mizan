@@ -5,7 +5,7 @@
 > Revised after review. The first draft said balances are "never stored"; this
 > version stores them as a cache of the entries, adds currencies and pending
 > transfers, and closes a hole in the zero-sum check. The schema that
-> implements it is [`docs/design/ledger-schema.sql`](../design/ledger-schema.sql),
+> implements it is [`migrations/ledger/00001_ledger_schema_v2.sql`](../../migrations/ledger/00001_ledger_schema_v2.sql),
 > explained in [`docs/design/ledger-schema.md`](../design/ledger-schema.md).
 
 ## Context
