@@ -28,10 +28,16 @@ GOOSE_CUSTOMERS = PGPASSWORD="$$(cat .secrets/customers_migrate_password)" \
 	-v "$(CURDIR)/migrations:/migrations:ro" -v "$(CURDIR)/.certs/ca.crt:/ca.crt:ro" \
 	-v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build $(GO_IMAGE) \
 	go run -tags '$(GOOSE_TAGS)' $(GOOSE_PKG) -dir /migrations/customers postgres '$(CUSTOMERS_DSN)'
+PAYMENTS_DSN := host=localhost port=5432 dbname=payments user=mizan_payments_migrate sslmode=verify-full sslrootcert=/ca.crt
+GOOSE_PAYMENTS = PGPASSWORD="$$(cat .secrets/payments_migrate_password)" \
+	docker run --rm -e PGPASSWORD --network "container:$$(docker compose --profile core ps -q postgres)" \
+	-v "$(CURDIR)/migrations:/migrations:ro" -v "$(CURDIR)/.certs/ca.crt:/ca.crt:ro" \
+	-v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build $(GO_IMAGE) \
+	go run -tags '$(GOOSE_TAGS)' $(GOOSE_PKG) -dir /migrations/payments postgres '$(PAYMENTS_DSN)'
 
 .PHONY: help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up down \
-        migrate migrate-status ledger-login customers-login ledger-dsn ledger-ready demo
+        migrate migrate-status ledger-login customers-login payments-login ledger-dsn ledger-ready demo
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -75,7 +81,7 @@ concurrency-test: ## Ledger schema under concurrent load (Docker)
 
 secrets: ## Create local secrets for compose (git-ignored)
 	@mkdir -p .secrets && chmod 700 .secrets
-	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token openbao_customers_token customers_migrate_password customers_app_password; do \
+	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token openbao_customers_token customers_migrate_password customers_app_password payments_migrate_password payments_app_password; do \
 	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
 	done
 	@$(MAKE) --no-print-directory ledger-dsn
@@ -125,26 +131,35 @@ customers-login: secrets
 	  echo "ALTER ROLE mizan_customers_app_login PASSWORD :'pw';") \
 	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 
-migrate: ledger-login customers-login ## Apply the ledger and customers migrations to the local stack, each as its owner role over TLS
+payments-login: secrets
+	@(printf '\\set pw '; cat .secrets/payments_migrate_password; \
+	  echo "ALTER ROLE mizan_payments_migrate PASSWORD :'pw';"; \
+	  printf '\\set pw '; cat .secrets/payments_app_password; \
+	  echo "ALTER ROLE mizan_payments_app_login PASSWORD :'pw';") \
+	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
+
+migrate: ledger-login customers-login payments-login ## Apply the ledger, customers and payments migrations to the local stack, each as its owner role over TLS
 	@$(GOOSE_LEDGER) up
 	@$(GOOSE_CUSTOMERS) up
+	@$(GOOSE_PAYMENTS) up
 
-migrate-status: ledger-login customers-login ## Show which migrations the local stack has
+migrate-status: ledger-login customers-login payments-login ## Show which migrations the local stack has
 	@$(GOOSE_LEDGER) status
 	@$(GOOSE_CUSTOMERS) status
+	@$(GOOSE_PAYMENTS) status
 
 # sqlc generates internal/ledger/store/sqlcgen from the goose migration and
 # internal/ledger/store/queries. The generated code is committed.
 SQLC := go run github.com/sqlc-dev/sqlc/cmd/sqlc@v1.31.1
 
 .PHONY: sqlc sqlc-check
-sqlc: ## Regenerate the ledger and customers stores' sqlc code
+sqlc: ## Regenerate the ledger, customers and payments stores' sqlc code
 	$(SQLC) generate
 
 sqlc-check: ## Fail if the committed sqlc code is out of date
 	$(SQLC) generate
-	@git add -N internal/ledger/store/sqlcgen internal/customers/store/sqlcgen
-	@git diff --exit-code -- internal/ledger/store/sqlcgen internal/customers/store/sqlcgen || { echo "sqlc-check: generated code is stale; run 'make sqlc' and commit"; exit 1; }
+	@git add -N internal/ledger/store/sqlcgen internal/customers/store/sqlcgen internal/payments/store/sqlcgen
+	@git diff --exit-code -- internal/ledger/store/sqlcgen internal/customers/store/sqlcgen internal/payments/store/sqlcgen || { echo "sqlc-check: generated code is stale; run 'make sqlc' and commit"; exit 1; }
 
 # Container image: one Dockerfile for every service. Trivy runs from its
 # pinned image against a saved copy of the image (written under bin/, which is
