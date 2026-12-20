@@ -9,6 +9,7 @@ runtime role the service connects with
 | Folder | Database | What is there |
 |---|---|---|
 | [`ledger/`](ledger/) | `ledger` | `00001_ledger_schema_v2.sql`: the approved ledger schema v2 ([design](../docs/design/ledger-schema.md)) |
+| [`customers/`](customers/) | `customers` | `00001_customers_schema.sql`: customers, KYC, tiers and limits, accounts and IBANs, its own audit log ([design](../docs/design/customers.md)); roles in [`03-customers-roles.sql`](../deploy/postgres/init/03-customers-roles.sql) |
 
 ## Two layers: cluster and database
 
