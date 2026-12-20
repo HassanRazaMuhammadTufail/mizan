@@ -90,13 +90,22 @@ every event is delivered ([ADR-008](docs/adr/008-proof-harness.md)).
 | Service identity and authorisation | **built**: mTLS (TLS 1.3) between services, identity from the verified client certificate, a per-call allow-list that denies by default, and the database's own per-service transaction-code check behind it |
 | Postgres and secrets | **built**: TLS-only Postgres with `verify-full`; separate owner, app, reader and auditor roles; secrets in files created locally, never in the repo or in env |
 | Container image | **built**: distroless, non-root, no shell, 6.7 MB; Trivy scan and a CycloneDX SBOM in CI |
-| Proof harness v1 | **built** ([`internal/prove`](internal/prove), [ADR-008](docs/adr/008-proof-harness.md)): `make prove` drives concurrent load with retries, duplicate races, client aborts, hold expiry races and worker kills, then checks invariants I1 to I6 against its own record of what it sent; two deliberately broken runs must fail, and do. Runs in CI on every pull request |
+| Proof harness v1 | **built** ([`internal/prove`](internal/prove), [ADR-008](docs/adr/008-proof-harness.md)): `make prove` drives concurrent load with retries, duplicate races, client aborts, hold expiry races and worker kills, then checks invariants I1 to I6 against its own record of what it sent. It also cuts connections after the commit (client to ledger, and ledger to Postgres) and SIGKILLs a separate ledger process mid-transfer, counting from the ledger side which faults landed. Two deliberately broken runs must fail, and do. Runs in CI on every pull request |
 | Phase 1 demo | **built**: `make up && make demo` opens accounts, transfers, holds and captures over mTLS and shows two refusals ([runbook](docs/runbooks/ledger.md)) |
-| Shared audit log, IBAN, envelope encryption, sanctions matching, ISO 20022 messages | **built as packages, not yet used by a service** (phases 2 and 3): [`internal/platform/audit`](internal/platform/audit), [`internal/iban`](internal/iban), [`internal/platform/envelope`](internal/platform/envelope), [`internal/screening`](internal/screening), [`internal/iso20022`](internal/iso20022) (not yet checked against the official XSDs) |
 
-**Known gaps in phase 1:** harness scenarios 4 (connection cut after commit) and 5 (ledger killed mid-transfer) are not run yet ([#88](https://github.com/HassanRazaMuhammadTufail/mizan/issues/88)); an intermittent stall under client cancellation is under investigation ([#85](https://github.com/HassanRazaMuhammadTufail/mizan/issues/85)). OpenBao runs in dev mode, so keys live in memory and a restart loses them.
+**Built after phase 1, tested but not yet running in `make up`** (phases 2 to 9 are in progress; each phase's gate moves its rows into the table above)
 
-**Phases**, each finished and shown working before the next. Phase 1 is built; phases 2 and 3 have started; the rest is planned.
+| Item | State |
+|---|---|
+| Customers service (phase 2) | **built, in progress** ([`internal/customers`](internal/customers), [design](docs/design/customers.md)): customers with Emirates ID numbers envelope-encrypted through OpenBao and found by a blind index; KYC onboarding that opens the ledger account; sanctions and PEP screening at creation, with staff case review and a ledger freeze on a confirmed match. Tested against the real ledger in-process; not yet in compose. Maker-checker for staff changes and PII hardening are still to come |
+| Payments database (phase 3) | **built**: payments, their state machine, idempotency keys and payees as a migration ([`migrations/payments`](migrations/payments), [design](docs/design/payments.md)); the payments service itself is in progress |
+| Rail and card network simulators | **built** ([`cmd/rail`](cmd/rail), [`cmd/cardnet`](cmd/cardnet)): a simulated instant-payment rail speaking ISO 20022 and a card network speaking an ISO 8583-style profile, over mTLS, with seeded faults (delays, duplicates, out-of-order, timeouts, races). Not yet in compose |
+| Kafka (phase 4) | **built** in compose behind `make kafka-up`: KRaft, TLS 1.3 with client certificates, one write topic per service and read access only where needed, checked by `make kafka-check` ([runbook](docs/runbooks/kafka.md)). No service publishes yet |
+| Packages not yet used by a service | **built**: outbox publisher ([`internal/platform/outbox`](internal/platform/outbox): at least once, never missing, in order per aggregate, with a negative control); ISO 20022 messages ([`internal/iso20022`](internal/iso20022), not yet checked against the official XSDs); ISO 8583-style messages ([`internal/iso8583`](internal/iso8583)); day count and rounding ([`internal/money`](internal/money), [rules](docs/design/day-count-and-rounding.md)); AML rules on synthetic data ([`internal/aml/rules`](internal/aml/rules), [`internal/synth`](internal/synth); the measured recall says little about real data) |
+
+**Known gaps in phase 1:** OpenBao runs in dev mode, so keys live in memory and a restart loses them. The proof harness runs in CI on every pull request but is not yet a required check ([#106](https://github.com/HassanRazaMuhammadTufail/mizan/issues/106)).
+
+**Phases**, each finished and shown working before the next. Phase 1 is built; phases 2, 3, 4, 5, 7 and 9 have started; 6 and 8 are planned.
 
 | Phase | Scope |
 |---|---|
