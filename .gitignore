@@ -1,5 +1,6 @@
 # Secrets and local config: never committed
 .secrets/
+.certs/
 *.env
 .env*
 
@@ -12,3 +13,6 @@ coverage.*
 .DS_Store
 .idea/
 .vscode/
+
+# Local agent worktrees
+.claude/

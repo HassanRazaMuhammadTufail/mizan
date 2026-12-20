@@ -2,14 +2,18 @@
 # Postgres runs. Profiles: core (databases, services), obs (tracing and
 # metrics, phase 4), ai (AML agent, phase 5), console (phase 6).
 #
-# The Postgres password is read from .secrets/, which `make secrets` creates
-# and git ignores. Ports bind to localhost only.
+# The Postgres password is read from .secrets/ and the TLS certificates from
+# .certs/; `make secrets` and `make certs` create them and git ignores both. Ports bind to localhost only.
 name: mizan
 
 services:
   postgres:
     profiles: [core]
     image: postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a
+    # TLS only: the wrapper copies .certs/ into a postgres-owned 0600 location,
+    # pg_hba.conf rejects every non-TLS TCP connection.
+    entrypoint: ["/usr/local/bin/pg-entrypoint.sh"]
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
     environment:
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
     secrets:
@@ -19,6 +23,12 @@ services:
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+      - ./deploy/postgres/entrypoint.sh:/usr/local/bin/pg-entrypoint.sh:ro
+      - ./deploy/postgres/postgresql.conf:/etc/postgresql/postgresql.conf:ro
+      - ./deploy/postgres/pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./.certs/postgres.key:/certs-src/postgres.key:ro
+      - ./.certs/postgres.crt:/certs-src/postgres.crt:ro
+      - ./.certs/ca.crt:/certs-src/ca.crt:ro
     healthcheck:
       test: ["CMD", "pg_isready", "-U", "postgres"]
       interval: 2s
