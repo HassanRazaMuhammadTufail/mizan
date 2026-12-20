@@ -1,0 +1,310 @@
+// The customers service's gRPC contract, version 1 (docs/design/customers.md).
+//
+// The customers service is the only place in Mizan that holds personal data
+// (ADR-007). Only other Mizan services call it, over mutual TLS; Kong never
+// exposes it. The calling service comes from the client certificate and the
+// person or job from the `x-mizan-actor` metadata header (`customer:<id>`,
+// `user:<id>` or `system:<job>`). Neither is ever a request field.
+//
+// Responses carry masked personal data by default. Full personal data comes
+// only from RevealCustomerPii, which records an audit row for every read.
+//
+// Errors are gRPC statuses with a google.rpc.ErrorInfo whose domain is
+// `customers.mizan` and whose reason is one of the ErrorReason values below
+// without the prefix. Branch on the reason, never on the message text.
+// Messages never contain personal data.
+syntax = "proto3";
+
+package mizan.customers.v1;
+
+import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1;customersv1";
+
+// CustomerService owns customers, their KYC and their limits. Every write is
+// idempotent per (calling service, idempotency_key).
+service CustomerService {
+  // CreateCustomer records a new customer in status PENDING, tier "basic".
+  // The Emirates ID number is stored only encrypted, with a blind index that
+  // refuses a second customer with the same number (DUPLICATE_EMIRATES_ID).
+  // Replaying the same request with the same key returns the same customer
+  // with replayed = true; a different request with that key is refused.
+  rpc CreateCustomer(CreateCustomerRequest) returns (CreateCustomerResponse);
+
+  // GetCustomer returns a customer with personal data masked.
+  rpc GetCustomer(GetCustomerRequest) returns (GetCustomerResponse);
+
+  // RevealCustomerPii returns a customer's full personal data, including the
+  // decrypted Emirates ID number, for a stated purpose. Every call writes an
+  // audit row naming the caller, the actor and the purpose. Staff only.
+  rpc RevealCustomerPii(RevealCustomerPiiRequest) returns (RevealCustomerPiiResponse);
+
+  // SubmitKyc opens a KYC record in state PENDING. A customer has at most one
+  // open (pending or verified) record at a time.
+  rpc SubmitKyc(SubmitKycRequest) returns (SubmitKycResponse);
+
+  // GetKycStatus returns the customer's current KYC state and latest record.
+  rpc GetKycStatus(GetKycStatusRequest) returns (GetKycStatusResponse);
+
+  // GetCustomerLimits returns the limits that apply to the customer now,
+  // from their tier.
+  rpc GetCustomerLimits(GetCustomerLimitsRequest) returns (GetCustomerLimitsResponse);
+}
+
+// ---------------------------------------------------------------------------
+// Enums. Each mirrors a database enum; zero is always UNSPECIFIED.
+// ---------------------------------------------------------------------------
+
+// CustomerStatus is where a customer is in their life with the bank.
+enum CustomerStatus {
+  CUSTOMER_STATUS_UNSPECIFIED = 0;
+  // Created; KYC not yet verified. No accounts.
+  CUSTOMER_STATUS_PENDING = 1;
+  // KYC verified; may hold accounts.
+  CUSTOMER_STATUS_ACTIVE = 2;
+  // Blocked pending review: a potential sanctions match, or KYC expired.
+  CUSTOMER_STATUS_SUSPENDED = 3;
+  // No longer a customer. Final.
+  CUSTOMER_STATUS_CLOSED = 4;
+}
+
+// KycState is the state of one KYC record.
+enum KycState {
+  KYC_STATE_UNSPECIFIED = 0;
+  // Submitted, not yet decided.
+  KYC_STATE_PENDING = 1;
+  // Identity verified. Lapses at expires_at.
+  KYC_STATE_VERIFIED = 2;
+  // Refused. Final; the customer may submit again.
+  KYC_STATE_REJECTED = 3;
+  // Lapsed or abandoned. Final; the customer must submit again.
+  KYC_STATE_EXPIRED = 4;
+  // The customer has never submitted KYC. Only in GetKycStatusResponse.
+  KYC_STATE_NOT_SUBMITTED = 5;
+}
+
+// KycMethod is how identity is checked.
+enum KycMethod {
+  KYC_METHOD_UNSPECIFIED = 0;
+  // A mocked Emirates ID check (no real ICP integration).
+  KYC_METHOD_EMIRATES_ID_MOCK = 1;
+}
+
+// ScreeningStatus is the result of the latest sanctions and PEP screening.
+enum ScreeningStatus {
+  SCREENING_STATUS_UNSPECIFIED = 0;
+  SCREENING_STATUS_NOT_SCREENED = 1;
+  SCREENING_STATUS_CLEAR = 2;
+  // Needs review; the customer is suspended meanwhile.
+  SCREENING_STATUS_POTENTIAL_MATCH = 3;
+  // Confirmed; the customer's accounts are frozen.
+  SCREENING_STATUS_CONFIRMED_MATCH = 4;
+}
+
+// LimitKind is what a limit bounds.
+enum LimitKind {
+  LIMIT_KIND_UNSPECIFIED = 0;
+  // The largest single outbound payment.
+  LIMIT_KIND_SINGLE_PAYMENT = 1;
+  // Total outbound in a calendar day (Asia/Dubai).
+  LIMIT_KIND_DAILY_OUTFLOW = 2;
+  // Total outbound in a calendar month (Asia/Dubai).
+  LIMIT_KIND_MONTHLY_OUTFLOW = 3;
+  // The highest balance the customer may hold across their accounts.
+  LIMIT_KIND_MAX_BALANCE = 4;
+}
+
+// RevealPurpose is why a person needs a customer's full personal data. It is
+// recorded in the audit log with the read.
+enum RevealPurpose {
+  REVEAL_PURPOSE_UNSPECIFIED = 0;
+  REVEAL_PURPOSE_KYC_REVIEW = 1;
+  REVEAL_PURPOSE_SANCTIONS_REVIEW = 2;
+  REVEAL_PURPOSE_CUSTOMER_SUPPORT = 3;
+  REVEAL_PURPOSE_REGULATORY_REQUEST = 4;
+}
+
+// ErrorReason is the `reason` in the google.rpc.ErrorInfo of every error the
+// customers service returns, with domain `customers.mizan`. The gRPC code is
+// shown for each value.
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  // INVALID_ARGUMENT. A field is missing, malformed or out of range. The
+  // ErrorInfo metadata names the field; the value is never echoed.
+  ERROR_REASON_INVALID_REQUEST = 1;
+  // UNAUTHENTICATED. The caller's service or actor is missing or malformed.
+  ERROR_REASON_IDENTITY_MISSING = 2;
+  // PERMISSION_DENIED. The calling service may not call this RPC.
+  ERROR_REASON_RPC_NOT_ALLOWED = 3;
+  // ALREADY_EXISTS. The idempotency key was used before for a different
+  // request.
+  ERROR_REASON_IDEMPOTENCY_KEY_REUSED = 4;
+  // NOT_FOUND. No such customer.
+  ERROR_REASON_CUSTOMER_NOT_FOUND = 5;
+  // ALREADY_EXISTS. Another customer has this Emirates ID number.
+  ERROR_REASON_DUPLICATE_EMIRATES_ID = 6;
+  // FAILED_PRECONDITION. The customer already has an open KYC record.
+  ERROR_REASON_KYC_ALREADY_OPEN = 7;
+  // FAILED_PRECONDITION. The KYC state change is not allowed, or the record
+  // is final.
+  ERROR_REASON_KYC_TRANSITION_NOT_ALLOWED = 8;
+  // FAILED_PRECONDITION. The customer status change is not allowed.
+  ERROR_REASON_STATUS_TRANSITION_NOT_ALLOWED = 9;
+  // UNAVAILABLE. The key service (OpenBao) did not answer. Retry with the
+  // same idempotency key.
+  ERROR_REASON_KEY_SERVICE_UNAVAILABLE = 10;
+  // INTERNAL. Not caused by the caller; do not retry blindly.
+  ERROR_REASON_INTERNAL = 11;
+}
+
+// ---------------------------------------------------------------------------
+// Shared messages
+// ---------------------------------------------------------------------------
+
+// Customer is a customer with personal data masked. The date of birth and
+// the Emirates ID number are left out entirely.
+message Customer {
+  // Customer id (UUIDv7, assigned by the service).
+  string id = 1;
+  CustomerStatus status = 2;
+  // Tier code, for example "basic", "standard" or "premium".
+  string tier = 3;
+  // Each word's first letter, then "***", for example "M*** A***".
+  string full_name_masked = 4;
+  // Country code and last two digits, for example "+971*******67".
+  string mobile_masked = 5;
+  // First character of the local part, then "***@" and the domain.
+  string email_masked = 6;
+  // ISO 3166-1 alpha-2 code.
+  string nationality = 7;
+  ScreeningStatus screening_status = 8;
+  // The latest KYC record's state, or KYC_STATE_NOT_SUBMITTED.
+  KycState kyc_state = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+}
+
+// CustomerPii is a customer's full personal data. Returned only by
+// RevealCustomerPii.
+message CustomerPii {
+  string customer_id = 1;
+  string full_name = 2;
+  google.type.Date date_of_birth = 3;
+  // ISO 3166-1 alpha-2 code.
+  string nationality = 4;
+  // E.164, for example "+971501234567".
+  string mobile = 5;
+  string email = 6;
+  // 15 digits, written 784-YYYY-NNNNNNN-C.
+  string emirates_id = 7;
+}
+
+// KycRecord is one KYC submission and its outcome.
+message KycRecord {
+  // Record id (UUIDv7).
+  string id = 1;
+  string customer_id = 2;
+  KycMethod method = 3;
+  KycState state = 4;
+  // Expiry date of the identity document checked, if known.
+  google.type.Date document_expires_on = 5;
+  google.protobuf.Timestamp submitted_at = 6;
+  // When the record left PENDING. Unset while pending.
+  google.protobuf.Timestamp decided_at = 7;
+  // For VERIFIED: when it lapses.
+  google.protobuf.Timestamp expires_at = 8;
+  // For REJECTED: a reason code such as "document_expired". Never free text.
+  string rejection_reason = 9;
+}
+
+// Limit is one limit in minor units of its currency.
+message Limit {
+  LimitKind kind = 1;
+  // ISO 4217 code, for example "AED".
+  string currency = 2;
+  // Amount in minor units (fils for AED).
+  int64 amount_minor = 3;
+}
+
+// ---------------------------------------------------------------------------
+// Requests and responses
+// ---------------------------------------------------------------------------
+
+message CreateCustomerRequest {
+  // The caller's key for this request: 1 to 128 of A-Z a-z 0-9 _ . : -
+  string idempotency_key = 1;
+  // As on the Emirates ID, 1 to 200 characters.
+  string full_name = 2;
+  google.type.Date date_of_birth = 3;
+  // ISO 3166-1 alpha-2 code.
+  string nationality = 4;
+  // E.164, for example "+971501234567".
+  string mobile = 5;
+  string email = 6;
+  // 784YYYYNNNNNNNC, or 784-YYYY-NNNNNNN-C with hyphens or spaces.
+  string emirates_id = 7;
+}
+
+message CreateCustomerResponse {
+  Customer customer = 1;
+  // True if this is the customer an earlier request with the same key
+  // created. Nothing was written this time.
+  bool replayed = 2;
+}
+
+message GetCustomerRequest {
+  string customer_id = 1;
+}
+
+message GetCustomerResponse {
+  Customer customer = 1;
+}
+
+message RevealCustomerPiiRequest {
+  string customer_id = 1;
+  RevealPurpose purpose = 2;
+  // The case or ticket this read is for, 1 to 64 of A-Z a-z 0-9 _ . : -
+  // Recorded in the audit log.
+  string case_ref = 3;
+}
+
+message RevealCustomerPiiResponse {
+  CustomerPii pii = 1;
+}
+
+message SubmitKycRequest {
+  // The caller's key for this request.
+  string idempotency_key = 1;
+  string customer_id = 2;
+  KycMethod method = 3;
+  // Expiry date of the identity document presented.
+  google.type.Date document_expires_on = 4;
+}
+
+message SubmitKycResponse {
+  KycRecord record = 1;
+  // True if an earlier request with the same key created this record.
+  bool replayed = 2;
+}
+
+message GetKycStatusRequest {
+  string customer_id = 1;
+}
+
+message GetKycStatusResponse {
+  // The latest record's state, or KYC_STATE_NOT_SUBMITTED.
+  KycState state = 1;
+  // The latest record. Unset if none.
+  KycRecord latest = 2;
+  CustomerStatus customer_status = 3;
+}
+
+message GetCustomerLimitsRequest {
+  string customer_id = 1;
+}
+
+message GetCustomerLimitsResponse {
+  string tier = 1;
+  repeated Limit limits = 2;
+}
