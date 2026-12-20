@@ -37,7 +37,7 @@ GOOSE_PAYMENTS = PGPASSWORD="$$(cat .secrets/payments_migrate_password)" \
 
 .PHONY: help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up down \
-        migrate migrate-status ledger-login customers-login payments-login ledger-dsn ledger-ready demo
+        kafka-up kafka-init kafka-check migrate migrate-status ledger-login customers-login payments-login ledger-dsn ledger-ready demo
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -106,13 +106,25 @@ up: secrets certs ## Start the local stack (core profile): databases, migrations
 	docker compose --profile core up -d --build ledger
 	@$(MAKE) --no-print-directory ledger-ready
 
+# Kafka (profile events, docs/runbooks/kafka.md). Not part of `make up`: the
+# broker needs about 0.7 GB and nothing uses it before the outbox publisher.
+kafka-up: certs ## Start Kafka (KRaft, TLS, ACLs), then create the topics and ACLs
+	docker compose --profile events up -d --wait kafka
+	@$(MAKE) --no-print-directory kafka-init
+
+kafka-init: ## Create the topics and the per-service ACLs (idempotent)
+	docker compose --profile events exec -T kafka /bin/sh -s < deploy/kafka/init.sh
+
+kafka-check: ## Prove the broker's TLS and ACLs (denied writes, wrong group, no cert, wrong CA, TLS 1.2)
+	@deploy/kafka/check.sh
+
 ledger-ready: ## Wait until the ledger answers /readyz (no shell in the image for a compose healthcheck)
 	@i=0; until curl -fsS -o /dev/null http://127.0.0.1:$${LEDGER_HTTP_PORT:-8080}/readyz 2>/dev/null; do \
 	  i=$$((i+1)); [ $$i -lt 60 ] || { echo "ledger: not ready after 60s; see docker compose --profile core logs ledger"; exit 1; }; sleep 1; done; \
 	  echo "ledger: ready"
 
 down: ## Stop the local stack, keep data (make down V=1 also deletes the volumes)
-	docker compose --profile core down $(if $(V),-v)
+	docker compose --profile core --profile events down $(if $(V),-v)
 
 # The logins' passwords (migrate, and the ledger runtime's app login) live in
 # .secrets/, not in the bootstrap SQL, so they are set (or rotated) here

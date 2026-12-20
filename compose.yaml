@@ -1,6 +1,6 @@
 # Local stack. Services join in the phase that builds them; until then
 # Postgres, OpenBao and the ledger run. Profiles: core (databases, services), obs (tracing and
-# metrics, phase 4), ai (AML agent, phase 5), console (phase 6).
+# metrics, phase 4), events (Kafka), ai (AML agent, phase 5), console (phase 6).
 #
 # The Postgres password and the OpenBao tokens are read from .secrets/ and the
 # TLS certificates from .certs/; `make secrets` and `make certs` create them
@@ -120,6 +120,72 @@ services:
       - ./.certs/ledger.key:/certs/ledger.key:ro
       - ./.certs/ca.crt:/certs/ca.crt:ro
 
+  # Single-node Kafka in KRaft mode (broker and controller in one process), for
+  # the event backbone (ADR-003, docs/runbooks/kafka.md). Profile "events", not
+  # "core": the JVM needs about 0.7 GB and nothing before the outbox publisher
+  # uses it, so `make up` stays light; `make kafka-up` starts it. Every
+  # listener is TLS 1.3 with a required client certificate from the local CA;
+  # the principal is the certificate CN. No plaintext listener exists.
+  #   CLIENT     9093  published on 127.0.0.1 only, advertised as localhost
+  #   INTERNAL   9092  compose network only (services use kafka:9092), also
+  #                    the inter-broker listener
+  #   CONTROLLER 9094  compose network only (KRaft quorum)
+  # The cluster ID is fixed so the data volume and the config always agree.
+  kafka:
+    profiles: [events]
+    image: apache/kafka:4.1.1@sha256:0bc1bb2478f45b6cea78864df86acdc11e8df2c5172477819a4d12942cbe5d40
+    entrypoint: ["/bin/sh", "/usr/local/bin/kafka-entrypoint.sh"]
+    mem_limit: 1g
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:mode=1777,size=16m
+    environment:
+      CLUSTER_ID: RS5Tqu1fRXeNvVhjQyI6bA
+      KAFKA_HEAP_OPTS: "-Xms256m -Xmx384m"
+      KAFKA_NODE_ID: "1"
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9094
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_LISTENERS: CLIENT://:9093,INTERNAL://:9092,CONTROLLER://:9094
+      KAFKA_ADVERTISED_LISTENERS: CLIENT://localhost:9093,INTERNAL://kafka:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CLIENT:SSL,INTERNAL:SSL,CONTROLLER:SSL
+      KAFKA_SSL_PROTOCOL: TLSv1.3
+      KAFKA_SSL_ENABLED_PROTOCOLS: TLSv1.3
+      KAFKA_SSL_CLIENT_AUTH: required
+      KAFKA_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_SSL_KEYSTORE_LOCATION: /tmp/tls/kafka.pem
+      KAFKA_SSL_TRUSTSTORE_TYPE: PEM
+      KAFKA_SSL_TRUSTSTORE_LOCATION: /certs/ca.crt
+      # CN=payments,O=Mizan Dev -> User:payments. No DEFAULT rule: a
+      # certificate without a CN has no principal and is refused.
+      KAFKA_SSL_PRINCIPAL_MAPPING_RULES: RULE:^.*CN=([A-Za-z0-9_.-]+).*$$/$$1/
+      KAFKA_AUTHORIZER_CLASS_NAME: org.apache.kafka.metadata.authorizer.StandardAuthorizer
+      KAFKA_ALLOW_EVERYONE_IF_NO_ACL_FOUND: "false"
+      KAFKA_SUPER_USERS: User:kafka
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: "1"
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: "1"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: "0"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    ports:
+      - "127.0.0.1:${KAFKA_PORT:-9093}:9093"
+    volumes:
+      - kafkadata:/var/lib/kafka/data
+      - ./deploy/kafka/entrypoint.sh:/usr/local/bin/kafka-entrypoint.sh:ro
+      - ./.certs/kafka.crt:/certs/kafka.crt:ro
+      - ./.certs/kafka.key:/certs/kafka.key:ro
+      - ./.certs/ca.crt:/certs/ca.crt:ro
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 --command-config /tmp/tls/admin.properties >/dev/null 2>&1"]
+      interval: 10s
+      timeout: 15s
+      retries: 12
+      start_period: 20s
+
 secrets:
   ledger_database_url:
     file: ./.secrets/ledger_database_url
@@ -134,3 +200,4 @@ secrets:
 
 volumes:
   pgdata:
+  kafkadata:
