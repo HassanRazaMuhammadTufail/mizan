@@ -8,7 +8,8 @@
 # after that.
 #
 # Dev mode keeps everything in memory: a restart creates a new ledger-seal
-# key, so signatures made before it no longer verify.
+# key, so signatures made before it no longer verify, and new customers keys,
+# so ID numbers encrypted before it can no longer be decrypted.
 set -eu
 
 READY=/tmp/openbao-ready
@@ -20,6 +21,12 @@ read_secret() {
 }
 BAO_DEV_ROOT_TOKEN_ID=$(read_secret /run/secrets/openbao_root_token)
 ledger_token=$(read_secret /run/secrets/openbao_ledger_token)
+# The customers service's token is optional so that a ledger-only setup (the
+# seal integration test) still starts; compose always provides it.
+customers_token=
+if [ -e /run/secrets/openbao_customers_token ]; then
+  customers_token=$(read_secret /run/secrets/openbao_customers_token)
+fi
 export BAO_DEV_ROOT_TOKEN_ID
 
 # Dev mode prints the root token and unseal key at start. Mask them before
@@ -51,7 +58,7 @@ until wget -q -O /dev/null "$BAO_ADDR/v1/sys/health"; do
 done
 
 # The secrets are readable by root only, so pass them to init.sh here.
-BAO_TOKEN=$BAO_DEV_ROOT_TOKEN_ID LEDGER_TOKEN=$ledger_token su-exec openbao /bin/sh /usr/local/share/openbao/init.sh \
+BAO_TOKEN=$BAO_DEV_ROOT_TOKEN_ID LEDGER_TOKEN=$ledger_token CUSTOMERS_TOKEN=$customers_token su-exec openbao /bin/sh /usr/local/share/openbao/init.sh \
   || { echo "openbao: init failed" >&2; kill "$server"; exit 1; }
 touch "$READY"
 echo "openbao: ready (dev mode, in memory: do not use outside local development)"

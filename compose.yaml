@@ -36,11 +36,12 @@ services:
       timeout: 3s
       retries: 30
 
-  # Keys for signing day seals (ADR-007). Dev mode: in memory and unsealed,
-  # so a restart loses the key and every token. DEV ONLY. The root token and
-  # the ledger's token are read from .secrets/; the entrypoint sets up the
-  # transit key, the narrow ledger-seal policy and the ledger's token, and
-  # the health check passes only once that is done.
+  # Keys for signing day seals and for envelope encryption of ID numbers
+  # (ADR-007). Dev mode: in memory and unsealed, so a restart loses the keys
+  # and every token. DEV ONLY. The root token and the ledger's and customers
+  # service's tokens are read from .secrets/; the entrypoint sets up the
+  # transit keys, the narrow policies and the service tokens, and the health
+  # check passes only once that is done.
   openbao:
     profiles: [core]
     image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
@@ -50,6 +51,7 @@ services:
     secrets:
       - openbao_root_token
       - openbao_ledger_token
+      - openbao_customers_token
     ports:
       - "127.0.0.1:8200:8200"
     volumes:
@@ -67,6 +69,8 @@ secrets:
     file: ./.secrets/openbao_root_token
   openbao_ledger_token:
     file: ./.secrets/openbao_ledger_token
+  openbao_customers_token:
+    file: ./.secrets/openbao_customers_token
 
 volumes:
   pgdata:
