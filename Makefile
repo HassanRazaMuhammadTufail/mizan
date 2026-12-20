@@ -68,7 +68,7 @@ concurrency-test: ## Ledger schema under concurrent load (Docker)
 
 secrets: ## Create local secrets for compose (git-ignored)
 	@mkdir -p .secrets && chmod 700 .secrets
-	@for f in postgres_password ledger_migrate_password openbao_root_token openbao_ledger_token; do \
+	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token; do \
 	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
 	done
 
@@ -81,11 +81,14 @@ up: secrets certs ## Start the local stack (core profile)
 down: ## Stop the local stack, keep data
 	docker compose --profile core down
 
-# The migration login's password lives in .secrets/, not in the bootstrap SQL,
-# so it is set (or rotated) here through the container's local socket.
+# The logins' passwords (migrate, and the ledger runtime's app login) live in
+# .secrets/, not in the bootstrap SQL, so they are set (or rotated) here
+# through the container's local socket.
 ledger-login: secrets
 	@(printf '\\set pw '; cat .secrets/ledger_migrate_password; \
-	  echo "ALTER ROLE mizan_ledger_migrate PASSWORD :'pw';") \
+	  echo "ALTER ROLE mizan_ledger_migrate PASSWORD :'pw';"; \
+	  printf '\\set pw '; cat .secrets/ledger_app_password; \
+	  echo "ALTER ROLE mizan_ledger_app_login PASSWORD :'pw';") \
 	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 
 migrate: ledger-login ## Apply the ledger migrations to the local stack, as mizan_ledger_owner over TLS

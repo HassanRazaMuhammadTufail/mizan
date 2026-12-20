@@ -336,7 +336,7 @@ func TestRecoveryAndLogging(t *testing.T) {
 	recovering := func(ctx context.Context, req any) (any, error) {
 		return RecoveryInterceptor(log)(ctx, req, info, panicky)
 	}
-	_, err := LoggingInterceptor(log)(context.Background(), samplePost(), info, recovering)
+	_, err := LoggingInterceptor(log, nil)(context.Background(), samplePost(), info, recovering)
 	if status.Code(err) != codes.Internal || ledgererr.Reason(err) != "INTERNAL" {
 		t.Fatalf("err = %v", err)
 	}
@@ -369,5 +369,30 @@ func TestToStatusHidesInternalDetail(t *testing.T) {
 	}
 	if st.Code() != codes.Unavailable || !retry {
 		t.Errorf("DAY_CLOSING = %v, retry info %v", st, retry)
+	}
+}
+
+func TestLoggingInterceptorLogsCaller(t *testing.T) {
+	info := &grpc.UnaryServerInfo{FullMethod: "/mizan.ledger.v1.LedgerService/Post"}
+	ok := func(context.Context, any) (any, error) { return nil, nil }
+	run := func(caller CallerFunc, ctx context.Context) string {
+		var buf bytes.Buffer
+		log := slog.New(slog.NewJSONHandler(&buf, nil))
+		if _, err := LoggingInterceptor(log, caller)(ctx, samplePost(), info, ok); err != nil {
+			t.Fatal(err)
+		}
+		return buf.String()
+	}
+
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(ServiceHeader, "product"))
+	if out := run(MetadataService, ctx); !strings.Contains(out, `"caller":"product"`) {
+		t.Errorf("log lacks caller:\n%s", out)
+	}
+	// Not identified (no header) or no CallerFunc: the call is logged, without a caller.
+	if out := run(MetadataService, context.Background()); strings.Contains(out, `"caller"`) || !strings.Contains(out, `"method"`) {
+		t.Errorf("unidentified caller:\n%s", out)
+	}
+	if out := run(nil, ctx); strings.Contains(out, `"caller"`) {
+		t.Errorf("nil CallerFunc:\n%s", out)
 	}
 }

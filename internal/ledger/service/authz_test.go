@@ -95,10 +95,10 @@ func TestLedgerPolicy(t *testing.T) {
 		{"customers", m("ApproveAccountChange"), true},
 		{"customers", m("Post"), false},
 		{"customers", m("Reverse"), false},
-		{"products", m("Post"), true},
-		{"products", m("OpenAccount"), true},
-		{"products", m("ListEntries"), true},
-		{"products", m("CreateHold"), false},
+		{"product", m("Post"), true},
+		{"product", m("OpenAccount"), true},
+		{"product", m("ListEntries"), true},
+		{"product", m("CreateHold"), false},
 		{"aml", m("GetAccount"), true},
 		{"aml", m("ListEntries"), true},
 		{"aml", m("Post"), false},
@@ -164,6 +164,10 @@ func TestPolicyCoversEveryRPC(t *testing.T) {
 	}
 }
 
+// The wire string of ERROR_REASON_RPC_NOT_ALLOWED, spelled out so a rename
+// of the enum cannot silently change what callers see.
+const rpcNotAllowed = "RPC_NOT_ALLOWED"
+
 func TestAuthorizeInterceptors(t *testing.T) {
 	ca := mtlstest.NewCA(t, "test CA")
 	p := LedgerPolicy()
@@ -176,7 +180,7 @@ func TestAuthorizeInterceptors(t *testing.T) {
 		t.Fatalf("aml Post: err = %v, called = %v", err, called)
 	}
 	info := errorInfo(t, err)
-	if info.GetReason() != ReasonRPCNotAllowed || info.GetDomain() != ledgererr.Domain ||
+	if info.GetReason() != rpcNotAllowed || info.GetDomain() != ledgererr.Domain ||
 		info.GetMetadata()["service"] != "aml" || info.GetMetadata()["method"] != post.FullMethod {
 		t.Errorf("error info = %v", info)
 	}
