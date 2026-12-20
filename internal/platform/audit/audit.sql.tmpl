@@ -1,0 +1,115 @@
+-- Shared audit log for schema {{.Schema}}, rendered by audit.SQL (internal/platform/audit).
+-- Same design as the ledger's audit_log (migrations/ledger/00001): append-only,
+-- hash-chained in commit order under a per-schema advisory lock, written only
+-- through {{.Schema}}.audit(), verified by {{.Schema}}.verify_audit().
+--
+-- Expects the schema to exist, owned by the role running this migration, and
+-- the roles mizan_{{.Schema}}_app and mizan_{{.Schema}}_auditor to exist.
+-- Advisory lock key {{.LockKey}} is derived from the schema name (audit.LockKey).
+
+CREATE TABLE {{.Schema}}.audit_log (
+  seq       bigint      PRIMARY KEY,           -- assigned under the chain lock
+  at        timestamptz NOT NULL DEFAULT now(),
+  service   text        NOT NULL,
+  actor     text        NOT NULL,
+  action    text        NOT NULL CHECK (action ~ '^[a-z_]+\.[a-z_]+$'),
+  subject   text        NOT NULL,              -- ids only, never PII
+  details   jsonb       NOT NULL DEFAULT '{}',
+  prev_hash bytea,
+  hash      bytea       NOT NULL
+);
+
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.audit_row_hash(p_prev bytea, p {{.Schema}}.audit_log) RETURNS bytea
+LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, {{.Schema}} AS $$
+  SELECT sha256(coalesce(p_prev, '\x'::bytea) || convert_to(concat_ws('|',
+    p.seq, to_char(p.at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US'),
+    p.service, p.actor, p.action, p.subject, p.details::text), 'UTF8'));
+$$;
+-- +goose StatementEnd
+
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.audit_before_insert() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, {{.Schema}} AS $$
+DECLARE
+  v_last {{.Schema}}.audit_log;
+BEGIN
+  -- Held to commit, so rows join the chain in commit order. Under READ
+  -- COMMITTED the next statement sees every row committed before the lock.
+  PERFORM pg_advisory_xact_lock({{.LockKey}});
+  SELECT * INTO v_last FROM {{.Schema}}.audit_log ORDER BY seq DESC LIMIT 1;
+  NEW.seq       := coalesce(v_last.seq, 0) + 1;
+  NEW.at        := now();
+  NEW.prev_hash := v_last.hash;
+  NEW.hash      := {{.Schema}}.audit_row_hash(NEW.prev_hash, NEW);
+  RETURN NEW;
+END $$;
+-- +goose StatementEnd
+CREATE TRIGGER audit_before_insert BEFORE INSERT ON {{.Schema}}.audit_log
+  FOR EACH ROW EXECUTE FUNCTION {{.Schema}}.audit_before_insert();
+
+-- Append-only, even for the table owner.
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.audit_reject_change() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, {{.Schema}} AS $$
+BEGIN
+  RAISE EXCEPTION USING ERRCODE = 'ML014',
+    MESSAGE = format('%s is append-only: %s is not allowed', TG_TABLE_NAME, TG_OP);
+END $$;
+-- +goose StatementEnd
+CREATE TRIGGER audit_log_no_change BEFORE UPDATE OR DELETE ON {{.Schema}}.audit_log
+  FOR EACH ROW EXECUTE FUNCTION {{.Schema}}.audit_reject_change();
+CREATE TRIGGER audit_log_no_truncate BEFORE TRUNCATE ON {{.Schema}}.audit_log
+  FOR EACH STATEMENT EXECUTE FUNCTION {{.Schema}}.audit_reject_change();
+
+-- The service's way in: records the current identity (mizan.service,
+-- mizan.actor), as set by db.WithIdentity. Raises if either is missing.
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.audit(p_action text, p_subject text, p_details jsonb DEFAULT '{}')
+RETURNS void LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, {{.Schema}} AS $$
+DECLARE
+  v_service text := nullif(current_setting('mizan.service', true), '');
+  v_actor   text := nullif(current_setting('mizan.actor', true), '');
+BEGIN
+  IF v_service IS NULL OR v_service !~ '^[a-z][a-z0-9-]{1,30}$' THEN
+    RAISE EXCEPTION USING ERRCODE = 'ML017', MESSAGE = 'mizan.service is not set or invalid';
+  END IF;
+  IF v_actor IS NULL OR v_actor !~ '^(user|customer|system):[A-Za-z0-9_.-]{1,64}$' THEN
+    RAISE EXCEPTION USING ERRCODE = 'ML017', MESSAGE = 'mizan.actor is not set or invalid';
+  END IF;
+  INSERT INTO {{.Schema}}.audit_log (service, actor, action, subject, details)
+  VALUES (v_service, v_actor, p_action, p_subject, coalesce(p_details, '{}'));
+END $$;
+-- +goose StatementEnd
+
+-- One row per problem. Run as the read-only auditor role.
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.verify_audit()
+RETURNS TABLE (problem text, subject text)
+LANGUAGE plpgsql STABLE SET search_path = pg_catalog, {{.Schema}} AS $$
+DECLARE
+  a      {{.Schema}}.audit_log;
+  v_prev bytea;
+  v_seen bigint := 0;
+BEGIN
+  FOR a IN SELECT * FROM {{.Schema}}.audit_log ORDER BY seq LOOP
+    v_seen := v_seen + 1;
+    IF a.seq <> v_seen OR a.prev_hash IS DISTINCT FROM v_prev
+       OR a.hash <> {{.Schema}}.audit_row_hash(a.prev_hash, a) THEN
+      problem := 'audit log chain broken'; subject := a.seq::text; RETURN NEXT;
+    END IF;
+    v_seen := a.seq;   -- resync, so one gap is one problem, not one per later row
+    v_prev := a.hash;
+  END LOOP;
+END $$;
+-- +goose StatementEnd
+
+-- Grants. Nothing executes by default; the app role never gets INSERT.
+REVOKE EXECUTE ON FUNCTION {{.Schema}}.audit_row_hash(bytea, {{.Schema}}.audit_log),
+  {{.Schema}}.audit_before_insert(), {{.Schema}}.audit_reject_change(),
+  {{.Schema}}.audit(text, text, jsonb), {{.Schema}}.verify_audit() FROM PUBLIC;
+GRANT USAGE ON SCHEMA {{.Schema}} TO mizan_{{.Schema}}_app, mizan_{{.Schema}}_auditor;
+GRANT SELECT ON {{.Schema}}.audit_log TO mizan_{{.Schema}}_app, mizan_{{.Schema}}_auditor;
+GRANT EXECUTE ON FUNCTION {{.Schema}}.audit(text, text, jsonb) TO mizan_{{.Schema}}_app;
+GRANT EXECUTE ON FUNCTION {{.Schema}}.verify_audit(),
+  {{.Schema}}.audit_row_hash(bytea, {{.Schema}}.audit_log) TO mizan_{{.Schema}}_auditor;
