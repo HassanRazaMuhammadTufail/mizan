@@ -36,10 +36,11 @@ Mizan is an attempt at those problems rather than at feature count.
 - **Claims are tested.** The proof harness ([ADR-008](docs/adr/008-proof-harness.md))
   checks invariants from outside the system and must fail when a safeguard is removed.
 
-## Architecture (planned)
+## Architecture
 
 Five Go services, one simulator binary (a UAE payment rail and a card network), and a
-TypeScript operations console. Only the ledger schema exists so far; see [Status](#status).
+TypeScript operations console. The ledger runs today; the rest is in progress or planned,
+see [Status](#status).
 
 ```
                        clients
@@ -79,24 +80,29 @@ every event is delivered ([ADR-008](docs/adr/008-proof-harness.md)).
 
 ## Status
 
-**Before code**
+**Built and verified** (each row links to where it is, and how it was checked)
 
 | Item | State |
 |---|---|
-| Decision records (8) | **written**; ADR-006 accepted, the others proposed and under review |
-| Ledger schema v2, from 24 written requirements | **approved and built as the first migration** ([`migrations/ledger`](migrations/ledger)), applied as the owner role, never a superuser; CI runs 94 rule checks, a 20,000-request concurrency test and up-down-up on it ([design](docs/design/ledger-schema.md)) |
-| Ledger gRPC contract v1, with every ledger rule mapped to a gRPC error | **built** ([proto](proto/mizan/ledger/v1/ledger.proto), [design](docs/design/ledger-api.md)); no service implements it yet |
-| Threat model and security baseline | **written** ([ADR-007](docs/adr/007-security-baseline.md)), design |
-| Proof harness design | **written** ([ADR-008](docs/adr/008-proof-harness.md)), nothing built |
-| Repo foundations: one Go module, CI (golangci-lint with gosec, race-detector tests, govulncheck, gitleaks, the schema tests), actions and images pinned by digest, compose with Postgres, a log masker | **built**; contract and migration folders set up, empty until phase 1 |
+| Ledger schema v2, from 24 written requirements | **built** as the first migration ([`migrations/ledger`](migrations/ledger)), applied as the owner role, never a superuser; CI runs 94 rule checks, a 20,000-request concurrency test and up-down-up ([design](docs/design/ledger-schema.md)) |
+| Ledger gRPC service | **built** ([`internal/ledger/service`](internal/ledger/service), [contract](proto/mizan/ledger/v1/ledger.proto), [design](docs/design/ledger-api.md)): accounts, postings, holds (create, settle in full or part, void), reversals, account changes with approval; replays return the first answer; every ledger rule maps to a gRPC status and reason, tested rule by rule |
+| Ledger workers | **built**: hold expiry, hot-account balance deltas, business-day close at a Dubai cut-off with seals signed through OpenBao transit; safe to run twice; metrics at `/debug/vars` |
+| Service identity and authorisation | **built**: mTLS (TLS 1.3) between services, identity from the verified client certificate, a per-call allow-list that denies by default, and the database's own per-service transaction-code check behind it |
+| Postgres and secrets | **built**: TLS-only Postgres with `verify-full`; separate owner, app, reader and auditor roles; secrets in files created locally, never in the repo or in env |
+| Container image | **built**: distroless, non-root, no shell, 6.7 MB; Trivy scan and a CycloneDX SBOM in CI |
+| Proof harness v1 | **built** ([`internal/prove`](internal/prove), [ADR-008](docs/adr/008-proof-harness.md)): `make prove` drives concurrent load with retries, duplicate races, client aborts, hold expiry races and worker kills, then checks invariants I1 to I6 against its own record of what it sent; two deliberately broken runs must fail, and do. Runs in CI on every pull request |
+| Phase 1 demo | **built**: `make up && make demo` opens accounts, transfers, holds and captures over mTLS and shows two refusals ([runbook](docs/runbooks/ledger.md)) |
+| Shared audit log, IBAN, envelope encryption, sanctions matching, ISO 20022 messages | **built as packages, not yet used by a service** (phases 2 and 3): [`internal/platform/audit`](internal/platform/audit), [`internal/iban`](internal/iban), [`internal/platform/envelope`](internal/platform/envelope), [`internal/screening`](internal/screening), [`internal/iso20022`](internal/iso20022) (not yet checked against the official XSDs) |
 
-**Phases**, each finished and shown working before the next. Everything below is planned.
+**Known gaps in phase 1:** harness scenarios 4 (connection cut after commit) and 5 (ledger killed mid-transfer) are not run yet ([#88](https://github.com/HassanRazaMuhammadTufail/mizan/issues/88)); an intermittent stall under client cancellation is under investigation ([#85](https://github.com/HassanRazaMuhammadTufail/mizan/issues/85)). OpenBao runs in dev mode, so keys live in memory and a restart loses them.
+
+**Phases**, each finished and shown working before the next. Phase 1 is built; phases 2 and 3 have started; the rest is planned.
 
 | Phase | Scope |
 |---|---|
 | 1. Ledger | gRPC service on the v2 schema; hot accounts; audit log; seal signing; separate database roles; TLS to Postgres; secrets out of the repo; CI security checks; proof harness v1 |
 | 2. Customers | KYC status, tiers and limits; sanctions and PEP screening; IBAN validation; Emirates ID numbers envelope-encrypted; personal data only here, masked in logs and events |
-| 3. Payments and rail | Saga to the rail over ISO 20022 (pacs.008, pacs.002, pacs.004 returns); payees; KYC, limit and payee screening checks; fraud rules (new-payee cap, velocity, step-up); mTLS and per-call authorisation; daily reconciliation against camt.053 |
+| 3. Payments and rail | Saga to the rail over ISO 20022 (pacs.008, pacs.002, pacs.004 returns); payees; KYC, limit and payee screening checks; fraud rules (new-payee cap, velocity, step-up); mTLS from payments to customers and the ledger; daily reconciliation against camt.053 |
 | 4. Outbox and Kafka | Every service publishes through its outbox; one publisher at a time; TLS and per-service topic permissions; traces across services |
 | 5. AML and the AI agent | Rules on the event stream, one alert per pattern; agent drafts STR/SAR reports for the compliance officer, in a goAML-style format; read-only, measured on a labelled set, tested against prompt injection; synthetic data only |
 | 6. Console and Kong | Alerts, report approval, maker-checker approvals; Kong client auth, rate limits, validation, no internal errors leaked |
@@ -135,13 +141,35 @@ behaviour such as interest and fees configured as code — and integrates nothin
 
 ## Running it
 
-You need Go 1.27.5 or later and Docker.
+You need Docker, and Go 1.27.5 or later for the Go targets.
+
+```bash
+make secrets certs up
+```
+
+Creates local secrets and certificates (git-ignored), starts Postgres, OpenBao
+and the ledger on localhost only, and applies the migrations.
+
+```bash
+make demo
+```
+
+Opens accounts, moves money, holds and captures over mTLS, and shows two
+refusals. The [ledger runbook](docs/runbooks/ledger.md) covers metrics, the day
+close, `verify_ledger()` and teardown (`make down V=1`).
+
+```bash
+make prove
+```
+
+The proof harness: load with faults, the invariant report, and the negative
+controls.
 
 ```bash
 make check
 ```
 
-Runs what CI runs on the Go code: lint (including gosec), tests with the race
+What CI runs on the Go code: lint (including gosec), tests with the race
 detector, govulncheck and a secret scan of the whole history.
 
 ```bash
