@@ -37,8 +37,10 @@ const (
 )
 
 // countryLengths maps ISO 3166 country code to total IBAN length (ISO 13616
-// registry). AE is exact (23); the rest are the registry values for the
-// countries listed.
+// registry). AE (23) is the one Mizan relies on. The other lengths are
+// transcribed from the SWIFT IBAN registry; the tests confirm them only for
+// the countries with an example IBAN, so check the current registry before
+// relying on any other entry.
 var countryLengths = map[string]int{
 	"AD": 24, "AE": 23, "AL": 28, "AT": 20, "AZ": 28, "BA": 20, "BE": 16,
 	"BG": 22, "BH": 22, "BR": 29, "BY": 28, "CH": 21, "CR": 22, "CY": 28,
