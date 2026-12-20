@@ -1,14 +1,18 @@
 # Ledger schema v2
 
-**Status:** proposed, under review · **Date:** 2026-12-19 · replaces v1 (same day; v1 is in git history)
+**Status:** approved; applied by migration `00001` · **Date:** 2026-12-19 · replaces v1 (same day; v1 is in git history)
 
-The ledger service's PostgreSQL schema: [`ledger-schema.sql`](ledger-schema.sql).
+The ledger service's PostgreSQL schema:
+[`migrations/ledger/00001_ledger_schema_v2.sql`](../../migrations/ledger/00001_ledger_schema_v2.sql).
 It implements [ADR-001](../adr/001-double-entry-ledger.md),
 [ADR-005](../adr/005-why-not-blockchain.md) (tamper evidence),
 [ADR-006](../adr/006-hot-accounts.md) (hot accounts) and the ledger's part of
-[ADR-007](../adr/007-security-baseline.md) (identity, roles). It is a design
-document, not a migration yet: once approved it becomes the ledger's first
-migration, unchanged.
+[ADR-007](../adr/007-security-baseline.md) (identity, roles). After approval
+it became the ledger's first migration with its behaviour unchanged: the roles
+moved to a bootstrap run once by a superuser
+([`02-ledger-roles.sql`](../../deploy/postgres/init/02-ledger-roles.sql)), and
+everything else runs as `mizan_ledger_owner`
+([`migrations/README.md`](../../migrations/README.md)).
 
 v2 was written from the requirements below, after a review by five reviewers
 (security and compliance, product, engineering, SRE, QA) that found real bugs
@@ -135,7 +139,10 @@ To settle or void a hold, pass its id: `lock_accounts(ids, pending_id)`.
 
 ## Tested
 
-Run on PostgreSQL 17.12 in throwaway Docker containers on 2026-12-19.
+Run on PostgreSQL 17.12 in throwaway Docker containers on 2026-12-19, and
+again on 2026-12-20 against a database built the way every environment is:
+the bootstrap as a superuser, then the goose migrations (up, down, up) as
+`mizan_ledger_owner`. Same results.
 
 **Rule tests** ([`ledger-schema-tests.sql`](ledger-schema-tests.sql)): each
 check asserts the exact SQLSTATE and the constraint or message. Ids replaced

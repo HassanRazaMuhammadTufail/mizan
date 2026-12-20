@@ -8,8 +8,23 @@ BUF       := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
 BASE      ?= origin/develop
 PROTO     := $(shell find proto -name '*.proto' 2>/dev/null)
 
+# Migrations: goose built with `go run` in a pinned Go container (no host Go
+# needed), joined to the compose Postgres container's network so that
+# "localhost" matches the server certificate. Database drivers we do not use
+# are left out of the build.
+GO_IMAGE   := golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a
+GOOSE_PKG  := github.com/pressly/goose/v3/cmd/goose@v3.30.2
+GOOSE_TAGS := no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no_ydb
+LEDGER_DSN := host=localhost port=5432 dbname=ledger user=mizan_ledger_migrate sslmode=verify-full sslrootcert=/ca.crt
+GOOSE_LEDGER = PGPASSWORD="$$(cat .secrets/ledger_migrate_password)" \
+	docker run --rm -e PGPASSWORD --network "container:$$(docker compose --profile core ps -q postgres)" \
+	-v "$(CURDIR)/migrations:/migrations:ro" -v "$(CURDIR)/.certs/ca.crt:/ca.crt:ro" \
+	-v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build $(GO_IMAGE) \
+	go run -tags '$(GOOSE_TAGS)' $(GOOSE_PKG) -dir /migrations/ledger postgres '$(LEDGER_DSN)'
+
 .PHONY: help check lint test vuln secrets-scan proto-lint proto-breaking \
-        schema-test concurrency-test secrets certs up down
+        schema-test concurrency-test secrets certs up down \
+        migrate migrate-status ledger-login
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -53,7 +68,9 @@ concurrency-test: ## Ledger schema under concurrent load (Docker)
 
 secrets: ## Create local secrets for compose (git-ignored)
 	@mkdir -p .secrets && chmod 700 .secrets
-	@test -f .secrets/postgres_password || (openssl rand -hex 24 > .secrets/postgres_password && chmod 600 .secrets/postgres_password && echo "created .secrets/postgres_password")
+	@for f in postgres_password ledger_migrate_password; do \
+	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
+	done
 
 certs: ## Create the local CA and service certificates in .certs/ (FORCE=1 to recreate)
 	@scripts/certs.sh
@@ -63,3 +80,16 @@ up: secrets certs ## Start the local stack (core profile)
 
 down: ## Stop the local stack, keep data
 	docker compose --profile core down
+
+# The migration login's password lives in .secrets/, not in the bootstrap SQL,
+# so it is set (or rotated) here through the container's local socket.
+ledger-login: secrets
+	@(printf '\\set pw '; cat .secrets/ledger_migrate_password; \
+	  echo "ALTER ROLE mizan_ledger_migrate PASSWORD :'pw';") \
+	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
+
+migrate: ledger-login ## Apply the ledger migrations to the local stack, as mizan_ledger_owner over TLS
+	@$(GOOSE_LEDGER) up
+
+migrate-status: ledger-login ## Show which ledger migrations the local stack has
+	@$(GOOSE_LEDGER) status

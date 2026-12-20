@@ -1,6 +1,5 @@
--- Rule tests for ledger schema v2. Run as a superuser on a database where
--- ledger-schema.sql has just been loaded:
---   psql -v ON_ERROR_STOP=1 -f ledger-schema.sql -f ledger-schema-tests.sql
+-- Rule tests for ledger schema v2. Run as a superuser on a ledger database
+-- freshly built by bootstrap and the goose migrations (run-schema-tests.sh).
 -- Every check asserts the exact SQLSTATE and, where there is one, the
 -- constraint name or message. A test that fails for a different reason FAILS.
 -- The last statement raises an error if any check failed.

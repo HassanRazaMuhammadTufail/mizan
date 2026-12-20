@@ -1,5 +1,6 @@
 -- One Postgres server locally, one database per service (ADR-007).
--- Each service's roles are created by its own migrations, not here.
+-- Each service's roles are created by its own NN-<service>-roles.sql here
+-- (roles are cluster-wide); its schema and grants by its migrations.
 CREATE DATABASE ledger;
 CREATE DATABASE customers;
 CREATE DATABASE payments;
