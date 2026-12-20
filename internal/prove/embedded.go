@@ -93,8 +93,13 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 	ctr, err := tcpostgres.Run(ctx, ledgertest.Image,
 		tcpostgres.WithUsername("prove"),
 		tcpostgres.WithPassword(pw),
-		tcpostgres.BasicWaitStrategies(),
-		testcontainers.WithWaitStrategy(wait.ForListeningPort("5432/tcp").WithStartupTimeout(90*time.Second)),
+		// WithWaitStrategy replaces BasicWaitStrategies, so wait for both: the
+		// second "ready" line (the first comes from the temporary init server,
+		// which would answer 57P03) and the port.
+		testcontainers.WithWaitStrategy(wait.ForAll(
+			wait.ForLog("database system is ready to accept connections").WithOccurrence(2),
+			wait.ForListeningPort("5432/tcp"),
+		).WithDeadline(90*time.Second)),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("prove: start postgres (is Docker reachable?): %w", err)
