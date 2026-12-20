@@ -214,6 +214,9 @@ enum ErrorReason {
   // INTERNAL. A ledger invariant failed. Not caused by the caller; do not
   // retry blindly.
   ERROR_REASON_INTERNAL = 23;
+  // PERMISSION_DENIED. The calling service may not call this RPC (the
+  // ledger's per-RPC policy, before any transaction code is looked at).
+  ERROR_REASON_RPC_NOT_ALLOWED = 24;
 }
 
 // ---------------------------------------------------------------------------

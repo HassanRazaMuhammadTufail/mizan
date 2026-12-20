@@ -54,13 +54,13 @@ func NewGRPCServer(svc ledgerv1.LedgerServiceServer, o ServerOptions) *Server {
 	}
 	// Logging sits outside recovery so it records the INTERNAL a panic
 	// becomes, and outside authorisation so refusals are logged too.
-	unary := []grpc.UnaryServerInterceptor{LoggingInterceptor(o.Logger), RecoveryInterceptor(o.Logger)}
+	caller := o.Caller
+	if caller == nil && o.Policy != nil {
+		caller = CertService
+	}
+	unary := []grpc.UnaryServerInterceptor{LoggingInterceptor(o.Logger, caller), RecoveryInterceptor(o.Logger)}
 	var stream []grpc.StreamServerInterceptor
 	if o.Policy != nil {
-		caller := o.Caller
-		if caller == nil {
-			caller = CertService
-		}
 		unary = append(unary, AuthorizeUnary(o.Policy, caller))
 		stream = append(stream, AuthorizeStream(o.Policy, caller))
 	}
@@ -96,10 +96,11 @@ func (s *Server) Stop(ctx context.Context) {
 	}
 }
 
-// LoggingInterceptor logs each call's method, status code, reason and
-// duration. Request and response bodies are never logged: they carry
+// LoggingInterceptor logs each call's method, calling service ("caller", from
+// the same CallerFunc the authorisation uses; omitted if caller is nil or
+// cannot name one), status code, reason and duration. Request and response bodies are never logged: they carry
 // account ids, amounts and references.
-func LoggingInterceptor(log *slog.Logger) grpc.UnaryServerInterceptor {
+func LoggingInterceptor(log *slog.Logger, caller CallerFunc) grpc.UnaryServerInterceptor {
 	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 		start := time.Now()
 		resp, err := handler(ctx, req)
@@ -113,6 +114,11 @@ func LoggingInterceptor(log *slog.Logger) grpc.UnaryServerInterceptor {
 			slog.String("method", info.FullMethod),
 			slog.String("code", code.String()),
 			slog.Duration("duration", time.Since(start)),
+		}
+		if caller != nil {
+			if svc, cerr := caller(ctx); cerr == nil {
+				attrs = append(attrs, slog.String("caller", svc))
+			}
 		}
 		if r := ledgererr.Reason(err); r != "" {
 			attrs = append(attrs, slog.String("reason", r))

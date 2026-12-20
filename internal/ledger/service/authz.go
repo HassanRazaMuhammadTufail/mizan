@@ -20,10 +20,6 @@ import (
 // certificate from the CA.
 const AnyService = "*"
 
-// ReasonRPCNotAllowed is the ErrorInfo reason of a call refused by the
-// Policy. It is not (yet) an ErrorReason enum value: the proto is unchanged.
-const ReasonRPCNotAllowed = "RPC_NOT_ALLOWED"
-
 // Policy maps a full gRPC method name ("/package.Service/Method") to the
 // services that may call it. It is deny by default: a method with no row,
 // and a service not in a method's row, are refused with PERMISSION_DENIED.
@@ -42,12 +38,10 @@ func (p Policy) Allows(method, service string) bool {
 // "Who may do what"). It is the first line; the second is the database,
 // which allows each service only its own transaction codes
 // (ledger.txn_codes.allowed_services), so payments may call Post but cannot
-// post profit_accrual. Note: the certificate is named "products"
-// (scripts/certs.sh) while txn_codes allows profit_accrual to "product"
-// (ADR-007); until one of them changes, the database refuses products'
-// postings.
+// post profit_accrual. The product engine's service name is "product" in
+// the certificate (scripts/certs.sh), here and in txn_codes.
 //
-//	RPC                    payments customers products aml prove
+//	RPC                    payments customers product  aml prove
 //	OpenAccount                -        x        x      -    x
 //	GetAccount                 x        x        x      x    x
 //	ListEntries                x        -        x      x    x
@@ -63,22 +57,22 @@ func (p Policy) Allows(method, service string) bool {
 //
 // prove is the test harness and may call everything. Any other name (ledger,
 // simulators, a certificate for "intruder") gets nothing. Settlement and
-// suspense accounts are opened by the products (bank set-up) identity or
+// suspense accounts are opened by the product (bank set-up) identity or
 // prove; payments opens no accounts. Adding an RPC means adding a row:
 // TestPolicyCoversEveryRPC fails until it is there.
 func LedgerPolicy() Policy {
 	const (
 		payments  = "payments"
 		customers = "customers"
-		products  = "products"
+		product   = "product"
 		aml       = "aml"
 		prove     = "prove"
 	)
 	return Policy{
-		ledgerv1.LedgerService_OpenAccount_FullMethodName:          {customers, products, prove},
-		ledgerv1.LedgerService_GetAccount_FullMethodName:           {payments, customers, products, aml, prove},
-		ledgerv1.LedgerService_ListEntries_FullMethodName:          {payments, products, aml, prove},
-		ledgerv1.LedgerService_Post_FullMethodName:                 {payments, products, prove},
+		ledgerv1.LedgerService_OpenAccount_FullMethodName:          {customers, product, prove},
+		ledgerv1.LedgerService_GetAccount_FullMethodName:           {payments, customers, product, aml, prove},
+		ledgerv1.LedgerService_ListEntries_FullMethodName:          {payments, product, aml, prove},
+		ledgerv1.LedgerService_Post_FullMethodName:                 {payments, product, prove},
 		ledgerv1.LedgerService_CreateHold_FullMethodName:           {payments, prove},
 		ledgerv1.LedgerService_SettleHold_FullMethodName:           {payments, prove},
 		ledgerv1.LedgerService_VoidHold_FullMethodName:             {payments, prove},
@@ -138,7 +132,7 @@ func authorize(ctx context.Context, p Policy, caller CallerFunc, method string) 
 func permissionDenied(svc, method string) error {
 	st := status.New(codes.PermissionDenied, "service "+svc+" may not call "+method)
 	withInfo, err := st.WithDetails(&errdetails.ErrorInfo{
-		Reason:   ReasonRPCNotAllowed,
+		Reason:   ledgererr.ReasonName(ledgerv1.ErrorReason_ERROR_REASON_RPC_NOT_ALLOWED),
 		Domain:   ledgererr.Domain,
 		Metadata: map[string]string{"service": svc, "method": method},
 	})

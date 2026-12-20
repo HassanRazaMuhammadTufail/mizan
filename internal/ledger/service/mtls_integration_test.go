@@ -107,7 +107,7 @@ func TestMTLSTransport(t *testing.T) {
 	t.Run("aml calling Post is denied", func(t *testing.T) {
 		c := ledgerv1.NewLedgerServiceClient(dialTLS(t, addr, clientCfg(t, ca.Issue("aml"))))
 		_, err := c.Post(actor("system:test"), &ledgerv1.PostRequest{})
-		if status.Code(err) != codes.PermissionDenied || ledgererr.Reason(err) != service.ReasonRPCNotAllowed {
+		if status.Code(err) != codes.PermissionDenied || ledgererr.Reason(err) != "RPC_NOT_ALLOWED" {
 			t.Errorf("err = %v", err)
 		}
 		// Its read-only calls pass the policy and reach the (stub) handler.
@@ -120,7 +120,7 @@ func TestMTLSTransport(t *testing.T) {
 	t.Run("unknown service is denied everything but health", func(t *testing.T) {
 		conn := dialTLS(t, addr, clientCfg(t, ca.Issue("intruder")))
 		_, err := ledgerv1.NewLedgerServiceClient(conn).GetAccount(actor("system:test"), &ledgerv1.GetAccountRequest{})
-		if status.Code(err) != codes.PermissionDenied || ledgererr.Reason(err) != service.ReasonRPCNotAllowed {
+		if status.Code(err) != codes.PermissionDenied || ledgererr.Reason(err) != "RPC_NOT_ALLOWED" {
 			t.Errorf("GetAccount: err = %v", err)
 		}
 		h, err := healthpb.NewHealthClient(conn).Check(actor("system:test"), &healthpb.HealthCheckRequest{})
@@ -206,7 +206,7 @@ func TestIntegrationMTLS(t *testing.T) {
 	t.Run("aml calling Post is denied before the database", func(t *testing.T) {
 		aml := ledgerv1.NewLedgerServiceClient(dialTLS(t, addr, clientCfg(t, ca.Issue("aml"))))
 		_, err := aml.Post(actor("system:mtls-test"), post("mtls-5"))
-		if status.Code(err) != codes.PermissionDenied || ledgererr.Reason(err) != service.ReasonRPCNotAllowed {
+		if status.Code(err) != codes.PermissionDenied || ledgererr.Reason(err) != "RPC_NOT_ALLOWED" {
 			t.Errorf("err = %v", err)
 		}
 		if _, err := aml.GetAccount(actor("system:mtls-test"), &ledgerv1.GetAccountRequest{AccountId: acct}); err != nil {

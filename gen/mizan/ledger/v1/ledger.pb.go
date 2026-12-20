@@ -523,6 +523,9 @@ const (
 	// INTERNAL. A ledger invariant failed. Not caused by the caller; do not
 	// retry blindly.
 	ErrorReason_ERROR_REASON_INTERNAL ErrorReason = 23
+	// PERMISSION_DENIED. The calling service may not call this RPC (the
+	// ledger's per-RPC policy, before any transaction code is looked at).
+	ErrorReason_ERROR_REASON_RPC_NOT_ALLOWED ErrorReason = 24
 )
 
 // Enum value maps for ErrorReason.
@@ -552,6 +555,7 @@ var (
 		21: "ERROR_REASON_INVALID_REQUEST",
 		22: "ERROR_REASON_IDENTITY_MISSING",
 		23: "ERROR_REASON_INTERNAL",
+		24: "ERROR_REASON_RPC_NOT_ALLOWED",
 	}
 	ErrorReason_value = map[string]int32{
 		"ERROR_REASON_UNSPECIFIED":              0,
@@ -578,6 +582,7 @@ var (
 		"ERROR_REASON_INVALID_REQUEST":          21,
 		"ERROR_REASON_IDENTITY_MISSING":         22,
 		"ERROR_REASON_INTERNAL":                 23,
+		"ERROR_REASON_RPC_NOT_ALLOWED":          24,
 	}
 )
 
@@ -2307,7 +2312,7 @@ const file_mizan_ledger_v1_ledger_proto_rawDesc = "" +
 	"\tEntrySide\x12\x1a\n" +
 	"\x16ENTRY_SIDE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10ENTRY_SIDE_DEBIT\x10\x01\x12\x15\n" +
-	"\x11ENTRY_SIDE_CREDIT\x10\x02*\xdd\x06\n" +
+	"\x11ENTRY_SIDE_CREDIT\x10\x02*\xff\x06\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fERROR_REASON_INSUFFICIENT_FUNDS\x10\x01\x12#\n" +
@@ -2333,7 +2338,8 @@ const file_mizan_ledger_v1_ledger_proto_rawDesc = "" +
 	"%ERROR_REASON_INVALID_COUNTERPARTY_REF\x10\x14\x12 \n" +
 	"\x1cERROR_REASON_INVALID_REQUEST\x10\x15\x12!\n" +
 	"\x1dERROR_REASON_IDENTITY_MISSING\x10\x16\x12\x19\n" +
-	"\x15ERROR_REASON_INTERNAL\x10\x172\xc9\x06\n" +
+	"\x15ERROR_REASON_INTERNAL\x10\x17\x12 \n" +
+	"\x1cERROR_REASON_RPC_NOT_ALLOWED\x10\x182\xc9\x06\n" +
 	"\rLedgerService\x12L\n" +
 	"\vOpenAccount\x12#.mizan.ledger.v1.OpenAccountRequest\x1a\x18.mizan.ledger.v1.Account\x12J\n" +
 	"\n" +
