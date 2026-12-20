@@ -68,7 +68,7 @@ concurrency-test: ## Ledger schema under concurrent load (Docker)
 
 secrets: ## Create local secrets for compose (git-ignored)
 	@mkdir -p .secrets && chmod 700 .secrets
-	@for f in postgres_password ledger_migrate_password; do \
+	@for f in postgres_password ledger_migrate_password openbao_root_token openbao_ledger_token; do \
 	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
 	done
 
