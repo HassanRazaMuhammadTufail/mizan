@@ -5,7 +5,7 @@ GOLANGCI  := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16
 GOVULN    := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 GITLEAKS  := go run github.com/zricethezav/gitleaks/v8@v8.30.1
 BUF       := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
-BASE      ?= develop
+BASE      ?= origin/develop
 PROTO     := $(shell find proto -name '*.proto' 2>/dev/null)
 
 .PHONY: help check lint test vuln secrets-scan proto-lint proto-breaking \
@@ -39,7 +39,10 @@ proto-breaking: ## Refuse contract changes that break clients of BASE (default d
 ifeq ($(PROTO),)
 	@echo "proto-breaking: no .proto files yet, skipped"
 else
-	$(BUF) breaking --against '.git#branch=$(BASE)'
+	@git rev-parse --verify --quiet $(BASE) >/dev/null || { echo "proto-breaking: unknown base $(BASE)"; exit 1; }
+	@if git ls-tree -r --name-only $(BASE) -- proto | grep -q '\.proto$$'; then \
+		$(BUF) breaking --against '.git#ref=$(BASE)'; \
+	else echo "proto-breaking: $(BASE) has no contracts yet, nothing to break"; fi
 endif
 
 schema-test: ## Ledger schema rule tests (Docker)

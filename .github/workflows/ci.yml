@@ -54,7 +54,7 @@ jobs:
           go-version-file: go.mod
       - run: make proto-lint
       - if: github.event_name == 'pull_request'
-        run: make proto-breaking BASE=${{ github.base_ref }}
+        run: make proto-breaking BASE=origin/${{ github.base_ref }}
 
   ledger-schema:
     name: ledger schema tests (Postgres 17)
