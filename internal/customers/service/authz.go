@@ -52,6 +52,9 @@ const (
 //	SubmitKyc                x         -       -      -    x
 //	GetKycStatus             x         x       x      x    x
 //	GetCustomerLimits        x         x       x      -    x
+//	ListScreeningCases       -         x       -      -    -
+//	ResolveScreeningMatch    -         x       -      -    -
+//	ApproveScreeningDismissal -        x       -      -    -
 //	grpc.health.v1.Health/*  any client with a verified certificate
 //	gRPC reflection          the same (only with GRPC_REFLECTION=true)
 //
@@ -65,6 +68,12 @@ func CustomersPolicy() Policy {
 		customersv1.CustomerService_SubmitKyc_FullMethodName:         {Onboarding, Prove},
 		customersv1.CustomerService_GetKycStatus_FullMethodName:      {Onboarding, Console, Payments, AML, Prove},
 		customersv1.CustomerService_GetCustomerLimits_FullMethodName: {Onboarding, Console, Payments, Prove},
+
+		// Sanctions decisions are staff decisions: only the console, never
+		// the proof harness or a customer-facing service.
+		customersv1.CustomerService_ListScreeningCases_FullMethodName:        {Console},
+		customersv1.CustomerService_ResolveScreeningMatch_FullMethodName:     {Console},
+		customersv1.CustomerService_ApproveScreeningDismissal_FullMethodName: {Console},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

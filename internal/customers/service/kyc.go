@@ -16,6 +16,7 @@ import (
 
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
@@ -55,11 +56,20 @@ type KycStore interface {
 
 var _ KycStore = (*store.Store)(nil)
 
-// Ledger opens customer accounts in the ledger. Opening is idempotent per
-// customer and currency: a repeat returns the same account.
+// Ledger is the customers service's view of the ledger. Opening an account
+// is idempotent per customer and currency: a repeat returns the same
+// account. The rest is sanctions screening (docs/design/customers.md):
+// Restrict blocks or freezes at once, RequestUnblock asks to lift a block
+// and ApproveChange is the second person's approval of that.
 type Ledger interface {
 	OpenCustomerAccount(ctx context.Context, customerID uuid.UUID, currency, product string) (uuid.UUID, error)
+	Status(ctx context.Context, accountID uuid.UUID) (ledgerclient.AccountStatus, error)
+	Restrict(ctx context.Context, accountID uuid.UUID, to ledgerclient.AccountStatus, actor string) error
+	RequestUnblock(ctx context.Context, accountID uuid.UUID, actor string) (uuid.UUID, error)
+	ApproveChange(ctx context.Context, changeID uuid.UUID, actor string) error
 }
+
+var _ Ledger = (*ledgerclient.Client)(nil)
 
 // System actors for the steps the service takes itself.
 const (
@@ -125,6 +135,12 @@ func (s *Service) SubmitKyc(ctx context.Context, req *customersv1.SubmitKycReque
 	if c.Status == "closed" {
 		return nil, customerserr.New(codes.FailedPrecondition, customersv1.ErrorReason_ERROR_REASON_STATUS_TRANSITION_NOT_ALLOWED,
 			"customer is closed")
+	}
+	// A customer never screened (creation crashed before it) is screened
+	// now, before any KYC record exists: a match suspends them, and the
+	// verification below will not activate a suspended customer.
+	if _, err := s.ensureScreened(ctx, id, c); err != nil {
+		return nil, err
 	}
 
 	recID, err := s.newID()

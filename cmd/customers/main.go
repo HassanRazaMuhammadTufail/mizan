@@ -20,6 +20,15 @@
 //	LEDGER_SERVER_NAME   the name the ledger's certificate must carry, default "ledger"
 //	MAINTENANCE_INTERVAL how often the KYC expiry and unfinished-account-opening
 //	                     passes run, default 30s
+//	SCREENING_UN_LIST_FILE   the UN consolidated sanctions list (XML), required. Loaded
+//	                     at start (the service does not start without it) and again on
+//	                     SIGHUP and every SCREENING_RELOAD_INTERVAL. A reload that fails
+//	                     keeps the lists in use.
+//	SCREENING_PEP_LIST_FILE  the PEP list (CSV), required, reloaded the same way
+//	SCREENING_RELOAD_INTERVAL how often the two files are re-read, default 15m;
+//	                     0 means only on SIGHUP
+//	SCREENING_RESCREEN_ON_CHANGE "true" re-screens every customer after a reload that
+//	                     changed a list, default false (the re-screening job proper is later)
 //	OPENBAO_ADDR         OpenBao, for the customers-pii and customers-index transit
 //	                     keys (required); see envelope.LoadTransitConfig for
 //	                     OPENBAO_TOKEN(_FILE) and the rest
@@ -34,7 +43,9 @@ import (
 	"log/slog"
 	"net"
 	"os"
+	"os/signal"
 	"strconv"
+	"syscall"
 	"time"
 
 	"google.golang.org/grpc/credentials"
@@ -48,6 +59,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/screening"
 )
 
 // customersConfig is what the service needs beyond config.Service.
@@ -65,6 +77,10 @@ type customersConfig struct {
 	LedgerAddr       string
 	LedgerServerName string
 	MaintenanceEvery time.Duration
+
+	ScreeningLists          service.ListFiles
+	ScreeningReloadEvery    time.Duration
+	ScreeningRescreenOnLoad bool
 }
 
 func loadCustomersConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (customersConfig, error) {
@@ -94,6 +110,14 @@ func loadCustomersConfig(lookup func(string) (string, bool), readFile func(strin
 		problems = append(problems, errors.New("MAINTENANCE_INTERVAL (want a duration of at least 1s, such as 30s)"))
 	}
 	c.MaintenanceEvery = every
+
+	c.ScreeningLists = service.ListFiles{UN: l.Required("SCREENING_UN_LIST_FILE"), PEP: l.Required("SCREENING_PEP_LIST_FILE")}
+	reload, err := time.ParseDuration(l.Optional("SCREENING_RELOAD_INTERVAL", "15m"))
+	if err != nil || reload < 0 || (reload > 0 && reload < time.Minute) {
+		problems = append(problems, errors.New("SCREENING_RELOAD_INTERVAL (want 0 or a duration of at least 1m, such as 15m)"))
+	}
+	c.ScreeningReloadEvery = reload
+	c.ScreeningRescreenOnLoad = boolean("SCREENING_RESCREEN_ON_CHANGE")
 
 	var errs []error
 	if err := l.Err(); err != nil {
@@ -159,13 +183,39 @@ func run(ctx context.Context) error {
 	}
 	defer func() { _ = ledgerConn.Close() }()
 	log.Warn("the ID document check is a MOCK (service.MockIDVerifier): it verifies every customer whose document has not expired; no real identity check happens")
-	svc, err := service.New(service.Deps{Store: st, Kyc: st, Ledger: ledger, Verifier: service.MockIDVerifier{},
-		Sealer: cipher, Hasher: transit, Identity: identity, Logger: log})
+	lists, err := service.LoadLists(cc.ScreeningLists, screening.DefaultConfig(), screening.DefaultLimits())
+	if err != nil {
+		pool.Close()
+		return fmt.Errorf("sanctions and PEP lists: %w", err)
+	}
+	log.Info("screening lists loaded", "version", lists.Version(), "entries", lists.Entries())
+	svc, err := service.New(service.Deps{Store: st, Kyc: st, Screening: st, Lists: lists, Ledger: ledger,
+		Verifier: service.MockIDVerifier{}, Sealer: cipher, Hasher: transit, Identity: identity, Logger: log})
 	if err != nil {
 		pool.Close()
 		return err
 	}
 	go svc.RunMaintenance(ctx, cc.MaintenanceEvery)
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	reloaded := make(chan struct{}, 1)
+	go func() {
+		for range hup {
+			select {
+			case reloaded <- struct{}{}:
+			default:
+			}
+		}
+	}()
+	var onChange func(context.Context)
+	if cc.ScreeningRescreenOnLoad {
+		onChange = func(ctx context.Context) {
+			if _, err := svc.RescreenAll(ctx); err != nil {
+				log.ErrorContext(ctx, "rescreening after a list change had failures")
+			}
+		}
+	}
+	go lists.RunReload(ctx, cc.ScreeningReloadEvery, reloaded, log, onChange)
 	opts.Reflection, opts.Logger = cc.Reflection, log
 	srv := service.NewGRPCServer(svc, opts)
 

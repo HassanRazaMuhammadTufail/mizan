@@ -186,6 +186,93 @@ func (ns NullCustomersLimitKind) Value() (driver.Value, error) {
 	return string(ns.CustomersLimitKind), nil
 }
 
+type CustomersScreeningBand string
+
+const (
+	CustomersScreeningBandClear     CustomersScreeningBand = "clear"
+	CustomersScreeningBandPotential CustomersScreeningBand = "potential"
+	CustomersScreeningBandStrong    CustomersScreeningBand = "strong"
+)
+
+func (e *CustomersScreeningBand) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = CustomersScreeningBand(s)
+	case string:
+		*e = CustomersScreeningBand(s)
+	default:
+		return fmt.Errorf("unsupported scan type for CustomersScreeningBand: %T", src)
+	}
+	return nil
+}
+
+type NullCustomersScreeningBand struct {
+	CustomersScreeningBand CustomersScreeningBand
+	Valid                  bool // Valid is true if CustomersScreeningBand is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullCustomersScreeningBand) Scan(value interface{}) error {
+	if value == nil {
+		ns.CustomersScreeningBand, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.CustomersScreeningBand.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullCustomersScreeningBand) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.CustomersScreeningBand), nil
+}
+
+type CustomersScreeningCaseState string
+
+const (
+	CustomersScreeningCaseStateOpen               CustomersScreeningCaseState = "open"
+	CustomersScreeningCaseStateConfirmed          CustomersScreeningCaseState = "confirmed"
+	CustomersScreeningCaseStateDismissalRequested CustomersScreeningCaseState = "dismissal_requested"
+	CustomersScreeningCaseStateDismissed          CustomersScreeningCaseState = "dismissed"
+)
+
+func (e *CustomersScreeningCaseState) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = CustomersScreeningCaseState(s)
+	case string:
+		*e = CustomersScreeningCaseState(s)
+	default:
+		return fmt.Errorf("unsupported scan type for CustomersScreeningCaseState: %T", src)
+	}
+	return nil
+}
+
+type NullCustomersScreeningCaseState struct {
+	CustomersScreeningCaseState CustomersScreeningCaseState
+	Valid                       bool // Valid is true if CustomersScreeningCaseState is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullCustomersScreeningCaseState) Scan(value interface{}) error {
+	if value == nil {
+		ns.CustomersScreeningCaseState, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.CustomersScreeningCaseState.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullCustomersScreeningCaseState) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.CustomersScreeningCaseState), nil
+}
+
 type CustomersScreeningStatus string
 
 const (
@@ -230,6 +317,49 @@ func (ns NullCustomersScreeningStatus) Value() (driver.Value, error) {
 	return string(ns.CustomersScreeningStatus), nil
 }
 
+type CustomersScreeningTrigger string
+
+const (
+	CustomersScreeningTriggerOnboarding CustomersScreeningTrigger = "onboarding"
+	CustomersScreeningTriggerKyc        CustomersScreeningTrigger = "kyc"
+	CustomersScreeningTriggerRescreen   CustomersScreeningTrigger = "rescreen"
+)
+
+func (e *CustomersScreeningTrigger) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = CustomersScreeningTrigger(s)
+	case string:
+		*e = CustomersScreeningTrigger(s)
+	default:
+		return fmt.Errorf("unsupported scan type for CustomersScreeningTrigger: %T", src)
+	}
+	return nil
+}
+
+type NullCustomersScreeningTrigger struct {
+	CustomersScreeningTrigger CustomersScreeningTrigger
+	Valid                     bool // Valid is true if CustomersScreeningTrigger is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullCustomersScreeningTrigger) Scan(value interface{}) error {
+	if value == nil {
+		ns.CustomersScreeningTrigger, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.CustomersScreeningTrigger.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullCustomersScreeningTrigger) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.CustomersScreeningTrigger), nil
+}
+
 type CustomersAuditLog struct {
 	Seq      int64
 	At       pgtype.Timestamptz
@@ -262,6 +392,7 @@ type CustomersCustomer struct {
 	CreateRequestHash      []byte
 	CreatedAt              pgtype.Timestamptz
 	UpdatedAt              pgtype.Timestamptz
+	EnhancedDueDiligence   bool
 }
 
 type CustomersCustomerAccount struct {
@@ -297,6 +428,45 @@ type CustomersKycRecord struct {
 type CustomersKycTransition struct {
 	FromState CustomersKycState
 	ToState   CustomersKycState
+}
+
+type CustomersScreeningCase struct {
+	ID             uuid.UUID
+	CustomerID     uuid.UUID
+	ResultID       uuid.UUID
+	State          CustomersScreeningCaseState
+	PreviousStatus CustomersCustomerStatus
+	OpenedAt       pgtype.Timestamptz
+	DecidedAt      pgtype.Timestamptz
+	DecidedBy      pgtype.Text
+	ApprovedAt     pgtype.Timestamptz
+	ApprovedBy     pgtype.Text
+	LedgerChangeID pgtype.UUID
+	LedgerSyncedAt pgtype.Timestamptz
+}
+
+type CustomersScreeningCaseTransition struct {
+	FromState CustomersScreeningCaseState
+	ToState   CustomersScreeningCaseState
+}
+
+type CustomersScreeningResult struct {
+	ID                   uuid.UUID
+	CustomerID           uuid.UUID
+	Trigger              CustomersScreeningTrigger
+	ScreenedAt           pgtype.Timestamptz
+	ListVersion          string
+	UnListSha256         []byte
+	PepListSha256        []byte
+	SanctionsBand        CustomersScreeningBand
+	SanctionsScoreBp     pgtype.Int4
+	SanctionsEntryID     pgtype.Text
+	SanctionsNameMatch   pgtype.Text
+	SanctionsDob         pgtype.Text
+	SanctionsNationality pgtype.Text
+	PepBand              CustomersScreeningBand
+	PepScoreBp           pgtype.Int4
+	PepEntryID           pgtype.Text
 }
 
 type CustomersTier struct {

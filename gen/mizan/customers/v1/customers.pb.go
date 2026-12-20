@@ -269,6 +269,173 @@ func (ScreeningStatus) EnumDescriptor() ([]byte, []int) {
 	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{3}
 }
 
+// ScreeningCaseState is where a sanctions case is.
+type ScreeningCaseState int32
+
+const (
+	ScreeningCaseState_SCREENING_CASE_STATE_UNSPECIFIED ScreeningCaseState = 0
+	// Suspended, waiting for a person to confirm or dismiss it.
+	ScreeningCaseState_SCREENING_CASE_STATE_OPEN ScreeningCaseState = 1
+	// Confirmed: the customer is frozen (status SUSPENDED, screening status
+	// CONFIRMED_MATCH) and their ledger accounts are frozen.
+	ScreeningCaseState_SCREENING_CASE_STATE_CONFIRMED ScreeningCaseState = 2
+	// Dismissed by one person; the ledger unblock waits for a second.
+	ScreeningCaseState_SCREENING_CASE_STATE_DISMISSAL_REQUESTED ScreeningCaseState = 3
+	// Dismissed; the customer is restored. Final.
+	ScreeningCaseState_SCREENING_CASE_STATE_DISMISSED ScreeningCaseState = 4
+)
+
+// Enum value maps for ScreeningCaseState.
+var (
+	ScreeningCaseState_name = map[int32]string{
+		0: "SCREENING_CASE_STATE_UNSPECIFIED",
+		1: "SCREENING_CASE_STATE_OPEN",
+		2: "SCREENING_CASE_STATE_CONFIRMED",
+		3: "SCREENING_CASE_STATE_DISMISSAL_REQUESTED",
+		4: "SCREENING_CASE_STATE_DISMISSED",
+	}
+	ScreeningCaseState_value = map[string]int32{
+		"SCREENING_CASE_STATE_UNSPECIFIED":         0,
+		"SCREENING_CASE_STATE_OPEN":                1,
+		"SCREENING_CASE_STATE_CONFIRMED":           2,
+		"SCREENING_CASE_STATE_DISMISSAL_REQUESTED": 3,
+		"SCREENING_CASE_STATE_DISMISSED":           4,
+	}
+)
+
+func (x ScreeningCaseState) Enum() *ScreeningCaseState {
+	p := new(ScreeningCaseState)
+	*p = x
+	return p
+}
+
+func (x ScreeningCaseState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ScreeningCaseState) Descriptor() protoreflect.EnumDescriptor {
+	return file_mizan_customers_v1_customers_proto_enumTypes[4].Descriptor()
+}
+
+func (ScreeningCaseState) Type() protoreflect.EnumType {
+	return &file_mizan_customers_v1_customers_proto_enumTypes[4]
+}
+
+func (x ScreeningCaseState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ScreeningCaseState.Descriptor instead.
+func (ScreeningCaseState) EnumDescriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{4}
+}
+
+// ScreeningBand is how strong a screening candidate scored.
+type ScreeningBand int32
+
+const (
+	ScreeningBand_SCREENING_BAND_UNSPECIFIED ScreeningBand = 0
+	ScreeningBand_SCREENING_BAND_CLEAR       ScreeningBand = 1
+	// Needs a person's review.
+	ScreeningBand_SCREENING_BAND_POTENTIAL ScreeningBand = 2
+	// A near-certain name match. Still needs a person's confirmation: nothing
+	// is frozen on a score alone.
+	ScreeningBand_SCREENING_BAND_STRONG ScreeningBand = 3
+)
+
+// Enum value maps for ScreeningBand.
+var (
+	ScreeningBand_name = map[int32]string{
+		0: "SCREENING_BAND_UNSPECIFIED",
+		1: "SCREENING_BAND_CLEAR",
+		2: "SCREENING_BAND_POTENTIAL",
+		3: "SCREENING_BAND_STRONG",
+	}
+	ScreeningBand_value = map[string]int32{
+		"SCREENING_BAND_UNSPECIFIED": 0,
+		"SCREENING_BAND_CLEAR":       1,
+		"SCREENING_BAND_POTENTIAL":   2,
+		"SCREENING_BAND_STRONG":      3,
+	}
+)
+
+func (x ScreeningBand) Enum() *ScreeningBand {
+	p := new(ScreeningBand)
+	*p = x
+	return p
+}
+
+func (x ScreeningBand) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ScreeningBand) Descriptor() protoreflect.EnumDescriptor {
+	return file_mizan_customers_v1_customers_proto_enumTypes[5].Descriptor()
+}
+
+func (ScreeningBand) Type() protoreflect.EnumType {
+	return &file_mizan_customers_v1_customers_proto_enumTypes[5]
+}
+
+func (x ScreeningBand) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ScreeningBand.Descriptor instead.
+func (ScreeningBand) EnumDescriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{5}
+}
+
+// ScreeningDecision is a person's decision on a case.
+type ScreeningDecision int32
+
+const (
+	ScreeningDecision_SCREENING_DECISION_UNSPECIFIED ScreeningDecision = 0
+	ScreeningDecision_SCREENING_DECISION_CONFIRM     ScreeningDecision = 1
+	ScreeningDecision_SCREENING_DECISION_DISMISS     ScreeningDecision = 2
+)
+
+// Enum value maps for ScreeningDecision.
+var (
+	ScreeningDecision_name = map[int32]string{
+		0: "SCREENING_DECISION_UNSPECIFIED",
+		1: "SCREENING_DECISION_CONFIRM",
+		2: "SCREENING_DECISION_DISMISS",
+	}
+	ScreeningDecision_value = map[string]int32{
+		"SCREENING_DECISION_UNSPECIFIED": 0,
+		"SCREENING_DECISION_CONFIRM":     1,
+		"SCREENING_DECISION_DISMISS":     2,
+	}
+)
+
+func (x ScreeningDecision) Enum() *ScreeningDecision {
+	p := new(ScreeningDecision)
+	*p = x
+	return p
+}
+
+func (x ScreeningDecision) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (ScreeningDecision) Descriptor() protoreflect.EnumDescriptor {
+	return file_mizan_customers_v1_customers_proto_enumTypes[6].Descriptor()
+}
+
+func (ScreeningDecision) Type() protoreflect.EnumType {
+	return &file_mizan_customers_v1_customers_proto_enumTypes[6]
+}
+
+func (x ScreeningDecision) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use ScreeningDecision.Descriptor instead.
+func (ScreeningDecision) EnumDescriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{6}
+}
+
 // LimitKind is what a limit bounds.
 type LimitKind int32
 
@@ -313,11 +480,11 @@ func (x LimitKind) String() string {
 }
 
 func (LimitKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_mizan_customers_v1_customers_proto_enumTypes[4].Descriptor()
+	return file_mizan_customers_v1_customers_proto_enumTypes[7].Descriptor()
 }
 
 func (LimitKind) Type() protoreflect.EnumType {
-	return &file_mizan_customers_v1_customers_proto_enumTypes[4]
+	return &file_mizan_customers_v1_customers_proto_enumTypes[7]
 }
 
 func (x LimitKind) Number() protoreflect.EnumNumber {
@@ -326,7 +493,7 @@ func (x LimitKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use LimitKind.Descriptor instead.
 func (LimitKind) EnumDescriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{4}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{7}
 }
 
 // RevealPurpose is why a person needs a customer's full personal data. It is
@@ -370,11 +537,11 @@ func (x RevealPurpose) String() string {
 }
 
 func (RevealPurpose) Descriptor() protoreflect.EnumDescriptor {
-	return file_mizan_customers_v1_customers_proto_enumTypes[5].Descriptor()
+	return file_mizan_customers_v1_customers_proto_enumTypes[8].Descriptor()
 }
 
 func (RevealPurpose) Type() protoreflect.EnumType {
-	return &file_mizan_customers_v1_customers_proto_enumTypes[5]
+	return &file_mizan_customers_v1_customers_proto_enumTypes[8]
 }
 
 func (x RevealPurpose) Number() protoreflect.EnumNumber {
@@ -383,7 +550,7 @@ func (x RevealPurpose) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use RevealPurpose.Descriptor instead.
 func (RevealPurpose) EnumDescriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{5}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{8}
 }
 
 // ErrorReason is the `reason` in the google.rpc.ErrorInfo of every error the
@@ -426,6 +593,16 @@ const (
 	// UNAVAILABLE. The ID document check could not be run. The KYC record
 	// stays PENDING; retry the same request.
 	ErrorReason_ERROR_REASON_ID_VERIFIER_UNAVAILABLE ErrorReason = 13
+	// NOT_FOUND. No such screening case.
+	ErrorReason_ERROR_REASON_SCREENING_CASE_NOT_FOUND ErrorReason = 14
+	// FAILED_PRECONDITION. The case is not in a state that allows this.
+	ErrorReason_ERROR_REASON_SCREENING_CASE_STATE_NOT_ALLOWED ErrorReason = 15
+	// PERMISSION_DENIED. The approver is the person who made the request; the
+	// ledger requires a different person.
+	ErrorReason_ERROR_REASON_SAME_MAKER_AND_CHECKER ErrorReason = 16
+	// UNAVAILABLE. Sanctions screening could not run (the lists are not
+	// loaded). Nothing was recorded; retry.
+	ErrorReason_ERROR_REASON_SCREENING_UNAVAILABLE ErrorReason = 17
 )
 
 // Enum value maps for ErrorReason.
@@ -445,22 +622,30 @@ var (
 		11: "ERROR_REASON_INTERNAL",
 		12: "ERROR_REASON_LEDGER_UNAVAILABLE",
 		13: "ERROR_REASON_ID_VERIFIER_UNAVAILABLE",
+		14: "ERROR_REASON_SCREENING_CASE_NOT_FOUND",
+		15: "ERROR_REASON_SCREENING_CASE_STATE_NOT_ALLOWED",
+		16: "ERROR_REASON_SAME_MAKER_AND_CHECKER",
+		17: "ERROR_REASON_SCREENING_UNAVAILABLE",
 	}
 	ErrorReason_value = map[string]int32{
-		"ERROR_REASON_UNSPECIFIED":                   0,
-		"ERROR_REASON_INVALID_REQUEST":               1,
-		"ERROR_REASON_IDENTITY_MISSING":              2,
-		"ERROR_REASON_RPC_NOT_ALLOWED":               3,
-		"ERROR_REASON_IDEMPOTENCY_KEY_REUSED":        4,
-		"ERROR_REASON_CUSTOMER_NOT_FOUND":            5,
-		"ERROR_REASON_DUPLICATE_EMIRATES_ID":         6,
-		"ERROR_REASON_KYC_ALREADY_OPEN":              7,
-		"ERROR_REASON_KYC_TRANSITION_NOT_ALLOWED":    8,
-		"ERROR_REASON_STATUS_TRANSITION_NOT_ALLOWED": 9,
-		"ERROR_REASON_KEY_SERVICE_UNAVAILABLE":       10,
-		"ERROR_REASON_INTERNAL":                      11,
-		"ERROR_REASON_LEDGER_UNAVAILABLE":            12,
-		"ERROR_REASON_ID_VERIFIER_UNAVAILABLE":       13,
+		"ERROR_REASON_UNSPECIFIED":                      0,
+		"ERROR_REASON_INVALID_REQUEST":                  1,
+		"ERROR_REASON_IDENTITY_MISSING":                 2,
+		"ERROR_REASON_RPC_NOT_ALLOWED":                  3,
+		"ERROR_REASON_IDEMPOTENCY_KEY_REUSED":           4,
+		"ERROR_REASON_CUSTOMER_NOT_FOUND":               5,
+		"ERROR_REASON_DUPLICATE_EMIRATES_ID":            6,
+		"ERROR_REASON_KYC_ALREADY_OPEN":                 7,
+		"ERROR_REASON_KYC_TRANSITION_NOT_ALLOWED":       8,
+		"ERROR_REASON_STATUS_TRANSITION_NOT_ALLOWED":    9,
+		"ERROR_REASON_KEY_SERVICE_UNAVAILABLE":          10,
+		"ERROR_REASON_INTERNAL":                         11,
+		"ERROR_REASON_LEDGER_UNAVAILABLE":               12,
+		"ERROR_REASON_ID_VERIFIER_UNAVAILABLE":          13,
+		"ERROR_REASON_SCREENING_CASE_NOT_FOUND":         14,
+		"ERROR_REASON_SCREENING_CASE_STATE_NOT_ALLOWED": 15,
+		"ERROR_REASON_SAME_MAKER_AND_CHECKER":           16,
+		"ERROR_REASON_SCREENING_UNAVAILABLE":            17,
 	}
 )
 
@@ -475,11 +660,11 @@ func (x ErrorReason) String() string {
 }
 
 func (ErrorReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_mizan_customers_v1_customers_proto_enumTypes[6].Descriptor()
+	return file_mizan_customers_v1_customers_proto_enumTypes[9].Descriptor()
 }
 
 func (ErrorReason) Type() protoreflect.EnumType {
-	return &file_mizan_customers_v1_customers_proto_enumTypes[6]
+	return &file_mizan_customers_v1_customers_proto_enumTypes[9]
 }
 
 func (x ErrorReason) Number() protoreflect.EnumNumber {
@@ -488,7 +673,7 @@ func (x ErrorReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ErrorReason.Descriptor instead.
 func (ErrorReason) EnumDescriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{6}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{9}
 }
 
 // Customer is a customer with personal data masked. The date of birth and
@@ -510,11 +695,16 @@ type Customer struct {
 	Nationality     string          `protobuf:"bytes,7,opt,name=nationality,proto3" json:"nationality,omitempty"`
 	ScreeningStatus ScreeningStatus `protobuf:"varint,8,opt,name=screening_status,json=screeningStatus,proto3,enum=mizan.customers.v1.ScreeningStatus" json:"screening_status,omitempty"`
 	// The latest KYC record's state, or KYC_STATE_NOT_SUBMITTED.
-	KycState      KycState               `protobuf:"varint,9,opt,name=kyc_state,json=kycState,proto3,enum=mizan.customers.v1.KycState" json:"kyc_state,omitempty"`
-	CreatedAt     *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
-	UpdatedAt     *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	KycState  KycState               `protobuf:"varint,9,opt,name=kyc_state,json=kycState,proto3,enum=mizan.customers.v1.KycState" json:"kyc_state,omitempty"`
+	CreatedAt *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	UpdatedAt *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=updated_at,json=updatedAt,proto3" json:"updated_at,omitempty"`
+	// Politically exposed person: staff must apply enhanced due diligence.
+	// Not a block. Only for staff callers; false for every other caller, as is
+	// screening_status (UNSPECIFIED for them) so a customer-facing caller
+	// cannot tip a customer off. status is still shown.
+	EnhancedDueDiligence bool `protobuf:"varint,12,opt,name=enhanced_due_diligence,json=enhancedDueDiligence,proto3" json:"enhanced_due_diligence,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *Customer) Reset() {
@@ -624,6 +814,162 @@ func (x *Customer) GetUpdatedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *Customer) GetEnhancedDueDiligence() bool {
+	if x != nil {
+		return x.EnhancedDueDiligence
+	}
+	return false
+}
+
+// ScreeningCase is a sanctions candidate a person decides. It holds ids and a
+// score, never a name.
+type ScreeningCase struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	Id         string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	CustomerId string                 `protobuf:"bytes,2,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
+	State      ScreeningCaseState     `protobuf:"varint,3,opt,name=state,proto3,enum=mizan.customers.v1.ScreeningCaseState" json:"state,omitempty"`
+	Band       ScreeningBand          `protobuf:"varint,4,opt,name=band,proto3,enum=mizan.customers.v1.ScreeningBand" json:"band,omitempty"`
+	// 0 to 1.
+	Score float64 `protobuf:"fixed64,5,opt,name=score,proto3" json:"score,omitempty"`
+	// The id of the listed entry in the sanctions list.
+	ListEntryId string `protobuf:"bytes,6,opt,name=list_entry_id,json=listEntryId,proto3" json:"list_entry_id,omitempty"`
+	// Which lists, as loaded, produced the match.
+	ListVersion string                 `protobuf:"bytes,7,opt,name=list_version,json=listVersion,proto3" json:"list_version,omitempty"`
+	OpenedAt    *timestamppb.Timestamp `protobuf:"bytes,8,opt,name=opened_at,json=openedAt,proto3" json:"opened_at,omitempty"`
+	// `user:<id>` of the person who decided, and when. Empty while OPEN.
+	DecidedBy string                 `protobuf:"bytes,9,opt,name=decided_by,json=decidedBy,proto3" json:"decided_by,omitempty"`
+	DecidedAt *timestamppb.Timestamp `protobuf:"bytes,10,opt,name=decided_at,json=decidedAt,proto3" json:"decided_at,omitempty"`
+	// `user:<id>` of the person who approved the dismissal, and when.
+	ApprovedBy string                 `protobuf:"bytes,11,opt,name=approved_by,json=approvedBy,proto3" json:"approved_by,omitempty"`
+	ApprovedAt *timestamppb.Timestamp `protobuf:"bytes,12,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
+	// False while the ledger accounts do not yet reflect an OPEN (debit
+	// blocked) or CONFIRMED (frozen) case; a background pass finishes it.
+	LedgerSynced  bool `protobuf:"varint,13,opt,name=ledger_synced,json=ledgerSynced,proto3" json:"ledger_synced,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScreeningCase) Reset() {
+	*x = ScreeningCase{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScreeningCase) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScreeningCase) ProtoMessage() {}
+
+func (x *ScreeningCase) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScreeningCase.ProtoReflect.Descriptor instead.
+func (*ScreeningCase) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *ScreeningCase) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ScreeningCase) GetCustomerId() string {
+	if x != nil {
+		return x.CustomerId
+	}
+	return ""
+}
+
+func (x *ScreeningCase) GetState() ScreeningCaseState {
+	if x != nil {
+		return x.State
+	}
+	return ScreeningCaseState_SCREENING_CASE_STATE_UNSPECIFIED
+}
+
+func (x *ScreeningCase) GetBand() ScreeningBand {
+	if x != nil {
+		return x.Band
+	}
+	return ScreeningBand_SCREENING_BAND_UNSPECIFIED
+}
+
+func (x *ScreeningCase) GetScore() float64 {
+	if x != nil {
+		return x.Score
+	}
+	return 0
+}
+
+func (x *ScreeningCase) GetListEntryId() string {
+	if x != nil {
+		return x.ListEntryId
+	}
+	return ""
+}
+
+func (x *ScreeningCase) GetListVersion() string {
+	if x != nil {
+		return x.ListVersion
+	}
+	return ""
+}
+
+func (x *ScreeningCase) GetOpenedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.OpenedAt
+	}
+	return nil
+}
+
+func (x *ScreeningCase) GetDecidedBy() string {
+	if x != nil {
+		return x.DecidedBy
+	}
+	return ""
+}
+
+func (x *ScreeningCase) GetDecidedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.DecidedAt
+	}
+	return nil
+}
+
+func (x *ScreeningCase) GetApprovedBy() string {
+	if x != nil {
+		return x.ApprovedBy
+	}
+	return ""
+}
+
+func (x *ScreeningCase) GetApprovedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ApprovedAt
+	}
+	return nil
+}
+
+func (x *ScreeningCase) GetLedgerSynced() bool {
+	if x != nil {
+		return x.LedgerSynced
+	}
+	return false
+}
+
 // CustomerPii is a customer's full personal data. Returned only by
 // RevealCustomerPii.
 type CustomerPii struct {
@@ -644,7 +990,7 @@ type CustomerPii struct {
 
 func (x *CustomerPii) Reset() {
 	*x = CustomerPii{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[1]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -656,7 +1002,7 @@ func (x *CustomerPii) String() string {
 func (*CustomerPii) ProtoMessage() {}
 
 func (x *CustomerPii) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[1]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -669,7 +1015,7 @@ func (x *CustomerPii) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CustomerPii.ProtoReflect.Descriptor instead.
 func (*CustomerPii) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{1}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *CustomerPii) GetCustomerId() string {
@@ -744,7 +1090,7 @@ type KycRecord struct {
 
 func (x *KycRecord) Reset() {
 	*x = KycRecord{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[2]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -756,7 +1102,7 @@ func (x *KycRecord) String() string {
 func (*KycRecord) ProtoMessage() {}
 
 func (x *KycRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[2]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -769,7 +1115,7 @@ func (x *KycRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KycRecord.ProtoReflect.Descriptor instead.
 func (*KycRecord) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{2}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *KycRecord) GetId() string {
@@ -853,7 +1199,7 @@ type CustomerAccount struct {
 
 func (x *CustomerAccount) Reset() {
 	*x = CustomerAccount{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[3]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -865,7 +1211,7 @@ func (x *CustomerAccount) String() string {
 func (*CustomerAccount) ProtoMessage() {}
 
 func (x *CustomerAccount) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[3]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -878,7 +1224,7 @@ func (x *CustomerAccount) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CustomerAccount.ProtoReflect.Descriptor instead.
 func (*CustomerAccount) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{3}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *CustomerAccount) GetLedgerAccountId() string {
@@ -923,7 +1269,7 @@ type Limit struct {
 
 func (x *Limit) Reset() {
 	*x = Limit{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[4]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -935,7 +1281,7 @@ func (x *Limit) String() string {
 func (*Limit) ProtoMessage() {}
 
 func (x *Limit) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[4]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -948,7 +1294,7 @@ func (x *Limit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Limit.ProtoReflect.Descriptor instead.
 func (*Limit) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{4}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Limit) GetKind() LimitKind {
@@ -992,7 +1338,7 @@ type CreateCustomerRequest struct {
 
 func (x *CreateCustomerRequest) Reset() {
 	*x = CreateCustomerRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[5]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1004,7 +1350,7 @@ func (x *CreateCustomerRequest) String() string {
 func (*CreateCustomerRequest) ProtoMessage() {}
 
 func (x *CreateCustomerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[5]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1017,7 +1363,7 @@ func (x *CreateCustomerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCustomerRequest.ProtoReflect.Descriptor instead.
 func (*CreateCustomerRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{5}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *CreateCustomerRequest) GetIdempotencyKey() string {
@@ -1081,7 +1427,7 @@ type CreateCustomerResponse struct {
 
 func (x *CreateCustomerResponse) Reset() {
 	*x = CreateCustomerResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[6]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1093,7 +1439,7 @@ func (x *CreateCustomerResponse) String() string {
 func (*CreateCustomerResponse) ProtoMessage() {}
 
 func (x *CreateCustomerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[6]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1106,7 +1452,7 @@ func (x *CreateCustomerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateCustomerResponse.ProtoReflect.Descriptor instead.
 func (*CreateCustomerResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{6}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *CreateCustomerResponse) GetCustomer() *Customer {
@@ -1132,7 +1478,7 @@ type GetCustomerRequest struct {
 
 func (x *GetCustomerRequest) Reset() {
 	*x = GetCustomerRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[7]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1144,7 +1490,7 @@ func (x *GetCustomerRequest) String() string {
 func (*GetCustomerRequest) ProtoMessage() {}
 
 func (x *GetCustomerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[7]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1157,7 +1503,7 @@ func (x *GetCustomerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCustomerRequest.ProtoReflect.Descriptor instead.
 func (*GetCustomerRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{7}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *GetCustomerRequest) GetCustomerId() string {
@@ -1176,7 +1522,7 @@ type GetCustomerResponse struct {
 
 func (x *GetCustomerResponse) Reset() {
 	*x = GetCustomerResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[8]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1188,7 +1534,7 @@ func (x *GetCustomerResponse) String() string {
 func (*GetCustomerResponse) ProtoMessage() {}
 
 func (x *GetCustomerResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[8]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1201,7 +1547,7 @@ func (x *GetCustomerResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCustomerResponse.ProtoReflect.Descriptor instead.
 func (*GetCustomerResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{8}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *GetCustomerResponse) GetCustomer() *Customer {
@@ -1224,7 +1570,7 @@ type RevealCustomerPiiRequest struct {
 
 func (x *RevealCustomerPiiRequest) Reset() {
 	*x = RevealCustomerPiiRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[9]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1236,7 +1582,7 @@ func (x *RevealCustomerPiiRequest) String() string {
 func (*RevealCustomerPiiRequest) ProtoMessage() {}
 
 func (x *RevealCustomerPiiRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[9]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1249,7 +1595,7 @@ func (x *RevealCustomerPiiRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevealCustomerPiiRequest.ProtoReflect.Descriptor instead.
 func (*RevealCustomerPiiRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{9}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *RevealCustomerPiiRequest) GetCustomerId() string {
@@ -1282,7 +1628,7 @@ type RevealCustomerPiiResponse struct {
 
 func (x *RevealCustomerPiiResponse) Reset() {
 	*x = RevealCustomerPiiResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[10]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1294,7 +1640,7 @@ func (x *RevealCustomerPiiResponse) String() string {
 func (*RevealCustomerPiiResponse) ProtoMessage() {}
 
 func (x *RevealCustomerPiiResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[10]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1307,7 +1653,7 @@ func (x *RevealCustomerPiiResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RevealCustomerPiiResponse.ProtoReflect.Descriptor instead.
 func (*RevealCustomerPiiResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{10}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *RevealCustomerPiiResponse) GetPii() *CustomerPii {
@@ -1331,7 +1677,7 @@ type SubmitKycRequest struct {
 
 func (x *SubmitKycRequest) Reset() {
 	*x = SubmitKycRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[11]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1343,7 +1689,7 @@ func (x *SubmitKycRequest) String() string {
 func (*SubmitKycRequest) ProtoMessage() {}
 
 func (x *SubmitKycRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[11]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1356,7 +1702,7 @@ func (x *SubmitKycRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitKycRequest.ProtoReflect.Descriptor instead.
 func (*SubmitKycRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{11}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SubmitKycRequest) GetIdempotencyKey() string {
@@ -1401,7 +1747,7 @@ type SubmitKycResponse struct {
 
 func (x *SubmitKycResponse) Reset() {
 	*x = SubmitKycResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[12]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1413,7 +1759,7 @@ func (x *SubmitKycResponse) String() string {
 func (*SubmitKycResponse) ProtoMessage() {}
 
 func (x *SubmitKycResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[12]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1426,7 +1772,7 @@ func (x *SubmitKycResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubmitKycResponse.ProtoReflect.Descriptor instead.
 func (*SubmitKycResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{12}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *SubmitKycResponse) GetRecord() *KycRecord {
@@ -1459,7 +1805,7 @@ type GetKycStatusRequest struct {
 
 func (x *GetKycStatusRequest) Reset() {
 	*x = GetKycStatusRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[13]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1471,7 +1817,7 @@ func (x *GetKycStatusRequest) String() string {
 func (*GetKycStatusRequest) ProtoMessage() {}
 
 func (x *GetKycStatusRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[13]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1484,7 +1830,7 @@ func (x *GetKycStatusRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetKycStatusRequest.ProtoReflect.Descriptor instead.
 func (*GetKycStatusRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{13}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *GetKycStatusRequest) GetCustomerId() string {
@@ -1509,7 +1855,7 @@ type GetKycStatusResponse struct {
 
 func (x *GetKycStatusResponse) Reset() {
 	*x = GetKycStatusResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[14]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1521,7 +1867,7 @@ func (x *GetKycStatusResponse) String() string {
 func (*GetKycStatusResponse) ProtoMessage() {}
 
 func (x *GetKycStatusResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[14]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1534,7 +1880,7 @@ func (x *GetKycStatusResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetKycStatusResponse.ProtoReflect.Descriptor instead.
 func (*GetKycStatusResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{14}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *GetKycStatusResponse) GetState() KycState {
@@ -1574,7 +1920,7 @@ type GetCustomerLimitsRequest struct {
 
 func (x *GetCustomerLimitsRequest) Reset() {
 	*x = GetCustomerLimitsRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[15]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1586,7 +1932,7 @@ func (x *GetCustomerLimitsRequest) String() string {
 func (*GetCustomerLimitsRequest) ProtoMessage() {}
 
 func (x *GetCustomerLimitsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[15]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1599,7 +1945,7 @@ func (x *GetCustomerLimitsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCustomerLimitsRequest.ProtoReflect.Descriptor instead.
 func (*GetCustomerLimitsRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{15}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetCustomerLimitsRequest) GetCustomerId() string {
@@ -1619,7 +1965,7 @@ type GetCustomerLimitsResponse struct {
 
 func (x *GetCustomerLimitsResponse) Reset() {
 	*x = GetCustomerLimitsResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[16]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1631,7 +1977,7 @@ func (x *GetCustomerLimitsResponse) String() string {
 func (*GetCustomerLimitsResponse) ProtoMessage() {}
 
 func (x *GetCustomerLimitsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[16]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1644,7 +1990,7 @@ func (x *GetCustomerLimitsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetCustomerLimitsResponse.ProtoReflect.Descriptor instead.
 func (*GetCustomerLimitsResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{16}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *GetCustomerLimitsResponse) GetTier() string {
@@ -1661,11 +2007,303 @@ func (x *GetCustomerLimitsResponse) GetLimits() []*Limit {
 	return nil
 }
 
+type ListScreeningCasesRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only cases in this state. Unspecified lists every case that is not
+	// DISMISSED.
+	State ScreeningCaseState `protobuf:"varint,1,opt,name=state,proto3,enum=mizan.customers.v1.ScreeningCaseState" json:"state,omitempty"`
+	// Only this customer's cases, including dismissed ones.
+	CustomerId string `protobuf:"bytes,2,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
+	// 1 to 100; default 50.
+	PageSize      int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListScreeningCasesRequest) Reset() {
+	*x = ListScreeningCasesRequest{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListScreeningCasesRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListScreeningCasesRequest) ProtoMessage() {}
+
+func (x *ListScreeningCasesRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListScreeningCasesRequest.ProtoReflect.Descriptor instead.
+func (*ListScreeningCasesRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ListScreeningCasesRequest) GetState() ScreeningCaseState {
+	if x != nil {
+		return x.State
+	}
+	return ScreeningCaseState_SCREENING_CASE_STATE_UNSPECIFIED
+}
+
+func (x *ListScreeningCasesRequest) GetCustomerId() string {
+	if x != nil {
+		return x.CustomerId
+	}
+	return ""
+}
+
+func (x *ListScreeningCasesRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+type ListScreeningCasesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Cases         []*ScreeningCase       `protobuf:"bytes,1,rep,name=cases,proto3" json:"cases,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListScreeningCasesResponse) Reset() {
+	*x = ListScreeningCasesResponse{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListScreeningCasesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListScreeningCasesResponse) ProtoMessage() {}
+
+func (x *ListScreeningCasesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListScreeningCasesResponse.ProtoReflect.Descriptor instead.
+func (*ListScreeningCasesResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ListScreeningCasesResponse) GetCases() []*ScreeningCase {
+	if x != nil {
+		return x.Cases
+	}
+	return nil
+}
+
+type ResolveScreeningMatchRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CaseId        string                 `protobuf:"bytes,1,opt,name=case_id,json=caseId,proto3" json:"case_id,omitempty"`
+	Decision      ScreeningDecision      `protobuf:"varint,2,opt,name=decision,proto3,enum=mizan.customers.v1.ScreeningDecision" json:"decision,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveScreeningMatchRequest) Reset() {
+	*x = ResolveScreeningMatchRequest{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveScreeningMatchRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveScreeningMatchRequest) ProtoMessage() {}
+
+func (x *ResolveScreeningMatchRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveScreeningMatchRequest.ProtoReflect.Descriptor instead.
+func (*ResolveScreeningMatchRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ResolveScreeningMatchRequest) GetCaseId() string {
+	if x != nil {
+		return x.CaseId
+	}
+	return ""
+}
+
+func (x *ResolveScreeningMatchRequest) GetDecision() ScreeningDecision {
+	if x != nil {
+		return x.Decision
+	}
+	return ScreeningDecision_SCREENING_DECISION_UNSPECIFIED
+}
+
+type ResolveScreeningMatchResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ScreeningCase *ScreeningCase         `protobuf:"bytes,1,opt,name=screening_case,json=screeningCase,proto3" json:"screening_case,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveScreeningMatchResponse) Reset() {
+	*x = ResolveScreeningMatchResponse{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveScreeningMatchResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveScreeningMatchResponse) ProtoMessage() {}
+
+func (x *ResolveScreeningMatchResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveScreeningMatchResponse.ProtoReflect.Descriptor instead.
+func (*ResolveScreeningMatchResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ResolveScreeningMatchResponse) GetScreeningCase() *ScreeningCase {
+	if x != nil {
+		return x.ScreeningCase
+	}
+	return nil
+}
+
+type ApproveScreeningDismissalRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	CaseId        string                 `protobuf:"bytes,1,opt,name=case_id,json=caseId,proto3" json:"case_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApproveScreeningDismissalRequest) Reset() {
+	*x = ApproveScreeningDismissalRequest{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApproveScreeningDismissalRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApproveScreeningDismissalRequest) ProtoMessage() {}
+
+func (x *ApproveScreeningDismissalRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApproveScreeningDismissalRequest.ProtoReflect.Descriptor instead.
+func (*ApproveScreeningDismissalRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *ApproveScreeningDismissalRequest) GetCaseId() string {
+	if x != nil {
+		return x.CaseId
+	}
+	return ""
+}
+
+type ApproveScreeningDismissalResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	ScreeningCase *ScreeningCase         `protobuf:"bytes,1,opt,name=screening_case,json=screeningCase,proto3" json:"screening_case,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApproveScreeningDismissalResponse) Reset() {
+	*x = ApproveScreeningDismissalResponse{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApproveScreeningDismissalResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApproveScreeningDismissalResponse) ProtoMessage() {}
+
+func (x *ApproveScreeningDismissalResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApproveScreeningDismissalResponse.ProtoReflect.Descriptor instead.
+func (*ApproveScreeningDismissalResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *ApproveScreeningDismissalResponse) GetScreeningCase() *ScreeningCase {
+	if x != nil {
+		return x.ScreeningCase
+	}
+	return nil
+}
+
 var File_mizan_customers_v1_customers_proto protoreflect.FileDescriptor
 
 const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\n" +
-	"\"mizan/customers/v1/customers.proto\x12\x12mizan.customers.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16google/type/date.proto\"\xff\x03\n" +
+	"\"mizan/customers/v1/customers.proto\x12\x12mizan.customers.v1\x1a\x1fgoogle/protobuf/timestamp.proto\x1a\x16google/type/date.proto\"\xb5\x04\n" +
 	"\bCustomer\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12:\n" +
 	"\x06status\x18\x02 \x01(\x0e2\".mizan.customers.v1.CustomerStatusR\x06status\x12\x12\n" +
@@ -1680,7 +2318,28 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"created_at\x18\n" +
 	" \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
 	"\n" +
-	"updated_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\"\xf3\x01\n" +
+	"updated_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\tupdatedAt\x124\n" +
+	"\x16enhanced_due_diligence\x18\f \x01(\bR\x14enhancedDueDiligence\"\xa8\x04\n" +
+	"\rScreeningCase\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
+	"\vcustomer_id\x18\x02 \x01(\tR\n" +
+	"customerId\x12<\n" +
+	"\x05state\x18\x03 \x01(\x0e2&.mizan.customers.v1.ScreeningCaseStateR\x05state\x125\n" +
+	"\x04band\x18\x04 \x01(\x0e2!.mizan.customers.v1.ScreeningBandR\x04band\x12\x14\n" +
+	"\x05score\x18\x05 \x01(\x01R\x05score\x12\"\n" +
+	"\rlist_entry_id\x18\x06 \x01(\tR\vlistEntryId\x12!\n" +
+	"\flist_version\x18\a \x01(\tR\vlistVersion\x127\n" +
+	"\topened_at\x18\b \x01(\v2\x1a.google.protobuf.TimestampR\bopenedAt\x12\x1d\n" +
+	"\n" +
+	"decided_by\x18\t \x01(\tR\tdecidedBy\x129\n" +
+	"\n" +
+	"decided_at\x18\n" +
+	" \x01(\v2\x1a.google.protobuf.TimestampR\tdecidedAt\x12\x1f\n" +
+	"\vapproved_by\x18\v \x01(\tR\n" +
+	"approvedBy\x12;\n" +
+	"\vapproved_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"approvedAt\x12#\n" +
+	"\rledger_synced\x18\r \x01(\bR\fledgerSynced\"\xf3\x01\n" +
 	"\vCustomerPii\x12\x1f\n" +
 	"\vcustomer_id\x18\x01 \x01(\tR\n" +
 	"customerId\x12\x1b\n" +
@@ -1761,7 +2420,23 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"customerId\"b\n" +
 	"\x19GetCustomerLimitsResponse\x12\x12\n" +
 	"\x04tier\x18\x01 \x01(\tR\x04tier\x121\n" +
-	"\x06limits\x18\x02 \x03(\v2\x19.mizan.customers.v1.LimitR\x06limits*\xa5\x01\n" +
+	"\x06limits\x18\x02 \x03(\v2\x19.mizan.customers.v1.LimitR\x06limits\"\x97\x01\n" +
+	"\x19ListScreeningCasesRequest\x12<\n" +
+	"\x05state\x18\x01 \x01(\x0e2&.mizan.customers.v1.ScreeningCaseStateR\x05state\x12\x1f\n" +
+	"\vcustomer_id\x18\x02 \x01(\tR\n" +
+	"customerId\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\"U\n" +
+	"\x1aListScreeningCasesResponse\x127\n" +
+	"\x05cases\x18\x01 \x03(\v2!.mizan.customers.v1.ScreeningCaseR\x05cases\"z\n" +
+	"\x1cResolveScreeningMatchRequest\x12\x17\n" +
+	"\acase_id\x18\x01 \x01(\tR\x06caseId\x12A\n" +
+	"\bdecision\x18\x02 \x01(\x0e2%.mizan.customers.v1.ScreeningDecisionR\bdecision\"i\n" +
+	"\x1dResolveScreeningMatchResponse\x12H\n" +
+	"\x0escreening_case\x18\x01 \x01(\v2!.mizan.customers.v1.ScreeningCaseR\rscreeningCase\";\n" +
+	" ApproveScreeningDismissalRequest\x12\x17\n" +
+	"\acase_id\x18\x01 \x01(\tR\x06caseId\"m\n" +
+	"!ApproveScreeningDismissalResponse\x12H\n" +
+	"\x0escreening_case\x18\x01 \x01(\v2!.mizan.customers.v1.ScreeningCaseR\rscreeningCase*\xa5\x01\n" +
 	"\x0eCustomerStatus\x12\x1f\n" +
 	"\x1bCUSTOMER_STATUS_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17CUSTOMER_STATUS_PENDING\x10\x01\x12\x1a\n" +
@@ -1783,7 +2458,22 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\x1dSCREENING_STATUS_NOT_SCREENED\x10\x01\x12\x1a\n" +
 	"\x16SCREENING_STATUS_CLEAR\x10\x02\x12$\n" +
 	" SCREENING_STATUS_POTENTIAL_MATCH\x10\x03\x12$\n" +
-	" SCREENING_STATUS_CONFIRMED_MATCH\x10\x04*\xa0\x01\n" +
+	" SCREENING_STATUS_CONFIRMED_MATCH\x10\x04*\xcf\x01\n" +
+	"\x12ScreeningCaseState\x12$\n" +
+	" SCREENING_CASE_STATE_UNSPECIFIED\x10\x00\x12\x1d\n" +
+	"\x19SCREENING_CASE_STATE_OPEN\x10\x01\x12\"\n" +
+	"\x1eSCREENING_CASE_STATE_CONFIRMED\x10\x02\x12,\n" +
+	"(SCREENING_CASE_STATE_DISMISSAL_REQUESTED\x10\x03\x12\"\n" +
+	"\x1eSCREENING_CASE_STATE_DISMISSED\x10\x04*\x82\x01\n" +
+	"\rScreeningBand\x12\x1e\n" +
+	"\x1aSCREENING_BAND_UNSPECIFIED\x10\x00\x12\x18\n" +
+	"\x14SCREENING_BAND_CLEAR\x10\x01\x12\x1c\n" +
+	"\x18SCREENING_BAND_POTENTIAL\x10\x02\x12\x19\n" +
+	"\x15SCREENING_BAND_STRONG\x10\x03*w\n" +
+	"\x11ScreeningDecision\x12\"\n" +
+	"\x1eSCREENING_DECISION_UNSPECIFIED\x10\x00\x12\x1e\n" +
+	"\x1aSCREENING_DECISION_CONFIRM\x10\x01\x12\x1e\n" +
+	"\x1aSCREENING_DECISION_DISMISS\x10\x02*\xa0\x01\n" +
 	"\tLimitKind\x12\x1a\n" +
 	"\x16LIMIT_KIND_UNSPECIFIED\x10\x00\x12\x1d\n" +
 	"\x19LIMIT_KIND_SINGLE_PAYMENT\x10\x01\x12\x1c\n" +
@@ -1795,7 +2485,7 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\x19REVEAL_PURPOSE_KYC_REVIEW\x10\x01\x12#\n" +
 	"\x1fREVEAL_PURPOSE_SANCTIONS_REVIEW\x10\x02\x12#\n" +
 	"\x1fREVEAL_PURPOSE_CUSTOMER_SUPPORT\x10\x03\x12%\n" +
-	"!REVEAL_PURPOSE_REGULATORY_REQUEST\x10\x04*\x9c\x04\n" +
+	"!REVEAL_PURPOSE_REGULATORY_REQUEST\x10\x04*\xcb\x05\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cERROR_REASON_INVALID_REQUEST\x10\x01\x12!\n" +
@@ -1811,14 +2501,21 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\x12\x19\n" +
 	"\x15ERROR_REASON_INTERNAL\x10\v\x12#\n" +
 	"\x1fERROR_REASON_LEDGER_UNAVAILABLE\x10\f\x12(\n" +
-	"$ERROR_REASON_ID_VERIFIER_UNAVAILABLE\x10\r2\xfb\x04\n" +
+	"$ERROR_REASON_ID_VERIFIER_UNAVAILABLE\x10\r\x12)\n" +
+	"%ERROR_REASON_SCREENING_CASE_NOT_FOUND\x10\x0e\x121\n" +
+	"-ERROR_REASON_SCREENING_CASE_STATE_NOT_ALLOWED\x10\x0f\x12'\n" +
+	"#ERROR_REASON_SAME_MAKER_AND_CHECKER\x10\x10\x12&\n" +
+	"\"ERROR_REASON_SCREENING_UNAVAILABLE\x10\x112\xf9\a\n" +
 	"\x0fCustomerService\x12g\n" +
 	"\x0eCreateCustomer\x12).mizan.customers.v1.CreateCustomerRequest\x1a*.mizan.customers.v1.CreateCustomerResponse\x12^\n" +
 	"\vGetCustomer\x12&.mizan.customers.v1.GetCustomerRequest\x1a'.mizan.customers.v1.GetCustomerResponse\x12p\n" +
 	"\x11RevealCustomerPii\x12,.mizan.customers.v1.RevealCustomerPiiRequest\x1a-.mizan.customers.v1.RevealCustomerPiiResponse\x12X\n" +
 	"\tSubmitKyc\x12$.mizan.customers.v1.SubmitKycRequest\x1a%.mizan.customers.v1.SubmitKycResponse\x12a\n" +
 	"\fGetKycStatus\x12'.mizan.customers.v1.GetKycStatusRequest\x1a(.mizan.customers.v1.GetKycStatusResponse\x12p\n" +
-	"\x11GetCustomerLimits\x12,.mizan.customers.v1.GetCustomerLimitsRequest\x1a-.mizan.customers.v1.GetCustomerLimitsResponseBNZLgithub.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1;customersv1b\x06proto3"
+	"\x11GetCustomerLimits\x12,.mizan.customers.v1.GetCustomerLimitsRequest\x1a-.mizan.customers.v1.GetCustomerLimitsResponse\x12s\n" +
+	"\x12ListScreeningCases\x12-.mizan.customers.v1.ListScreeningCasesRequest\x1a..mizan.customers.v1.ListScreeningCasesResponse\x12|\n" +
+	"\x15ResolveScreeningMatch\x120.mizan.customers.v1.ResolveScreeningMatchRequest\x1a1.mizan.customers.v1.ResolveScreeningMatchResponse\x12\x88\x01\n" +
+	"\x19ApproveScreeningDismissal\x124.mizan.customers.v1.ApproveScreeningDismissalRequest\x1a5.mizan.customers.v1.ApproveScreeningDismissalResponseBNZLgithub.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1;customersv1b\x06proto3"
 
 var (
 	file_mizan_customers_v1_customers_proto_rawDescOnce sync.Once
@@ -1832,81 +2529,107 @@ func file_mizan_customers_v1_customers_proto_rawDescGZIP() []byte {
 	return file_mizan_customers_v1_customers_proto_rawDescData
 }
 
-var file_mizan_customers_v1_customers_proto_enumTypes = make([]protoimpl.EnumInfo, 7)
-var file_mizan_customers_v1_customers_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_mizan_customers_v1_customers_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
+var file_mizan_customers_v1_customers_proto_msgTypes = make([]protoimpl.MessageInfo, 24)
 var file_mizan_customers_v1_customers_proto_goTypes = []any{
-	(CustomerStatus)(0),               // 0: mizan.customers.v1.CustomerStatus
-	(KycState)(0),                     // 1: mizan.customers.v1.KycState
-	(KycMethod)(0),                    // 2: mizan.customers.v1.KycMethod
-	(ScreeningStatus)(0),              // 3: mizan.customers.v1.ScreeningStatus
-	(LimitKind)(0),                    // 4: mizan.customers.v1.LimitKind
-	(RevealPurpose)(0),                // 5: mizan.customers.v1.RevealPurpose
-	(ErrorReason)(0),                  // 6: mizan.customers.v1.ErrorReason
-	(*Customer)(nil),                  // 7: mizan.customers.v1.Customer
-	(*CustomerPii)(nil),               // 8: mizan.customers.v1.CustomerPii
-	(*KycRecord)(nil),                 // 9: mizan.customers.v1.KycRecord
-	(*CustomerAccount)(nil),           // 10: mizan.customers.v1.CustomerAccount
-	(*Limit)(nil),                     // 11: mizan.customers.v1.Limit
-	(*CreateCustomerRequest)(nil),     // 12: mizan.customers.v1.CreateCustomerRequest
-	(*CreateCustomerResponse)(nil),    // 13: mizan.customers.v1.CreateCustomerResponse
-	(*GetCustomerRequest)(nil),        // 14: mizan.customers.v1.GetCustomerRequest
-	(*GetCustomerResponse)(nil),       // 15: mizan.customers.v1.GetCustomerResponse
-	(*RevealCustomerPiiRequest)(nil),  // 16: mizan.customers.v1.RevealCustomerPiiRequest
-	(*RevealCustomerPiiResponse)(nil), // 17: mizan.customers.v1.RevealCustomerPiiResponse
-	(*SubmitKycRequest)(nil),          // 18: mizan.customers.v1.SubmitKycRequest
-	(*SubmitKycResponse)(nil),         // 19: mizan.customers.v1.SubmitKycResponse
-	(*GetKycStatusRequest)(nil),       // 20: mizan.customers.v1.GetKycStatusRequest
-	(*GetKycStatusResponse)(nil),      // 21: mizan.customers.v1.GetKycStatusResponse
-	(*GetCustomerLimitsRequest)(nil),  // 22: mizan.customers.v1.GetCustomerLimitsRequest
-	(*GetCustomerLimitsResponse)(nil), // 23: mizan.customers.v1.GetCustomerLimitsResponse
-	(*timestamppb.Timestamp)(nil),     // 24: google.protobuf.Timestamp
-	(*date.Date)(nil),                 // 25: google.type.Date
+	(CustomerStatus)(0),                       // 0: mizan.customers.v1.CustomerStatus
+	(KycState)(0),                             // 1: mizan.customers.v1.KycState
+	(KycMethod)(0),                            // 2: mizan.customers.v1.KycMethod
+	(ScreeningStatus)(0),                      // 3: mizan.customers.v1.ScreeningStatus
+	(ScreeningCaseState)(0),                   // 4: mizan.customers.v1.ScreeningCaseState
+	(ScreeningBand)(0),                        // 5: mizan.customers.v1.ScreeningBand
+	(ScreeningDecision)(0),                    // 6: mizan.customers.v1.ScreeningDecision
+	(LimitKind)(0),                            // 7: mizan.customers.v1.LimitKind
+	(RevealPurpose)(0),                        // 8: mizan.customers.v1.RevealPurpose
+	(ErrorReason)(0),                          // 9: mizan.customers.v1.ErrorReason
+	(*Customer)(nil),                          // 10: mizan.customers.v1.Customer
+	(*ScreeningCase)(nil),                     // 11: mizan.customers.v1.ScreeningCase
+	(*CustomerPii)(nil),                       // 12: mizan.customers.v1.CustomerPii
+	(*KycRecord)(nil),                         // 13: mizan.customers.v1.KycRecord
+	(*CustomerAccount)(nil),                   // 14: mizan.customers.v1.CustomerAccount
+	(*Limit)(nil),                             // 15: mizan.customers.v1.Limit
+	(*CreateCustomerRequest)(nil),             // 16: mizan.customers.v1.CreateCustomerRequest
+	(*CreateCustomerResponse)(nil),            // 17: mizan.customers.v1.CreateCustomerResponse
+	(*GetCustomerRequest)(nil),                // 18: mizan.customers.v1.GetCustomerRequest
+	(*GetCustomerResponse)(nil),               // 19: mizan.customers.v1.GetCustomerResponse
+	(*RevealCustomerPiiRequest)(nil),          // 20: mizan.customers.v1.RevealCustomerPiiRequest
+	(*RevealCustomerPiiResponse)(nil),         // 21: mizan.customers.v1.RevealCustomerPiiResponse
+	(*SubmitKycRequest)(nil),                  // 22: mizan.customers.v1.SubmitKycRequest
+	(*SubmitKycResponse)(nil),                 // 23: mizan.customers.v1.SubmitKycResponse
+	(*GetKycStatusRequest)(nil),               // 24: mizan.customers.v1.GetKycStatusRequest
+	(*GetKycStatusResponse)(nil),              // 25: mizan.customers.v1.GetKycStatusResponse
+	(*GetCustomerLimitsRequest)(nil),          // 26: mizan.customers.v1.GetCustomerLimitsRequest
+	(*GetCustomerLimitsResponse)(nil),         // 27: mizan.customers.v1.GetCustomerLimitsResponse
+	(*ListScreeningCasesRequest)(nil),         // 28: mizan.customers.v1.ListScreeningCasesRequest
+	(*ListScreeningCasesResponse)(nil),        // 29: mizan.customers.v1.ListScreeningCasesResponse
+	(*ResolveScreeningMatchRequest)(nil),      // 30: mizan.customers.v1.ResolveScreeningMatchRequest
+	(*ResolveScreeningMatchResponse)(nil),     // 31: mizan.customers.v1.ResolveScreeningMatchResponse
+	(*ApproveScreeningDismissalRequest)(nil),  // 32: mizan.customers.v1.ApproveScreeningDismissalRequest
+	(*ApproveScreeningDismissalResponse)(nil), // 33: mizan.customers.v1.ApproveScreeningDismissalResponse
+	(*timestamppb.Timestamp)(nil),             // 34: google.protobuf.Timestamp
+	(*date.Date)(nil),                         // 35: google.type.Date
 }
 var file_mizan_customers_v1_customers_proto_depIdxs = []int32{
 	0,  // 0: mizan.customers.v1.Customer.status:type_name -> mizan.customers.v1.CustomerStatus
 	3,  // 1: mizan.customers.v1.Customer.screening_status:type_name -> mizan.customers.v1.ScreeningStatus
 	1,  // 2: mizan.customers.v1.Customer.kyc_state:type_name -> mizan.customers.v1.KycState
-	24, // 3: mizan.customers.v1.Customer.created_at:type_name -> google.protobuf.Timestamp
-	24, // 4: mizan.customers.v1.Customer.updated_at:type_name -> google.protobuf.Timestamp
-	25, // 5: mizan.customers.v1.CustomerPii.date_of_birth:type_name -> google.type.Date
-	2,  // 6: mizan.customers.v1.KycRecord.method:type_name -> mizan.customers.v1.KycMethod
-	1,  // 7: mizan.customers.v1.KycRecord.state:type_name -> mizan.customers.v1.KycState
-	25, // 8: mizan.customers.v1.KycRecord.document_expires_on:type_name -> google.type.Date
-	24, // 9: mizan.customers.v1.KycRecord.submitted_at:type_name -> google.protobuf.Timestamp
-	24, // 10: mizan.customers.v1.KycRecord.decided_at:type_name -> google.protobuf.Timestamp
-	24, // 11: mizan.customers.v1.KycRecord.expires_at:type_name -> google.protobuf.Timestamp
-	4,  // 12: mizan.customers.v1.Limit.kind:type_name -> mizan.customers.v1.LimitKind
-	25, // 13: mizan.customers.v1.CreateCustomerRequest.date_of_birth:type_name -> google.type.Date
-	7,  // 14: mizan.customers.v1.CreateCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
-	7,  // 15: mizan.customers.v1.GetCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
-	5,  // 16: mizan.customers.v1.RevealCustomerPiiRequest.purpose:type_name -> mizan.customers.v1.RevealPurpose
-	8,  // 17: mizan.customers.v1.RevealCustomerPiiResponse.pii:type_name -> mizan.customers.v1.CustomerPii
-	2,  // 18: mizan.customers.v1.SubmitKycRequest.method:type_name -> mizan.customers.v1.KycMethod
-	25, // 19: mizan.customers.v1.SubmitKycRequest.document_expires_on:type_name -> google.type.Date
-	9,  // 20: mizan.customers.v1.SubmitKycResponse.record:type_name -> mizan.customers.v1.KycRecord
-	10, // 21: mizan.customers.v1.SubmitKycResponse.accounts:type_name -> mizan.customers.v1.CustomerAccount
-	1,  // 22: mizan.customers.v1.GetKycStatusResponse.state:type_name -> mizan.customers.v1.KycState
-	9,  // 23: mizan.customers.v1.GetKycStatusResponse.latest:type_name -> mizan.customers.v1.KycRecord
-	0,  // 24: mizan.customers.v1.GetKycStatusResponse.customer_status:type_name -> mizan.customers.v1.CustomerStatus
-	10, // 25: mizan.customers.v1.GetKycStatusResponse.accounts:type_name -> mizan.customers.v1.CustomerAccount
-	11, // 26: mizan.customers.v1.GetCustomerLimitsResponse.limits:type_name -> mizan.customers.v1.Limit
-	12, // 27: mizan.customers.v1.CustomerService.CreateCustomer:input_type -> mizan.customers.v1.CreateCustomerRequest
-	14, // 28: mizan.customers.v1.CustomerService.GetCustomer:input_type -> mizan.customers.v1.GetCustomerRequest
-	16, // 29: mizan.customers.v1.CustomerService.RevealCustomerPii:input_type -> mizan.customers.v1.RevealCustomerPiiRequest
-	18, // 30: mizan.customers.v1.CustomerService.SubmitKyc:input_type -> mizan.customers.v1.SubmitKycRequest
-	20, // 31: mizan.customers.v1.CustomerService.GetKycStatus:input_type -> mizan.customers.v1.GetKycStatusRequest
-	22, // 32: mizan.customers.v1.CustomerService.GetCustomerLimits:input_type -> mizan.customers.v1.GetCustomerLimitsRequest
-	13, // 33: mizan.customers.v1.CustomerService.CreateCustomer:output_type -> mizan.customers.v1.CreateCustomerResponse
-	15, // 34: mizan.customers.v1.CustomerService.GetCustomer:output_type -> mizan.customers.v1.GetCustomerResponse
-	17, // 35: mizan.customers.v1.CustomerService.RevealCustomerPii:output_type -> mizan.customers.v1.RevealCustomerPiiResponse
-	19, // 36: mizan.customers.v1.CustomerService.SubmitKyc:output_type -> mizan.customers.v1.SubmitKycResponse
-	21, // 37: mizan.customers.v1.CustomerService.GetKycStatus:output_type -> mizan.customers.v1.GetKycStatusResponse
-	23, // 38: mizan.customers.v1.CustomerService.GetCustomerLimits:output_type -> mizan.customers.v1.GetCustomerLimitsResponse
-	33, // [33:39] is the sub-list for method output_type
-	27, // [27:33] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	34, // 3: mizan.customers.v1.Customer.created_at:type_name -> google.protobuf.Timestamp
+	34, // 4: mizan.customers.v1.Customer.updated_at:type_name -> google.protobuf.Timestamp
+	4,  // 5: mizan.customers.v1.ScreeningCase.state:type_name -> mizan.customers.v1.ScreeningCaseState
+	5,  // 6: mizan.customers.v1.ScreeningCase.band:type_name -> mizan.customers.v1.ScreeningBand
+	34, // 7: mizan.customers.v1.ScreeningCase.opened_at:type_name -> google.protobuf.Timestamp
+	34, // 8: mizan.customers.v1.ScreeningCase.decided_at:type_name -> google.protobuf.Timestamp
+	34, // 9: mizan.customers.v1.ScreeningCase.approved_at:type_name -> google.protobuf.Timestamp
+	35, // 10: mizan.customers.v1.CustomerPii.date_of_birth:type_name -> google.type.Date
+	2,  // 11: mizan.customers.v1.KycRecord.method:type_name -> mizan.customers.v1.KycMethod
+	1,  // 12: mizan.customers.v1.KycRecord.state:type_name -> mizan.customers.v1.KycState
+	35, // 13: mizan.customers.v1.KycRecord.document_expires_on:type_name -> google.type.Date
+	34, // 14: mizan.customers.v1.KycRecord.submitted_at:type_name -> google.protobuf.Timestamp
+	34, // 15: mizan.customers.v1.KycRecord.decided_at:type_name -> google.protobuf.Timestamp
+	34, // 16: mizan.customers.v1.KycRecord.expires_at:type_name -> google.protobuf.Timestamp
+	7,  // 17: mizan.customers.v1.Limit.kind:type_name -> mizan.customers.v1.LimitKind
+	35, // 18: mizan.customers.v1.CreateCustomerRequest.date_of_birth:type_name -> google.type.Date
+	10, // 19: mizan.customers.v1.CreateCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
+	10, // 20: mizan.customers.v1.GetCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
+	8,  // 21: mizan.customers.v1.RevealCustomerPiiRequest.purpose:type_name -> mizan.customers.v1.RevealPurpose
+	12, // 22: mizan.customers.v1.RevealCustomerPiiResponse.pii:type_name -> mizan.customers.v1.CustomerPii
+	2,  // 23: mizan.customers.v1.SubmitKycRequest.method:type_name -> mizan.customers.v1.KycMethod
+	35, // 24: mizan.customers.v1.SubmitKycRequest.document_expires_on:type_name -> google.type.Date
+	13, // 25: mizan.customers.v1.SubmitKycResponse.record:type_name -> mizan.customers.v1.KycRecord
+	14, // 26: mizan.customers.v1.SubmitKycResponse.accounts:type_name -> mizan.customers.v1.CustomerAccount
+	1,  // 27: mizan.customers.v1.GetKycStatusResponse.state:type_name -> mizan.customers.v1.KycState
+	13, // 28: mizan.customers.v1.GetKycStatusResponse.latest:type_name -> mizan.customers.v1.KycRecord
+	0,  // 29: mizan.customers.v1.GetKycStatusResponse.customer_status:type_name -> mizan.customers.v1.CustomerStatus
+	14, // 30: mizan.customers.v1.GetKycStatusResponse.accounts:type_name -> mizan.customers.v1.CustomerAccount
+	15, // 31: mizan.customers.v1.GetCustomerLimitsResponse.limits:type_name -> mizan.customers.v1.Limit
+	4,  // 32: mizan.customers.v1.ListScreeningCasesRequest.state:type_name -> mizan.customers.v1.ScreeningCaseState
+	11, // 33: mizan.customers.v1.ListScreeningCasesResponse.cases:type_name -> mizan.customers.v1.ScreeningCase
+	6,  // 34: mizan.customers.v1.ResolveScreeningMatchRequest.decision:type_name -> mizan.customers.v1.ScreeningDecision
+	11, // 35: mizan.customers.v1.ResolveScreeningMatchResponse.screening_case:type_name -> mizan.customers.v1.ScreeningCase
+	11, // 36: mizan.customers.v1.ApproveScreeningDismissalResponse.screening_case:type_name -> mizan.customers.v1.ScreeningCase
+	16, // 37: mizan.customers.v1.CustomerService.CreateCustomer:input_type -> mizan.customers.v1.CreateCustomerRequest
+	18, // 38: mizan.customers.v1.CustomerService.GetCustomer:input_type -> mizan.customers.v1.GetCustomerRequest
+	20, // 39: mizan.customers.v1.CustomerService.RevealCustomerPii:input_type -> mizan.customers.v1.RevealCustomerPiiRequest
+	22, // 40: mizan.customers.v1.CustomerService.SubmitKyc:input_type -> mizan.customers.v1.SubmitKycRequest
+	24, // 41: mizan.customers.v1.CustomerService.GetKycStatus:input_type -> mizan.customers.v1.GetKycStatusRequest
+	26, // 42: mizan.customers.v1.CustomerService.GetCustomerLimits:input_type -> mizan.customers.v1.GetCustomerLimitsRequest
+	28, // 43: mizan.customers.v1.CustomerService.ListScreeningCases:input_type -> mizan.customers.v1.ListScreeningCasesRequest
+	30, // 44: mizan.customers.v1.CustomerService.ResolveScreeningMatch:input_type -> mizan.customers.v1.ResolveScreeningMatchRequest
+	32, // 45: mizan.customers.v1.CustomerService.ApproveScreeningDismissal:input_type -> mizan.customers.v1.ApproveScreeningDismissalRequest
+	17, // 46: mizan.customers.v1.CustomerService.CreateCustomer:output_type -> mizan.customers.v1.CreateCustomerResponse
+	19, // 47: mizan.customers.v1.CustomerService.GetCustomer:output_type -> mizan.customers.v1.GetCustomerResponse
+	21, // 48: mizan.customers.v1.CustomerService.RevealCustomerPii:output_type -> mizan.customers.v1.RevealCustomerPiiResponse
+	23, // 49: mizan.customers.v1.CustomerService.SubmitKyc:output_type -> mizan.customers.v1.SubmitKycResponse
+	25, // 50: mizan.customers.v1.CustomerService.GetKycStatus:output_type -> mizan.customers.v1.GetKycStatusResponse
+	27, // 51: mizan.customers.v1.CustomerService.GetCustomerLimits:output_type -> mizan.customers.v1.GetCustomerLimitsResponse
+	29, // 52: mizan.customers.v1.CustomerService.ListScreeningCases:output_type -> mizan.customers.v1.ListScreeningCasesResponse
+	31, // 53: mizan.customers.v1.CustomerService.ResolveScreeningMatch:output_type -> mizan.customers.v1.ResolveScreeningMatchResponse
+	33, // 54: mizan.customers.v1.CustomerService.ApproveScreeningDismissal:output_type -> mizan.customers.v1.ApproveScreeningDismissalResponse
+	46, // [46:55] is the sub-list for method output_type
+	37, // [37:46] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_mizan_customers_v1_customers_proto_init() }
@@ -1919,8 +2642,8 @@ func file_mizan_customers_v1_customers_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mizan_customers_v1_customers_proto_rawDesc), len(file_mizan_customers_v1_customers_proto_rawDesc)),
-			NumEnums:      7,
-			NumMessages:   17,
+			NumEnums:      10,
+			NumMessages:   24,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

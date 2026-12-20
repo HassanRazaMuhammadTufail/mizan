@@ -23,7 +23,10 @@ sql:
             go_type: github.com/jackc/pgx/v5/pgtype.Date
   - engine: postgresql
     # The customers migration is the source of truth, as for the ledger.
-    schema: migrations/customers/00001_customers_schema.sql
+    schema:
+      - migrations/customers/00001_customers_schema.sql
+      - migrations/customers/00002_account_numbers.sql
+      - migrations/customers/00003_screening.sql
     queries: internal/customers/store/queries
     gen:
       go:

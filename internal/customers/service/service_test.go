@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,9 +22,11 @@ import (
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerstest"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/envelope"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/screening"
 )
 
 // Synthetic test data: not a real person.
@@ -136,7 +139,7 @@ func newUnit(t *testing.T) unit {
 	}
 	logs := &bytes.Buffer{}
 	st := newFakeStore()
-	svc, err := New(Deps{Store: st, Kyc: (*store.Store)(nil), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{},
+	svc, err := New(Deps{Store: st, Kyc: (*store.Store)(nil), Screening: fakeScreen{}, Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{},
 		Logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {
 		t.Fatal(err)
@@ -384,8 +387,39 @@ func assertNoPII(t *testing.T, s string) {
 	}
 }
 
+// fakeScreen is a ScreeningStore for the unit tests that only create
+// customers: it records nothing and every call but RecordScreening panics.
+type fakeScreen struct{ ScreeningStore }
+
+func (fakeScreen) RecordScreening(_ context.Context, _ db.Identity, _ store.ScreeningRun) (store.ScreeningApplied, error) {
+	return store.ScreeningApplied{ResultID: uuid.New()}, nil
+}
+
+// testLists loads the engine's synthetic lists (internal/screening/testdata).
+func testLists(t testing.TB) *Lists {
+	t.Helper()
+	dir := filepath.Join(customerstest.RepoRoot(t), "internal", "screening", "testdata")
+	l, err := LoadLists(ListFiles{UN: filepath.Join(dir, "un_list.xml"), PEP: filepath.Join(dir, "pep.csv")},
+		screening.DefaultConfig(), screening.DefaultLimits())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return l
+}
+
 // nopLedger is a Ledger the create/get unit tests never reach.
 type nopLedger struct{}
+
+func (nopLedger) Status(context.Context, uuid.UUID) (ledgerclient.AccountStatus, error) {
+	return ledgerclient.StatusActive, nil
+}
+func (nopLedger) Restrict(context.Context, uuid.UUID, ledgerclient.AccountStatus, string) error {
+	return nil
+}
+func (nopLedger) RequestUnblock(context.Context, uuid.UUID, string) (uuid.UUID, error) {
+	return uuid.Nil, nil
+}
+func (nopLedger) ApproveChange(context.Context, uuid.UUID, string) error { return nil }
 
 func (nopLedger) OpenCustomerAccount(context.Context, uuid.UUID, string, string) (uuid.UUID, error) {
 	return uuid.Nil, nil

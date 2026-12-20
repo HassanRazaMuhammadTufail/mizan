@@ -1,6 +1,6 @@
 # Customers service: schema and contract
 
-**Status:** proposed, for review at the phase 2 gate · tasks P2.2 (#17) and P2.5 (#20)
+**Status:** proposed, for review at the phase 2 gate · tasks P2.2 (#17), P2.5 (#20) and P2.6
 
 The customers service is the only place in Mizan that holds personal data
 ([ADR-007](../adr/007-security-baseline.md)). This note covers its first
@@ -19,6 +19,8 @@ can be added without reshaping it.
 | `kyc_transitions`, `customer_status_transitions` | The allowed state changes | Seeded by the migration; the app reads them, triggers enforce them |
 | `tiers`, `tier_limits` | Tier codes and their limits | Configuration, seeded; money is `bigint` minor units plus ISO 4217 currency |
 | `customer_accounts` | Customer to ledger account link, with the IBAN | Append-only for the app; IBAN unique and mod-97 checked in a CHECK |
+| `screening_results` | One row per screening of a customer (P2.6) | Append-only, even for the owner; ids, bands, scores and list digests, never a name |
+| `screening_cases`, `screening_case_transitions` | A sanctions candidate a person decides (P2.6) | At most one live per customer; maker-checker enforced by CHECK as well as the ledger |
 | `audit_log` | Hash-chained audit log | `audit.SQL("customers")`, pasted; a test keeps it equal to the package's output |
 
 Customer status: `pending` → `active` (KYC verified), `pending` → `closed`
@@ -121,8 +123,11 @@ intent, idempotency key on writes, identity from the certificate and
 | SubmitKyc (idempotent) | yes (P2.5) | onboarding, prove |
 | GetKycStatus | yes (P2.5) | onboarding, console, payments, aml, prove |
 | GetCustomerLimits | yes (P2.5) | onboarding, console, payments, prove |
+| ListScreeningCases | yes (P2.6) | console |
+| ResolveScreeningMatch (confirm or dismiss) | yes (P2.6) | console, a person only |
+| ApproveScreeningDismissal | yes (P2.6) | console, a person only |
 
-Unbuilt RPCs (RevealCustomerPii) return `UNIMPLEMENTED`. The policy table is in
+Unbuilt RPCs (RevealCustomerPii) return `UNIMPLEMENTED`. The three screening RPCs are the console's alone, not even `prove`'s: they are staff decisions, and a decision needs a person (`x-mizan-actor: user:<id>`), which a job's `system:` actor is refused. The policy table is in
 `internal/customers/service/authz.go`; a test fails if an RPC has no row.
 
 Caller identities: `onboarding` (the customer-facing onboarding backend
@@ -232,6 +237,194 @@ and `system:kyc-expiry`, recorded under the service's own name.
 17. **Every SubmitKyc runs the check inline** and returns the decided
     record; a real asynchronous provider would leave the record pending and
     call back, which needs a decision-recording RPC not in this version.
+
+
+## Sanctions and PEP screening (P2.6)
+
+The matching engine is `internal/screening` (UN-structure XML list, PEP CSV,
+per-token Jaro-Winkler scoring, bands `clear` / `potential` / `strong`; a
+date of birth or nationality adjusts a score but never creates a match; Arabic
+script is not supported). This section is the wiring. The third migration
+(`00003_screening.sql`) adds the tables, `customers.enhanced_due_diligence`, and
+one allowed status change (`suspended` to `pending`).
+
+### When a customer is screened
+
+At **`CreateCustomer`**, in the same call, right after the insert: name, date
+of birth and nationality go to the engine, the result is stored, and the
+response already shows the outcome. Why there and not at `SubmitKyc`: it is the
+first moment all three inputs exist, a sanctioned person should never reach the
+KYC step or hold a record that looks routine, and `pending` to `suspended` is
+already an allowed status change. Two steps (the insert, then the screening)
+are two transactions, so a crash between them leaves an unscreened customer.
+Three things close that: the retry with the same idempotency key screens it
+(the replay path), `SubmitKyc` screens a customer who is still `not_screened`
+before it opens a KYC record, and `ScreenUnscreened` (maintenance) sweeps them.
+
+A name in Arabic script is refused at creation (`INVALID_ARGUMENT`,
+`full_name`): the engine will not transliterate, and a customer who cannot be
+screened must not be created. The Emirates ID carries a Latin rendering.
+
+The nationality passed is the customer's ISO code (`AE`), and the real UN list
+spells nationalities as country names, so against real data nationality will
+read as a mismatch and nudge a score down by 0.04 (it can never create or
+remove a match alone). A code-to-name table is the fix; see decision 26.
+
+### Lists: loading, version, reload
+
+`service.Lists` loads both files at start; if either cannot be loaded the
+service does not start (a bank must not run unscreened). Paths come from
+`SCREENING_UN_LIST_FILE` and `SCREENING_PEP_LIST_FILE`. They are re-read on
+`SIGHUP` and every `SCREENING_RELOAD_INTERVAL` (default 15m, `0` for SIGHUP
+only). A failed reload (a half-written file) keeps the lists in use and logs
+the error; an unchanged file changes nothing. The **list version** is
+`un-<12 hex>.pep-<12 hex>`, the first bytes of the SHA-256 of each file as
+loaded, so it changes exactly when a file's bytes do. Each result stores the
+version and both full digests; the customer row carries the version of the
+latest screening. `SCREENING_RESCREEN_ON_CHANGE=true` runs `RescreenAll` after
+a reload that changed the version; the scheduled re-screening job proper stays
+"Later".
+
+### What the result records, and what it never does
+
+`screening_results`: customer, trigger (`onboarding` or `rescreen`), time, list
+version and digests, and for sanctions and for PEPs separately the best
+candidate's band, score (basis points), list entry id and, for sanctions, three
+coarse signals (primary or alias name, date of birth exact/year/mismatch,
+nationality match/mismatch). **Never** a name, a normalised token, or the
+engine's `Explanation`. Nothing in logs, errors or the audit log carries a
+customer's name or a listed name either: audit details are ids, band, score
+basis points, list version and entry id. The end-to-end test searches the
+service logs, the audit log, the result and case rows for every test name.
+
+### Outcomes
+
+| Sanctions band | Customer | Case | Ledger |
+|---|---|---|---|
+| clear | unchanged; screening status `clear` | none | none |
+| potential | `pending` or `active` becomes `suspended`; screening status `potential_match` | opened (`open`) | account (if any) debit-blocked, reason `sanctions` |
+| strong | the same as potential. **A score alone never confirms.** | opened, band `strong` | the same |
+
+A customer already under a live case is recorded but not flagged again. A
+customer suspended for another reason (KYC expiry) stays suspended and gets the
+case. Closed customers are skipped.
+
+**PEP hit** (potential or strong against the PEP list): `enhanced_due_diligence`
+is set; nothing is suspended, frozen or blocked, no case opens. Staff see the
+flag; onboarding continues. Nothing clears the flag in this version
+(decision 24).
+
+A customer suspended by screening is **not reactivated by KYC**: `Decide` already
+refused it (decision 18), and `ensureAccount` opens nothing for a customer who
+is not active, so no account is opened either.
+
+### Who sees what (tipping off)
+
+`GetCustomer` and the `CreateCustomer` response show `screening_status` and
+`enhanced_due_diligence` to `console` and `prove` only; every other caller gets
+`SCREENING_STATUS_UNSPECIFIED` and false. `status` is shown to all (a customer
+who is `SUSPENDED` is told it is under review, not why). A staff case list
+carries band, score and entry id but no name; the person reviewing uses the
+audited `RevealCustomerPii` (purpose `SANCTIONS_REVIEW`, P2.8).
+
+### Staff decisions and the ledger's maker-checker
+
+The ledger applies a change that only makes an account more restrictive at once
+(active to debit-blocked to frozen) and holds every lift for a second person
+(`ApproveAccountChange`, who must differ from the requester and not be a
+`system:` actor). Screening follows that:
+
+```
+open --confirm--------------------------------------> confirmed (frozen)
+open --dismiss, no account--------------------------> dismissed (customer restored)
+open --dismiss, account---> dismissal_requested --approve (2nd person)--> dismissed
+dismissal_requested --confirm (2nd person disagrees)--> confirmed
+```
+
+* **Confirm** (`ResolveScreeningMatch`, a console person): the case becomes
+  `confirmed`, the customer's screening status `confirmed_match` (they are
+  already `suspended`: that is the "frozen" customer state), and every ledger
+  account is **frozen** with reason `sanctions`. A freeze needs no second
+  person, so a confirmed match is stopped without delay. Lifting a confirmed
+  freeze is not built: it is P2.7's maker-checker change.
+* **Dismiss** (`ResolveScreeningMatch`): with no ledger account, one person's
+  decision restores the customer at once. With an account the decision commits
+  as `dismissal_requested` and customers asks the ledger to lift the block as
+  that person; the ledger holds the request. A **different** console person
+  calls `ApproveScreeningDismissal`, which approves it in the ledger and restores
+  the customer. The same person is refused by customers (`SAME_MAKER_AND_CHECKER`),
+  by a CHECK on the case row, and by the ledger itself; a `system:` actor is
+  refused by all. The P2.7 maker-checker UI is what a human uses to do this;
+  this is the contract it calls.
+* **Restore** goes to the status the customer had before the case, adjusted
+  for what happened since: a previously active customer is active again only
+  if their KYC is still verified (otherwise they stay suspended and renewing
+  KYC activates them, since screening is now clear); a previously pending
+  customer becomes active if KYC verified meanwhile (the account-opening
+  reconciler then opens their account) and pending again otherwise.
+
+### Crashes and the ledger being down
+
+Every decision commits in the customers database first and the ledger step
+follows; each ledger step is idempotent, and `ledger_synced_at` on the case says
+whether the accounts reflect it. A ledger failure returns `LEDGER_UNAVAILABLE`
+("the decision is recorded, repeat the request"); repeating finishes the step,
+and the maintenance pass `SyncScreeningLedger` finishes any case left unsynced
+(an open case's block, a confirmed case's freeze). A dismissal whose ledger
+request was never made is finished by the first person repeating it; the
+approver gets `SCREENING_CASE_STATE_NOT_ALLOWED` until then. The tests inject a
+ledger that is down for one account during a re-screen and finish it with the
+sweep.
+
+### Re-screening
+
+`Service.RescreenAll` screens every customer who is not closed against the lists
+now in use, a page at a time in id order, with trigger `rescreen`, and returns
+counts. A customer newly matched is suspended and their account debit-blocked
+exactly as at onboarding; one under a live case is only recorded. It is a
+function, not a scheduler: run it after a list change (optionally via
+`SCREENING_RESCREEN_ON_CHANGE`) or from a job. The test lists three clean,
+verified, funded customers on a changed list, re-screens, sees all three
+suspended with their accounts blocked in the ledger and a payment refused, and
+sees a second pass open nothing.
+
+### Added decisions for review
+
+18. **A customer suspended by screening is not reactivated by KYC.**
+    Verification of a suspended customer with an open or confirmed case leaves
+    them suspended and opens no account.
+19. **Screening at `CreateCustomer`,** not `SubmitKyc`; unscreened customers are
+    healed by replay, by `SubmitKyc` and by a sweep.
+20. **"Frozen" is `suspended` plus screening status `confirmed_match` plus a
+    frozen ledger account,** not a new customer status. A fifth enum value would
+    need `ALTER TYPE ... ADD VALUE`, which cannot be used in the transaction that
+    adds it; the two columns say the same, and everything that gates on
+    `customer_status == ACTIVE` already refuses it.
+21. **A strong match is not a confirmation.** Only a person confirms; a strong
+    band is shown on the case so staff can order their queue.
+22. **One person may dismiss a case when the customer has no ledger account;
+    two are needed when there is one,** because the ledger's rule makes the lift
+    a maker-checker change and a customer with no money has nothing to protect.
+    The alternative is two people always (a stricter reading of P2.7's rule).
+23. **Dismissals are not remembered.** A re-screen opens a new case for a
+    customer whose earlier case for the same listed entry was dismissed, because
+    the list entry may have changed. Real use needs a "reviewed, same entry"
+    suppression with a re-review interval; not built.
+24. **Nothing clears enhanced due diligence** in this version; setting it is
+    automatic, clearing it is a P2.7 staff change.
+25. **Only `console`** may list or decide cases, and only as `user:<id>`. `prove`
+    is not allowed, so the proof harness cannot freeze or unfreeze a customer.
+26. **Nationality is the ISO code**, so against real UN data it always reads
+    as a mismatch (a small negative nudge). A code-to-country-name table before
+    go-live fixes this; until then it costs a few hundredths of score, never a
+    match.
+27. **One ledger account per customer is assumed for dismissal:** the case
+    records one ledger change id. Block and freeze handle any number of accounts;
+    a dismissal with two restricted accounts is refused (internal error) until the
+    case records a change per account.
+28. **Result rows are written for every screening, clear ones too,** so a re-screen
+    of N customers writes N rows. They are small, append-only and the proof that a
+    customer was covered by a list version; archiving is a retention question.
 
 ## Decisions for review
 

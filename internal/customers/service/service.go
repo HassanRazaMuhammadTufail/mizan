@@ -58,6 +58,8 @@ type Service struct {
 
 	store    Store
 	kyc      KycStore
+	screen   ScreeningStore
+	lists    *Lists
 	ledger   Ledger
 	verifier IDVerifier
 	sysSvc   string
@@ -71,8 +73,13 @@ type Service struct {
 
 // Deps are what New needs.
 type Deps struct {
-	Store    Store
-	Kyc      KycStore   // KYC, accounts and limits; *store.Store
+	Store Store
+	Kyc   KycStore // KYC, accounts and limits; *store.Store
+	// Screening records screening results and decisions; *store.Store.
+	Screening ScreeningStore
+	// Lists are the loaded sanctions and PEP lists (LoadLists). Required:
+	// a customer service that cannot screen must not start.
+	Lists    *Lists
 	Ledger   Ledger     // opens customer accounts; *ledgerclient.Client
 	Verifier IDVerifier // the ID document check; only a mock exists
 	// SystemService is the service name recorded for steps the service
@@ -87,9 +94,9 @@ type Deps struct {
 
 // New returns the customers service.
 func New(d Deps) (*Service, error) {
-	if d.Store == nil || d.Kyc == nil || d.Ledger == nil || d.Verifier == nil ||
+	if d.Store == nil || d.Kyc == nil || d.Screening == nil || d.Lists == nil || d.Ledger == nil || d.Verifier == nil ||
 		d.Sealer == nil || d.Hasher == nil || d.Identity == nil {
-		return nil, errors.New("customers service: store, kyc store, ledger, verifier, sealer, hasher and identity are required")
+		return nil, errors.New("customers service: store, kyc store, screening store, lists, ledger, verifier, sealer, hasher and identity are required")
 	}
 	if d.SystemService == "" {
 		d.SystemService = "customers"
@@ -100,7 +107,7 @@ func New(d Deps) (*Service, error) {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	return &Service{store: d.Store, kyc: d.Kyc, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
+	return &Service{store: d.Store, kyc: d.Kyc, screen: d.Screening, lists: d.Lists, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
 		sealer: d.Sealer, hasher: d.Hasher, identity: d.Identity,
 		log: d.Logger, now: time.Now, newID: uuid.NewV7}, nil
 }
@@ -113,6 +120,9 @@ func (s *Service) CreateCustomer(ctx context.Context, req *customersv1.CreateCus
 	}
 	in, err := validateCreate(req, s.now())
 	if err != nil {
+		return nil, err
+	}
+	if err := validateScreenable(in.fullName); err != nil {
 		return nil, err
 	}
 
@@ -156,7 +166,7 @@ func (s *Service) CreateCustomer(ctx context.Context, req *customersv1.CreateCus
 		return nil, s.keyError("seal", err)
 	}
 
-	created, err := s.store.CreateCustomer(ctx, id, store.NewCustomer{
+	_, err = s.store.CreateCustomer(ctx, id, store.NewCustomer{
 		ID:                     cid,
 		FullName:               in.fullName,
 		DateOfBirth:            in.dateOfBirth,
@@ -186,19 +196,18 @@ func (s *Service) CreateCustomer(ctx context.Context, req *customersv1.CreateCus
 	}
 
 	s.log.InfoContext(ctx, "customer created", "customer_id", cid.String(), "caller", id.Service)
-	return &customersv1.CreateCustomerResponse{Customer: &customersv1.Customer{
-		Id:              cid.String(),
-		Status:          customerStatus(string(created.Status)),
-		Tier:            created.Tier,
-		FullNameMasked:  maskName(in.fullName),
-		MobileMasked:    maskMobile(in.mobile),
-		EmailMasked:     maskEmail(in.email),
-		Nationality:     in.nationality,
-		ScreeningStatus: screeningStatus(string(created.ScreeningStatus)),
-		KycState:        customersv1.KycState_KYC_STATE_NOT_SUBMITTED,
-		CreatedAt:       timestamppb.New(created.CreatedAt.Time),
-		UpdatedAt:       timestamppb.New(created.UpdatedAt.Time),
-	}}, nil
+
+	// Screen before answering. If this fails the customer exists, unscreened
+	// and pending, and the caller's retry with the same key finishes it (the
+	// replay path screens too, as does SubmitKyc and the sweep).
+	c, err := s.store.GetCustomer(ctx, id, cid)
+	if err != nil {
+		return nil, s.storeError("read created customer", err)
+	}
+	if c, err = s.ensureScreened(ctx, id, c); err != nil {
+		return nil, err
+	}
+	return &customersv1.CreateCustomerResponse{Customer: toCustomer(c, id.Service)}, nil
 }
 
 // replay looks for a customer the caller already created with this key.
@@ -231,7 +240,10 @@ func (s *Service) replay(ctx context.Context, id db.Identity, req *customersv1.C
 		return nil, true, customerserr.New(codes.AlreadyExists, customersv1.ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_REUSED,
 			"idempotency key was used for a different request")
 	}
-	return &customersv1.CreateCustomerResponse{Customer: toCustomer(c), Replayed: true}, true, nil
+	if c, err = s.ensureScreened(ctx, id, c); err != nil {
+		return nil, true, err
+	}
+	return &customersv1.CreateCustomerResponse{Customer: toCustomer(c, id.Service), Replayed: true}, true, nil
 }
 
 // GetCustomer implements customersv1.CustomerServiceServer. Personal data
@@ -252,23 +264,32 @@ func (s *Service) GetCustomer(ctx context.Context, req *customersv1.GetCustomerR
 	if err != nil {
 		return nil, s.storeError("get customer", err)
 	}
-	return &customersv1.GetCustomerResponse{Customer: toCustomer(c)}, nil
+	return &customersv1.GetCustomerResponse{Customer: toCustomer(c, id.Service)}, nil
 }
 
-func toCustomer(c store.Customer) *customersv1.Customer {
-	return &customersv1.Customer{
-		Id:              c.ID.String(),
-		Status:          customerStatus(string(c.Status)),
-		Tier:            c.Tier,
-		FullNameMasked:  maskName(c.FullName),
-		MobileMasked:    maskMobile(c.Mobile),
-		EmailMasked:     maskEmail(c.Email),
-		Nationality:     c.Nationality,
-		ScreeningStatus: screeningStatus(string(c.ScreeningStatus)),
-		KycState:        kycState(c.KycState),
-		CreatedAt:       timestamppb.New(c.CreatedAt.Time),
-		UpdatedAt:       timestamppb.New(c.UpdatedAt.Time),
+// toCustomer is the masked view of a customer for a caller. Screening status
+// and the enhanced due diligence flag go to staff only: showing a customer-
+// facing caller that someone is a potential sanctions match or a PEP would
+// tip them off (ADR-007). Status is shown to everyone (a suspended customer
+// is told "under review", not why).
+func toCustomer(c store.Customer, caller string) *customersv1.Customer {
+	out := &customersv1.Customer{
+		Id:             c.ID.String(),
+		Status:         customerStatus(string(c.Status)),
+		Tier:           c.Tier,
+		FullNameMasked: maskName(c.FullName),
+		MobileMasked:   maskMobile(c.Mobile),
+		EmailMasked:    maskEmail(c.Email),
+		Nationality:    c.Nationality,
+		KycState:       kycState(c.KycState),
+		CreatedAt:      timestamppb.New(c.CreatedAt.Time),
+		UpdatedAt:      timestamppb.New(c.UpdatedAt.Time),
 	}
+	if isStaff(caller) {
+		out.ScreeningStatus = screeningStatus(string(c.ScreeningStatus))
+		out.EnhancedDueDiligence = c.EnhancedDueDiligence
+	}
+	return out
 }
 
 func customerStatus(s string) customersv1.CustomerStatus {

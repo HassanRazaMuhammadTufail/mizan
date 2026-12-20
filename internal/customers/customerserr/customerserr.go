@@ -29,6 +29,7 @@ var byErrcode = map[string]mapping{
 	"MC001": {codes.FailedPrecondition, customersv1.ErrorReason_ERROR_REASON_KYC_TRANSITION_NOT_ALLOWED},
 	"MC002": {codes.FailedPrecondition, customersv1.ErrorReason_ERROR_REASON_STATUS_TRANSITION_NOT_ALLOWED},
 	"MC003": {codes.Unauthenticated, customersv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING},
+	"MC004": {codes.FailedPrecondition, customersv1.ErrorReason_ERROR_REASON_SCREENING_CASE_STATE_NOT_ALLOWED},
 	"ML017": {codes.Unauthenticated, customersv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING}, // from customers.audit()
 	"ML014": {codes.Internal, customersv1.ErrorReason_ERROR_REASON_INTERNAL},                // audit log edit attempted
 }
@@ -42,6 +43,8 @@ var byConstraint = map[string]mapping{
 	"kyc_one_open_per_customer":          {codes.FailedPrecondition, customersv1.ErrorReason_ERROR_REASON_KYC_ALREADY_OPEN},
 	"kyc_records_customer_id_fkey":       {codes.NotFound, customersv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND},
 	"customer_accounts_customer_id_fkey": {codes.NotFound, customersv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND},
+	"screening_one_live_case":            {codes.FailedPrecondition, customersv1.ErrorReason_ERROR_REASON_SCREENING_CASE_STATE_NOT_ALLOWED},
+	"case_approver_is_second_person":     {codes.PermissionDenied, customersv1.ErrorReason_ERROR_REASON_SAME_MAKER_AND_CHECKER},
 }
 
 // FromPg returns the status error for a Postgres error. Anything it does not
