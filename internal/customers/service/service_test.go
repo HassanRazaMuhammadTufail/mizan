@@ -136,7 +136,7 @@ func newUnit(t *testing.T) unit {
 	}
 	logs := &bytes.Buffer{}
 	st := newFakeStore()
-	svc, err := New(Deps{Store: st, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{},
+	svc, err := New(Deps{Store: st, Kyc: (*store.Store)(nil), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{},
 		Logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {
 		t.Fatal(err)
@@ -382,4 +382,11 @@ func assertNoPII(t *testing.T, s string) {
 			t.Errorf("logs contain %q:\n%s", v, s)
 		}
 	}
+}
+
+// nopLedger is a Ledger the create/get unit tests never reach.
+type nopLedger struct{}
+
+func (nopLedger) OpenCustomerAccount(context.Context, uuid.UUID, string, string) (uuid.UUID, error) {
+	return uuid.Nil, nil
 }

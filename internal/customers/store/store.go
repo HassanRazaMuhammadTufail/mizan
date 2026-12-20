@@ -31,6 +31,13 @@ const Schema = "customers"
 // Audit actions the store records.
 const (
 	ActionCustomerCreated = "customer.created"
+	ActionKycSubmitted    = "kyc.submitted"
+	ActionKycVerified     = "kyc.verified"
+	ActionKycRejected     = "kyc.rejected"
+	ActionKycExpired      = "kyc.expired"
+	ActionCustomerActive  = "customer.activated"
+	ActionCustomerSuspend = "customer.suspended"
+	ActionAccountOpened   = "customer.account_opened"
 )
 
 var (
@@ -86,6 +93,8 @@ func mapErr(err error) error {
 			return ErrIdempotencyKeyExists
 		case "customers_emirates_id_index_key":
 			return ErrDuplicateEmiratesID
+		case "kyc_idempotency_per_service":
+			return ErrIdempotencyKeyExists
 		}
 	}
 	return customerserr.FromPg(pe)

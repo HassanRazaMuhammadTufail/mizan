@@ -62,8 +62,14 @@ type CustomerServiceClient interface {
 	// decrypted Emirates ID number, for a stated purpose. Every call writes an
 	// audit row naming the caller, the actor and the purpose. Staff only.
 	RevealCustomerPii(ctx context.Context, in *RevealCustomerPiiRequest, opts ...grpc.CallOption) (*RevealCustomerPiiResponse, error)
-	// SubmitKyc opens a KYC record in state PENDING. A customer has at most one
-	// open (pending or verified) record at a time.
+	// SubmitKyc opens a KYC record, runs the ID document check on it and
+	// returns the record in its decided state: VERIFIED or REJECTED (or
+	// PENDING if the check could not be run; retry with the same key). The ID
+	// check is a mock in this version. On VERIFIED the customer becomes
+	// ACTIVE at tier "standard" and their ledger account and IBAN are opened;
+	// if that step is interrupted, retrying with the same key finishes it
+	// without opening a second account. A customer has at most one open
+	// (pending or verified) record at a time.
 	SubmitKyc(ctx context.Context, in *SubmitKycRequest, opts ...grpc.CallOption) (*SubmitKycResponse, error)
 	// GetKycStatus returns the customer's current KYC state and latest record.
 	GetKycStatus(ctx context.Context, in *GetKycStatusRequest, opts ...grpc.CallOption) (*GetKycStatusResponse, error)
@@ -159,8 +165,14 @@ type CustomerServiceServer interface {
 	// decrypted Emirates ID number, for a stated purpose. Every call writes an
 	// audit row naming the caller, the actor and the purpose. Staff only.
 	RevealCustomerPii(context.Context, *RevealCustomerPiiRequest) (*RevealCustomerPiiResponse, error)
-	// SubmitKyc opens a KYC record in state PENDING. A customer has at most one
-	// open (pending or verified) record at a time.
+	// SubmitKyc opens a KYC record, runs the ID document check on it and
+	// returns the record in its decided state: VERIFIED or REJECTED (or
+	// PENDING if the check could not be run; retry with the same key). The ID
+	// check is a mock in this version. On VERIFIED the customer becomes
+	// ACTIVE at tier "standard" and their ledger account and IBAN are opened;
+	// if that step is interrupted, retrying with the same key finishes it
+	// without opening a second account. A customer has at most one open
+	// (pending or verified) record at a time.
 	SubmitKyc(context.Context, *SubmitKycRequest) (*SubmitKycResponse, error)
 	// GetKycStatus returns the customer's current KYC state and latest record.
 	GetKycStatus(context.Context, *GetKycStatusRequest) (*GetKycStatusResponse, error)

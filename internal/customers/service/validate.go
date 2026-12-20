@@ -124,3 +124,7 @@ func requestHash(req *customersv1.CreateCustomerRequest, emiratesIDMAC []byte) (
 	sum := sha256.Sum256(b)
 	return sum[:], nil
 }
+
+// reasonPattern is the shape of a rejection reason code, as the migration's
+// CHECK requires: a code, never free text.
+var reasonPattern = regexp.MustCompile(`^[a-z][a-z0-9_]{0,63}$`)
