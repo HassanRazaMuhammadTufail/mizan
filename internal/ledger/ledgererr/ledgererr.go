@@ -62,6 +62,8 @@ var byConstraint = map[string]mapping{
 	"credits_within_debits":                   {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_INSUFFICIENT_FUNDS},
 	"closed_accounts_are_empty":               {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_ACCOUNT_NOT_EMPTY},
 	"counterparty_ref_is_masked":              {codes.InvalidArgument, ledgerv1.ErrorReason_ERROR_REASON_INVALID_COUNTERPARTY_REF},
+	"transactions_code_fkey":                  {codes.PermissionDenied, ledgerv1.ErrorReason_ERROR_REASON_CODE_NOT_ALLOWED}, // unknown transaction code
+	"accounts_currency_fkey":                  {codes.InvalidArgument, ledgerv1.ErrorReason_ERROR_REASON_INVALID_REQUEST},   // unknown ISO 4217 code
 }
 
 // SQLSTATE classes with a fixed answer when no constraint name matched.
