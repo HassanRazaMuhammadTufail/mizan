@@ -3,6 +3,7 @@ package prove
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"database/sql"
 	"encoding/hex"
 	"errors"
@@ -23,6 +24,7 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/ledgertest"
@@ -43,6 +45,20 @@ type EmbeddedOptions struct {
 	// HoldExpiryEvery and DeltasEvery are the worker intervals.
 	HoldExpiryEvery time.Duration
 	DeltasEvery     time.Duration
+	// LedgerProcess also runs the ledger binary as a separate OS process on
+	// the same database, behind the Postgres fault proxy, for scenario 5
+	// (killed with SIGKILL and restarted) and the COMMIT cut on the
+	// ledger-to-Postgres hop.
+	LedgerProcess bool
+	// LedgerBin is a prebuilt ledger binary; empty builds ./cmd/ledger
+	// into a temporary directory.
+	LedgerBin string
+	// Seed drives the Postgres proxy's random COMMIT cuts.
+	Seed uint64
+	// PGCommitCutRate is the chance that the Postgres proxy cuts a COMMIT.
+	PGCommitCutRate float64
+	// Progress, if set, receives start-up steps.
+	Progress func(string)
 }
 
 // Embedded is a whole ledger in this process: Postgres in a container,
@@ -148,6 +164,14 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 	}
 	_ = sconn.Close(ctx)
 
+	// Stall watch: as the superuser, log sessions that sit idle in a
+	// transaction or wait on a lock for more than a second, so a stall in
+	// a run can be traced to who held what.
+	wctx, stopWatch := context.WithCancel(context.Background())
+	watchDone := make(chan struct{})
+	go func() { defer close(watchDone); watchStalls(wctx, super, o.Log) }()
+	e.closers = append(e.closers, func() { stopWatch(); <-watchDone })
+
 	host, err := ctr.Host(ctx)
 	if err != nil {
 		return nil, err
@@ -157,7 +181,7 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 		return nil, err
 	}
 	dsn := func(user string) string {
-		return fmt.Sprintf("postgres://%s:%s@%s:%s/ledger?sslmode=disable", user, pw, host, port.Port())
+		return fmt.Sprintf("postgres://%s:%s@%s:%s/ledger?sslmode=disable&application_name=%s", user, pw, host, port.Port(), user)
 	}
 
 	mdb, err := sql.Open("pgx", dsn("mizan_ledger_migrate"))
@@ -193,10 +217,10 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 		return nil, err
 	}
 	e.closers = append(e.closers, func() { _ = os.RemoveAll(certDir) })
-	var serverF, proveF, paymentsF mtls.Files
+	var serverF, proveF, paymentsF, pgF mtls.Files
 	if err := withCertTB(certDir, func(tb testing.TB) {
 		ca := mtlstest.NewCA(tb, "mizan-prove-ca")
-		serverF, proveF, paymentsF = ca.Issue("ledger"), ca.Issue("prove"), ca.Issue("payments")
+		serverF, proveF, paymentsF, pgF = ca.Issue("ledger"), ca.Issue("prove"), ca.Issue("payments"), ca.Issue("postgres")
 	}); err != nil {
 		return nil, err
 	}
@@ -261,14 +285,128 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 	wc.Start()
 	e.closers = append(e.closers, wc.Stop)
 
+	payCfg, err := mtls.ClientConfig(paymentsF, "localhost")
+	if err != nil {
+		return nil, err
+	}
+	ledgerAddr := ln.Addr().String()
 	e.Target = Target{
 		Admin: adminConn, Money: moneyConn,
 		AdminService: "prove", MoneyService: "payments",
 		Auditor: auditor, Worker: wc, HoldExpiryEvery: o.HoldExpiryEvery,
-		Transport: "embedded ledger over gRPC on " + ln.Addr().String() +
+		Transport: "embedded ledger over gRPC on " + ledgerAddr +
 			", mutual TLS 1.3 (throwaway CA), LedgerPolicy, CertIdentity; client certs prove (accounts, reads) and payments (money)",
+		Cutter: func(ctx context.Context) (*CutCall, error) {
+			return openCutCall(ctx, ledgerAddr, credentials.NewTLS(payCfg.Clone()))
+		},
+	}
+
+	if o.LedgerProcess {
+		proc, err := startLedgerProcess(ctx, o, e, procFiles{server: serverF, prove: proveF, payments: paymentsF, pg: pgF},
+			net.JoinHostPort(host, port.Port()), pw)
+		if err != nil {
+			return nil, err
+		}
+		e.Target.Proc = proc
+		e.Target.Transport += "; plus the ledger binary as a separate process on " + proc.Addr +
+			" (same database, reached through the harness's Postgres proxy, which terminates TLS for sslmode=verify-full), SIGKILLed and restarted during the run"
 	}
 	return e, nil
+}
+
+type procFiles struct{ server, prove, payments, pg mtls.Files }
+
+// startLedgerProcess builds (unless given) and starts the ledger binary,
+// with its database connection through the Postgres fault proxy.
+func startLedgerProcess(ctx context.Context, o EmbeddedOptions, e *Embedded, f procFiles, pgAddr, pw string) (*ProcLedger, error) {
+	progress := func(s string) {
+		if o.Progress != nil {
+			o.Progress(s)
+		}
+	}
+	dir, err := os.MkdirTemp("", "mizan-prove-ledger-")
+	if err != nil {
+		return nil, err
+	}
+	e.closers = append(e.closers, func() { _ = os.RemoveAll(dir) })
+	bin := o.LedgerBin
+	if bin == "" {
+		progress("building ./cmd/ledger for the ledger process")
+		if bin, err = BuildLedger(ctx, o.RepoRoot, dir); err != nil {
+			return nil, err
+		}
+	}
+
+	pgCert, err := tls.LoadX509KeyPair(f.pg.Cert, f.pg.Key)
+	if err != nil {
+		return nil, err
+	}
+	pgp, err := newPGProxy(pgAddr, &tls.Config{Certificates: []tls.Certificate{pgCert}, MinVersion: tls.VersionTLS12}, o.Seed, o.PGCommitCutRate)
+	if err != nil {
+		return nil, err
+	}
+	e.closers = append(e.closers, pgp.Close)
+
+	grpcAddr, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	httpAddr, err := freePort()
+	if err != nil {
+		return nil, err
+	}
+	// The production DSN rule: sslmode=verify-full against the run's CA.
+	// The certificate the proxy presents names 127.0.0.1.
+	dsn := fmt.Sprintf("postgres://prove_ledger:%s@127.0.0.1:%d/ledger?sslmode=verify-full&application_name=ledger_process&sslrootcert=%s",
+		pw, pgp.Addr().Port, f.pg.CA)
+	lp := &ledgerProc{
+		bin: bin, grpcAddr: grpcAddr, httpAddr: httpAddr, logPath: filepath.Join(dir, "ledger.log"),
+		env: []string{
+			"MIZAN_SERVICE=ledger",
+			"DATABASE_URL=" + dsn,
+			"GRPC_ADDR=" + grpcAddr,
+			"HTTP_ADDR=" + httpAddr,
+			"TLS_CERT_FILE=" + f.server.Cert,
+			"TLS_KEY_FILE=" + f.server.Key,
+			"TLS_CA_FILE=" + f.server.CA,
+			"LOG_LEVEL=error",
+			"SHUTDOWN_TIMEOUT=2s",
+			"HOME=" + dir,
+		},
+	}
+	e.closers = append(e.closers, lp.Close)
+	progress("starting the ledger process on " + grpcAddr)
+	if err := lp.Start(ctx); err != nil {
+		return nil, err
+	}
+
+	dial := func(files mtls.Files) (*grpc.ClientConn, error) {
+		ccfg, err := mtls.ClientConfig(files, "localhost")
+		if err != nil {
+			return nil, err
+		}
+		// Reconnect quickly after a kill: the default backoff waits a
+		// second or more.
+		cc, err := grpc.NewClient(grpcAddr, grpc.WithTransportCredentials(credentials.NewTLS(ccfg)),
+			grpc.WithConnectParams(grpc.ConnectParams{
+				Backoff:           backoff.Config{BaseDelay: 20 * time.Millisecond, Multiplier: 1.6, Jitter: 0.2, MaxDelay: 300 * time.Millisecond},
+				MinConnectTimeout: 2 * time.Second,
+			}))
+		if err != nil {
+			return nil, err
+		}
+		e.closers = append(e.closers, func() { _ = cc.Close() })
+		return cc, nil
+	}
+	admin, err := dial(f.prove)
+	if err != nil {
+		return nil, err
+	}
+	money, err := dial(f.payments)
+	if err != nil {
+		return nil, err
+	}
+	return &ProcLedger{Admin: admin, Money: money, Control: lp, Addr: grpcAddr, PGStats: pgp.Stats, PGProxy: pgp}, nil
 }
 
 // workerCtl runs the ledger worker and can kill and restart it.
@@ -341,4 +479,45 @@ func withCertTB(dir string, fn func(testing.TB)) (err error) {
 	}()
 	fn(&certTB{dir: dir})
 	return nil
+}
+
+// watchStalls polls pg_stat_activity and logs long lock waits and long idle
+// transactions in the ledger database, once per session and state.
+func watchStalls(ctx context.Context, dsn string, log *slog.Logger) {
+	conn, err := pgx.Connect(ctx, dsn)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close(context.WithoutCancel(ctx)) }()
+	seen := map[string]bool{}
+	for sleepCtx(ctx, 250*time.Millisecond) {
+		rows, err := conn.Query(ctx, `
+			SELECT pid, application_name, state, coalesce(wait_event_type, ''), coalesce(wait_event, ''),
+			       extract(epoch FROM now() - coalesce(xact_start, now()))::float8,
+			       coalesce(extract(epoch FROM now() - state_change), 0)::float8,
+			       coalesce(pg_blocking_pids(pid)::text, ''), left(query, 80)
+			FROM pg_stat_activity
+			WHERE datname = 'ledger' AND pid <> pg_backend_pid()
+			  AND ((state = 'idle in transaction' AND now() - state_change > interval '1 second')
+			    OR (wait_event_type = 'Lock' AND now() - state_change > interval '1 second'))`)
+		if err != nil {
+			continue
+		}
+		for rows.Next() {
+			var pid int
+			var app, state, wtype, wevent, blockers, query string
+			var xact, since float64
+			if rows.Scan(&pid, &app, &state, &wtype, &wevent, &xact, &since, &blockers, &query) != nil {
+				continue
+			}
+			k := fmt.Sprintf("%d/%s/%s", pid, state, query)
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			log.Warn("prove: postgres session stalled", "pid", pid, "app", app, "state", state, "wait", wtype+"/"+wevent,
+				"xact_s", fmt.Sprintf("%.1f", xact), "in_state_s", fmt.Sprintf("%.1f", since), "blocked_by", blockers, "query", query)
+		}
+		rows.Close()
+	}
 }

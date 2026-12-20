@@ -138,6 +138,7 @@ func (r *runner) finish(ctx context.Context) (*RunReport, error) {
 		probes++
 	}
 
+	r.faultTallies()
 	audit, err := r.readAudit(ctx)
 	if err != nil {
 		return nil, err
@@ -484,6 +485,14 @@ func (r *runner) checkI3(c *checker, v *view, a *auditView) {
 		switch op.State {
 		case StateAcked:
 			ids := op.TxnIDs()
+			if r.cutCommitted[op.Ref] {
+				// The ledger had committed the cut call: the retry must
+				// have been answered with the stored result, not posted
+				// again.
+				c.check("I3", "cut_after_commit_answered_as_replay", op.Replays() > 0 && len(ids) == 1,
+					"op %s (%s): committed before the connection was cut, retry answered %d replays over %d transactions %v",
+					op.Ref, op.Scenario, op.Replays(), len(ids), ids)
+			}
 			c.check("I3", "acknowledged_as_one_transaction", len(ids) == 1,
 				"op %s (%s) was acknowledged as %d different transactions %v", op.Ref, op.Scenario, len(ids), ids)
 			fresh := len(op.Acks) - op.Replays()

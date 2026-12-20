@@ -93,6 +93,22 @@ type Target struct {
 	HoldExpiryEvery time.Duration
 	// Transport describes the connection, for the report.
 	Transport string
+	// Cutter, if set, opens a one-call money connection through a fault
+	// proxy that cuts it after the ledger has answered (scenario 4).
+	Cutter func(ctx context.Context) (*CutCall, error)
+	// Proc, if set, is a second ledger on the same database, run as its
+	// own OS process, which the harness kills and restarts (scenario 5).
+	Proc *ProcLedger
+}
+
+// ProcLedger is the ledger binary running as a separate process.
+type ProcLedger struct {
+	Admin, Money grpc.ClientConnInterface
+	Control      LedgerControl
+	Addr         string
+	// PGStats reports the Postgres fault proxy between it and Postgres.
+	PGStats func() PGProxyStats
+	PGProxy *pgProxy
 }
 
 // Config is one run's settings.
@@ -106,11 +122,14 @@ type Config struct {
 	Fault     string
 	// WorkerKills stops and restarts the ledger worker during the run.
 	WorkerKills bool
+	// LedgerKills SIGKILLs and restarts the ledger process (Target.Proc)
+	// at random moments during the run.
+	LedgerKills bool
 	// Progress, if set, receives one line per phase.
 	Progress func(string)
 }
 
-type sendFunc func(ctx context.Context, key string) (*ledgerv1.Transaction, error)
+type sendFunc func(ctx context.Context, c ledgerv1.LedgerServiceClient, key string) (*ledgerv1.Transaction, error)
 
 type attemptMode int
 
@@ -118,6 +137,7 @@ const (
 	modeNormal  attemptMode = iota
 	modeAbort               // cancel the call shortly after it is sent, then retry
 	modeTimeout             // a deadline too short to answer, then retry
+	modeCut                 // the connection is cut after the ledger answers, then retry
 )
 
 func (m attemptMode) String() string {
@@ -126,6 +146,8 @@ func (m attemptMode) String() string {
 		return "client_abort"
 	case modeTimeout:
 		return "timeout_retry"
+	case modeCut:
+		return "conn_cut"
 	default:
 		return "normal"
 	}
@@ -189,6 +211,37 @@ type runner struct {
 	faults    Counters
 	reasons   Counters
 	limits    limitSampler
+
+	procMoney    ledgerv1.LedgerServiceClient
+	procInFlight atomic.Int64
+	pgBefore     PGProxyStats
+
+	fmu          sync.Mutex
+	inflight     map[string]int  // ref -> calls in flight to the ledger process
+	killedRefs   map[string]bool // refs with a call in flight at a kill
+	cutCommitted map[string]bool // refs whose cut call had committed (ledger side)
+}
+
+// procKey marks a context whose calls go to the ledger process.
+type procKey struct{}
+
+// moneyFor returns the client for ctx's ledger and whether it is the
+// ledger process.
+func (r *runner) moneyFor(ctx context.Context) (ledgerv1.LedgerServiceClient, bool) {
+	if r.procMoney != nil && ctx.Value(procKey{}) != nil {
+		return r.procMoney, true
+	}
+	return r.money, false
+}
+
+func (r *runner) markInflight(ref string, d int) {
+	r.procInFlight.Add(int64(d))
+	r.fmu.Lock()
+	r.inflight[ref] += d
+	if r.inflight[ref] <= 0 {
+		delete(r.inflight, ref)
+	}
+	r.fmu.Unlock()
 }
 
 type wstate struct {
@@ -261,6 +314,13 @@ func Run(ctx context.Context, tgt Target, cfg Config) (*RunReport, error) {
 		prefix: fmt.Sprintf("pv%d-%s-%s", cfg.Seed, cfg.Name, strconv.FormatInt(time.Now().UnixNano()%2_000_000_000, 36)),
 	}
 	r.oracle.DoubleCountReplays = cfg.Fault == FaultDoubleCountReplays
+	r.inflight, r.killedRefs, r.cutCommitted = map[string]int{}, map[string]bool{}, map[string]bool{}
+	if tgt.Proc != nil {
+		r.procMoney = ledgerv1.NewLedgerServiceClient(tgt.Proc.Money)
+		if tgt.Proc.PGStats != nil {
+			r.pgBefore = tgt.Proc.PGStats()
+		}
+	}
 	start := time.Now()
 
 	r.progress("opening %d customer accounts, a settlement account and a hot income account", cfg.Customers)
@@ -280,6 +340,10 @@ func Run(ctx context.Context, tgt Target, cfg Config) (*RunReport, error) {
 		bg.Add(1)
 		go func() { defer bg.Done(); r.killWorker(loadCtx) }()
 	}
+	if cfg.LedgerKills && tgt.Proc != nil {
+		bg.Add(1)
+		go func() { defer bg.Done(); r.killLedger(loadCtx) }()
+	}
 
 	r.progress("running scenarios: workers=%d ops=%d duration=%s fault=%s", cfg.Workers, cfg.Ops, cfg.Duration, cfg.Fault)
 	var wg sync.WaitGroup
@@ -296,6 +360,11 @@ func Run(ctx context.Context, tgt Target, cfg Config) (*RunReport, error) {
 	bg.Wait()
 	if tgt.Worker != nil {
 		tgt.Worker.Start() // a kill may have left it stopped
+	}
+	if tgt.Proc != nil {
+		if err := tgt.Proc.Control.Start(context.WithoutCancel(ctx)); err != nil {
+			return nil, err
+		}
 	}
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
@@ -395,10 +464,10 @@ func (r *runner) postSender(code, ref, desc string, legs []Leg) sendFunc {
 }
 
 func (r *runner) postReqSender(req *ledgerv1.PostRequest) sendFunc {
-	return func(ctx context.Context, key string) (*ledgerv1.Transaction, error) {
+	return func(ctx context.Context, c ledgerv1.LedgerServiceClient, key string) (*ledgerv1.Transaction, error) {
 		q := proto.Clone(req).(*ledgerv1.PostRequest)
 		q.IdempotencyKey = key
-		return r.money.Post(r.ctxMoney(ctx), q)
+		return c.Post(r.ctxMoney(ctx), q)
 	}
 }
 
@@ -413,6 +482,13 @@ func retryable(err error) bool {
 	}
 }
 
+// maxInternalRetries is how often an INTERNAL answer is retried with the
+// same key before it counts as a refusal. The ledger answers INTERNAL when
+// it lost its database connection during COMMIT (the Postgres proxy's
+// cut): it does not know the outcome either, so a client must retry, which
+// the idempotency key makes safe. A real refusal stays INTERNAL on retry.
+const maxInternalRetries = 3
+
 func reasonOf(err error) string {
 	if r := ledgererr.Reason(err); r != "" {
 		return r
@@ -426,6 +502,7 @@ func reasonOf(err error) string {
 // attempt.
 func (r *runner) do(ctx context.Context, ref, baseKey string, copyIdx int, mode attemptMode, send sendFunc) {
 	backoff := 5 * time.Millisecond
+	internalLeft := maxInternalRetries
 	for attempt := range maxAttempts {
 		if ctx.Err() != nil {
 			break
@@ -451,9 +528,29 @@ func (r *runner) do(ctx context.Context, ref, baseKey string, copyIdx int, mode 
 			case modeNormal:
 			}
 		}
+		client, onProc := r.moneyFor(ctx)
+		var cut *CutCall
+		if attempt == 0 && mode == modeCut {
+			c, cerr := r.tgt.Cutter(ctx)
+			if cerr != nil {
+				r.faults.Add("conn_cut.setup_failed", 1)
+			} else {
+				cut, client, onProc = c, c.Client, false
+				r.faults.Add("conn_cut.sent", 1)
+			}
+		}
+		if onProc {
+			r.markInflight(ref, 1)
+		}
 		began := time.Now()
-		txn, err := send(cctx, key)
+		txn, err := send(cctx, client, key)
 		cancel()
+		if onProc {
+			r.markInflight(ref, -1)
+		}
+		if cut != nil {
+			r.afterCut(ctx, ref, cut.Close(), err)
+		}
 		if time.Since(began) > 2*time.Second {
 			// A stall, not a fault the harness injected: reported so a
 			// liveness problem is visible even when every invariant holds.
@@ -464,6 +561,9 @@ func (r *runner) do(ctx context.Context, ref, baseKey string, copyIdx int, mode 
 		}
 		if err == nil {
 			r.oracle.Acked(ref, key, txn)
+			if attempt > 0 && txn.GetReplayed() {
+				r.faults.Add("retries.answer_was_replay", 1)
+			}
 			if mode != modeNormal {
 				switch {
 				case attempt == 0:
@@ -476,6 +576,13 @@ func (r *runner) do(ctx context.Context, ref, baseKey string, copyIdx int, mode 
 				}
 			}
 			return
+		}
+		if status.Code(err) == codes.Internal && internalLeft > 0 && ctx.Err() == nil {
+			internalLeft--
+			r.faults.Add("retries.internal_outcome_unknown", 1)
+			time.Sleep(backoff)
+			backoff = min(backoff*2, 200*time.Millisecond)
+			continue
 		}
 		if retryable(err) && ctx.Err() == nil {
 			if attempt > 0 || mode == modeNormal {
@@ -525,6 +632,7 @@ var scenarioWeights = []struct {
 	{"retry_after_timeout", 10},
 	{"duplicate_race", 10},
 	{"client_abort", 10},
+	{"conn_cut", 6},
 	{"hold", 30},
 	{"fund", 4},
 	{"key_reuse_probe", 6},
@@ -546,6 +654,10 @@ func pick(rng *rand.Rand) string {
 }
 
 func (r *runner) work(ctx context.Context, w *wstate, start time.Time) {
+	// Half the workers talk to the ledger process, when there is one.
+	if r.procMoney != nil && w.id%2 == 0 {
+		ctx = context.WithValue(ctx, procKey{}, true)
+	}
 	for ctx.Err() == nil {
 		n := r.issued.Add(1)
 		if r.cfg.Ops > 0 && n > int64(r.cfg.Ops) {
@@ -558,6 +670,9 @@ func (r *runner) work(ctx context.Context, w *wstate, start time.Time) {
 		if s == "key_reuse_probe" && len(w.sent) == 0 {
 			s = "transfer"
 		}
+		if s == "conn_cut" && r.tgt.Cutter == nil {
+			s = "transfer"
+		}
 		r.scenarios.Add(s, 1)
 		switch s {
 		case "transfer":
@@ -566,6 +681,8 @@ func (r *runner) work(ctx context.Context, w *wstate, start time.Time) {
 			r.transfer(ctx, w, s, modeTimeout, 1)
 		case "client_abort":
 			r.transfer(ctx, w, s, modeAbort, 1)
+		case "conn_cut":
+			r.transfer(ctx, w, s, modeCut, 1)
 		case "duplicate_race":
 			r.transfer(ctx, w, s, modeNormal, 2+w.rng.IntN(2))
 		case "hold":
@@ -641,6 +758,8 @@ func (r *runner) randomMode(w *wstate) attemptMode {
 		return modeAbort
 	case n < 30:
 		return modeTimeout
+	case n < 35 && r.tgt.Cutter != nil:
+		return modeCut
 	default:
 		return modeNormal
 	}
@@ -657,9 +776,21 @@ func (r *runner) keyReuse(ctx context.Context, w *wstate) {
 	if !same {
 		req.Description += " (changed)"
 	}
-	c, cancel := context.WithTimeout(ctx, callTimeout)
-	defer cancel()
-	txn, err := r.money.Post(r.ctxMoney(c), req)
+	money, _ := r.moneyFor(ctx)
+	var txn *ledgerv1.Transaction
+	var err error
+	// INTERNAL can be a lost database connection on the ledger process
+	// (the Postgres proxy's COMMIT cut): retry it like do does.
+	for try := 0; ; try++ {
+		c, cancel := context.WithTimeout(ctx, callTimeout)
+		txn, err = money.Post(r.ctxMoney(c), req)
+		cancel()
+		if status.Code(err) != codes.Internal || try >= maxInternalRetries || ctx.Err() != nil {
+			break
+		}
+		r.faults.Add("retries.internal_outcome_unknown", 1)
+		time.Sleep(20 * time.Millisecond)
+	}
 	probe := ReuseProbe{Ref: p.ref, SameBody: same}
 	switch {
 	case err != nil && retryable(err):
@@ -737,10 +868,10 @@ func (r *runner) hold(ctx context.Context, w *wstate) {
 		Code: "payment_out", Entries: toEntries(legs), Description: "prove hold " + mode,
 		ExternalRef: ref, ExpiresAt: timestamppb.New(expiresAt),
 	}
-	r.do(ctx, ref, ref, 0, r.randomMode(w), func(c context.Context, key string) (*ledgerv1.Transaction, error) {
+	r.do(ctx, ref, ref, 0, r.randomMode(w), func(c context.Context, cl ledgerv1.LedgerServiceClient, key string) (*ledgerv1.Transaction, error) {
 		q := proto.Clone(req).(*ledgerv1.CreateHoldRequest)
 		q.IdempotencyKey = key
-		return r.money.CreateHold(r.ctxMoney(c), q)
+		return cl.CreateHold(r.ctxMoney(c), q)
 	})
 	op, _ := r.oracle.Op(ref)
 	if op.State != StateAcked {
@@ -792,17 +923,17 @@ func (r *runner) resolve(ctx context.Context, holdRef, holdID string, kind OpKin
 	var send sendFunc
 	if kind == OpSettle {
 		req := &ledgerv1.SettleHoldRequest{Code: "payment_out", Description: "prove settle", ExternalRef: ref, PendingId: holdID, AmountMinor: amount}
-		send = func(c context.Context, key string) (*ledgerv1.Transaction, error) {
+		send = func(c context.Context, cl ledgerv1.LedgerServiceClient, key string) (*ledgerv1.Transaction, error) {
 			q := proto.Clone(req).(*ledgerv1.SettleHoldRequest)
 			q.IdempotencyKey = key
-			return r.money.SettleHold(r.ctxMoney(c), q)
+			return cl.SettleHold(r.ctxMoney(c), q)
 		}
 	} else {
 		req := &ledgerv1.VoidHoldRequest{Code: "payment_out", Description: "prove void", ExternalRef: ref, PendingId: holdID}
-		send = func(c context.Context, key string) (*ledgerv1.Transaction, error) {
+		send = func(c context.Context, cl ledgerv1.LedgerServiceClient, key string) (*ledgerv1.Transaction, error) {
 			q := proto.Clone(req).(*ledgerv1.VoidHoldRequest)
 			q.IdempotencyKey = key
-			return r.money.VoidHold(r.ctxMoney(c), q)
+			return cl.VoidHold(r.ctxMoney(c), q)
 		}
 	}
 	r.do(ctx, ref, ref, 0, mode, send)
@@ -879,5 +1010,123 @@ func (s *limitSampler) check(a *ledgerv1.Account) {
 	if head < 0 && len(s.violations) < 10 {
 		s.violations = append(s.violations, fmt.Sprintf("%s posted=%d pending=%d overdraft=%d",
 			a.GetCode(), a.GetPostedBalanceMinor(), a.GetPendingBalanceMinor(), a.GetOverdraftLimitMinor()))
+	}
+}
+
+// afterCut records what a cut call did and, from the ledger's side, whether
+// the call had committed before the cut: the operation is looked up by its
+// external_ref as the auditor, before the client retries.
+func (r *runner) afterCut(ctx context.Context, ref string, res CutResult, err error) {
+	switch {
+	case err == nil:
+		r.faults.Add("conn_cut.answer_got_through", 1)
+		return
+	case !res.Cut:
+		r.faults.Add("conn_cut.failed_before_cut", 1)
+		return
+	case res.AfterAnswer:
+		r.faults.Add("conn_cut.cut_after_answer", 1)
+	default:
+		r.faults.Add("conn_cut.cut_after_wait", 1)
+	}
+	if r.tgt.Auditor == nil {
+		return
+	}
+	var n int
+	if qerr := r.tgt.Auditor.QueryRow(ctx, `SELECT count(*) FROM ledger.transactions WHERE external_ref = $1`, ref).Scan(&n); qerr != nil {
+		r.faults.Add("conn_cut.lookup_failed", 1)
+		return
+	}
+	if n > 0 {
+		r.faults.Add("conn_cut.committed_unseen", 1)
+		r.fmu.Lock()
+		r.cutCommitted[ref] = true
+		r.fmu.Unlock()
+	} else {
+		r.faults.Add("conn_cut.not_committed", 1)
+	}
+}
+
+// killLedger SIGKILLs the ledger process at random moments (seeded) and
+// restarts it at once; the load keeps running against it.
+func (r *runner) killLedger(ctx context.Context) {
+	rng := rand.New(rand.NewPCG(r.cfg.Seed, 1001)) //nolint:gosec // seeded fault schedule, not security
+	ctl := r.tgt.Proc.Control
+	for {
+		if !sleepCtx(ctx, time.Duration(400+rng.IntN(1200))*time.Millisecond) {
+			return
+		}
+		n := r.procInFlight.Load()
+		r.fmu.Lock()
+		refs := make([]string, 0, len(r.inflight))
+		for ref := range r.inflight {
+			refs = append(refs, ref)
+		}
+		r.fmu.Unlock()
+		t0 := time.Now()
+		if err := ctl.Kill(); err != nil {
+			r.faults.Add("ledger_kill.kill_errors", 1)
+			continue
+		}
+		r.faults.Add("ledger_kill.kills", 1)
+		if n > 0 {
+			r.faults.Add("ledger_kill.kills_with_calls_in_flight", 1)
+			r.faults.Add("ledger_kill.calls_in_flight_at_kill", n)
+			r.fmu.Lock()
+			for _, ref := range refs {
+				r.killedRefs[ref] = true
+			}
+			r.fmu.Unlock()
+		}
+		time.Sleep(time.Duration(rng.IntN(300)) * time.Millisecond)
+		for {
+			err := ctl.Start(context.WithoutCancel(ctx))
+			if err == nil {
+				break
+			}
+			r.faults.Add("ledger_kill.restart_errors", 1)
+			r.progress("ledger process restart failed, retrying: %v", err)
+			time.Sleep(500 * time.Millisecond)
+		}
+		if out := time.Since(t0); out > 2*time.Second {
+			r.progress("ledger process kill and restart took %s", out.Round(time.Millisecond))
+		}
+		r.faults.Max("ledger_kill.max_outage_ms", time.Since(t0).Milliseconds())
+	}
+}
+
+// faultTallies adds the counts that are only known after the run: what
+// became of the calls cut off by a kill or a cut, and what the Postgres
+// proxy did.
+func (r *runner) faultTallies() {
+	r.fmu.Lock()
+	killed := make([]string, 0, len(r.killedRefs))
+	for ref := range r.killedRefs {
+		killed = append(killed, ref)
+	}
+	r.fmu.Unlock()
+	if r.tgt.Proc != nil && r.cfg.LedgerKills {
+		r.faults.Add("ledger_kill.ops_in_flight_at_kill", int64(len(killed)))
+		for _, ref := range killed {
+			op, _ := r.oracle.Op(ref)
+			switch {
+			case op.State == StateAcked && op.Replays() > 0:
+				// It had committed before the kill; the retry got the
+				// stored answer.
+				r.faults.Add("ledger_kill.in_flight_committed_unseen", 1)
+			case op.State == StateAcked:
+				r.faults.Add("ledger_kill.in_flight_redone_after_restart", 1)
+			default:
+				r.faults.Add("ledger_kill.in_flight_ended_"+string(op.State), 1)
+			}
+		}
+	}
+	if r.tgt.Proc != nil && r.tgt.Proc.PGStats != nil {
+		s, b := r.tgt.Proc.PGStats(), r.pgBefore
+		r.faults.Add("pg_commit_cut.commits_seen", s.Commits-b.Commits)
+		r.faults.Add("pg_commit_cut.cuts", s.Cuts-b.Cuts)
+		r.faults.Add("pg_commit_cut.cut_after_commit_ok", s.CutsOnOK-b.CutsOnOK)
+		r.faults.Add("pg_commit_cut.cut_after_commit_error", s.CutsOnErr-b.CutsOnErr)
+		r.faults.Add("pg_commit_cut.cut_no_answer", s.CutsNoResp-b.CutsNoResp)
 	}
 }

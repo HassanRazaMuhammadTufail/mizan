@@ -146,7 +146,9 @@ func (rep *Report) WriteJSON(path string) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, append(b, '\n'), 0o600)
+	// 0644: it holds no secrets, and make prove writes it from a container
+	// as root, so the CI runner's user must be able to read it.
+	return os.WriteFile(path, append(b, '\n'), 0o644) //nolint:gosec // see above
 }
 
 // Summary writes the short human summary, generated from the report.
@@ -201,6 +203,21 @@ func summariseRun(p func(string, ...any), r *RunReport) {
 		fl = append(fl, fmt.Sprintf("%s=%d", k, r.FaultsLanded[k]))
 	}
 	p("faults landed: %s", strings.Join(fl, " "))
+	f := r.FaultsLanded
+	p("stalls: calls.slower_than_2s=%d (not an injected fault: a liveness signal)", f["calls.slower_than_2s"])
+	if f["conn_cut.sent"] > 0 {
+		p("scenario 4, connection cut after the ledger answered: sent=%d cut_after_answer=%d committed_unseen (ledger side)=%d not_committed=%d, retries answered as replay=%d",
+			f["conn_cut.sent"], f["conn_cut.cut_after_answer"], f["conn_cut.committed_unseen"], f["conn_cut.not_committed"], f["conn_cut.landed_unseen"])
+	}
+	if f["pg_commit_cut.commits_seen"] > 0 {
+		p("scenario 4, ledger-to-Postgres COMMIT cut: commits=%d cuts=%d (Postgres had committed %d), INTERNAL answers retried=%d",
+			f["pg_commit_cut.commits_seen"], f["pg_commit_cut.cuts"], f["pg_commit_cut.cut_after_commit_ok"], f["retries.internal_outcome_unknown"])
+	}
+	if f["ledger_kill.kills"] > 0 {
+		p("scenario 5, ledger process SIGKILLed: kills=%d with_calls_in_flight=%d calls_in_flight=%d ops_in_flight=%d committed_unseen=%d max_outage_ms=%d",
+			f["ledger_kill.kills"], f["ledger_kill.kills_with_calls_in_flight"], f["ledger_kill.calls_in_flight_at_kill"],
+			f["ledger_kill.ops_in_flight_at_kill"], f["ledger_kill.in_flight_committed_unseen"], f["ledger_kill.max_outage_ms"])
+	}
 	var rf []string
 	for _, k := range sortedKeys(r.Refusals) {
 		rf = append(rf, fmt.Sprintf("%s=%d", k, r.Refusals[k]))

@@ -1,6 +1,7 @@
 // Command prove is the proof harness (ADR-008). It drives a ledger through
 // its gRPC API with concurrent transfers, retries, duplicated requests,
-// aborted calls, holds and worker kills, records everything it sent and was
+// aborted calls, connections cut after the ledger answered, holds, worker
+// kills and SIGKILLs of a ledger process, records everything it sent and was
 // told, and checks invariants I1 to I6 against its own record. With
 // --controls it then runs the negative controls, which break the harness on
 // purpose; each must make its invariant fail.
@@ -11,7 +12,17 @@
 //	                      server in-process on a localhost listener behind
 //	                      mutual TLS with the production policy, and the
 //	                      background worker, which the harness kills and
-//	                      restarts. Reads as the auditor role.
+//	                      restarts. Reads as the auditor role. With
+//	                      --ledger-process (default) the ledger binary
+//	                      also runs as a separate OS process on the same
+//	                      database, half the workers talk to it, and it is
+//	                      SIGKILLed and restarted at seeded random moments
+//	                      (scenario 5); its database connections go through
+//	                      a Postgres proxy in the harness that terminates
+//	                      TLS and cuts some COMMITs after Postgres answered.
+//	                      Scenario 4 (conn_cut) sends calls through a
+//	                      one-call proxy that drops the connection after the
+//	                      ledger answered and before the client sees it.
 //	--target host:port    an external ledger over mutual TLS. Certificates:
 //	                      TLS_CERT_FILE, TLS_KEY_FILE, TLS_CA_FILE (the
 //	                      "prove" client certificate: opens accounts, reads)
@@ -70,6 +81,9 @@ type options struct {
 	repo            string
 	workerKills     bool
 	holdExpiryEvery time.Duration
+	ledgerProcess   bool
+	ledgerBin       string
+	pgCutRate       float64
 }
 
 func main() {
@@ -96,6 +110,9 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.commit, "commit", "", "git commit to record in the report")
 	fs.StringVar(&o.repo, "repo", "", "repository root (default: nearest directory with go.mod)")
 	fs.BoolVar(&o.workerKills, "worker-kills", true, "embedded: kill and restart the ledger worker during the run")
+	fs.BoolVar(&o.ledgerProcess, "ledger-process", true, "embedded: also run the ledger binary as a separate process on the same database, SIGKILL and restart it during the run (scenario 5) and cut COMMITs between it and Postgres")
+	fs.StringVar(&o.ledgerBin, "ledger-bin", "", "embedded: a prebuilt ledger binary for --ledger-process (default: build ./cmd/ledger into a temporary directory)")
+	fs.Float64Var(&o.pgCutRate, "pg-commit-cut-rate", 0.03, "embedded: chance that the Postgres proxy cuts a COMMIT of the ledger process after Postgres answered it")
 	fs.DurationVar(&o.holdExpiryEvery, "hold-expiry-every", 0, "the hold-expiry worker interval (embedded default 250ms; target default 5s)")
 	if err := fs.Parse(args); err != nil {
 		return o, err
@@ -176,7 +193,10 @@ func prove1(ctx context.Context, o options, stderr io.Writer) (*prove.Report, er
 		// The ledger's warnings and errors go to stderr; routine call logs
 		// are left out.
 		log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
-		e, err := prove.StartEmbedded(ctx, prove.EmbeddedOptions{RepoRoot: root, Log: log, HoldExpiryEvery: o.holdExpiryEvery})
+		e, err := prove.StartEmbedded(ctx, prove.EmbeddedOptions{
+			RepoRoot: root, Log: log, HoldExpiryEvery: o.holdExpiryEvery,
+			LedgerProcess: o.ledgerProcess, LedgerBin: o.ledgerBin, Seed: o.seed, PGCommitCutRate: o.pgCutRate, Progress: progress,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -196,7 +216,7 @@ func prove1(ctx context.Context, o options, stderr io.Writer) (*prove.Report, er
 
 	mainRun, err := prove.Run(ctx, tgt, prove.Config{
 		Name: "main", Seed: o.seed, Workers: o.workers, Ops: o.ops, Duration: o.duration,
-		Customers: o.customers, Fault: o.fault, WorkerKills: o.workerKills, Progress: progress,
+		Customers: o.customers, Fault: o.fault, WorkerKills: o.workerKills, LedgerKills: true, Progress: progress,
 	})
 	if err != nil {
 		return nil, err
@@ -212,7 +232,7 @@ func prove1(ctx context.Context, o options, stderr io.Writer) (*prove.Report, er
 		for _, fault := range []string{prove.FaultDoubleCountReplays, prove.FaultSkipIdempotency} {
 			c, err := prove.Run(ctx, tgt, prove.Config{
 				Name: "control-" + fault, Seed: o.seed, Workers: o.workers, Ops: o.controlOps,
-				Customers: o.customers, Fault: fault, WorkerKills: o.workerKills, Progress: progress,
+				Customers: o.customers, Fault: fault, WorkerKills: o.workerKills, LedgerKills: true, Progress: progress,
 			})
 			if err != nil {
 				return nil, err

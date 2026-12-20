@@ -183,19 +183,46 @@ sbom: ## CycloneDX SBOM of the SERVICE image in sbom-<service>.cdx.json (git-ign
 	@mkdir -p bin && docker save $(IMAGE) -o $(IMAGE_TAR)
 	$(TRIVY) --format cyclonedx --output /out/sbom-$(SERVICE).cdx.json
 
-# Proof harness (ADR-008): an in-process ledger behind mTLS on a throwaway
-# Postgres (Docker), the main run, then the negative controls, which must
+# Proof harness (ADR-008): Postgres in a throwaway container, the ledger
+# in-process behind mTLS plus the ledger binary as a separate process (which
+# the harness SIGKILLs and restarts), fault proxies on the client-ledger and
+# ledger-Postgres hops, the main run, then the negative controls, which must
 # each make their invariant fail. Exit 0 only if the main run holds every
 # invariant and every control is caught. The JSON report is git-ignored
 # under bin/.
+#
+# The harness runs in a Go container on the Docker host's own network
+# (--network host), not on this machine (#106). On macOS, Docker Desktop
+# reaches a container's published port through its port forwarder, and under
+# memory pressure that forwarder stalled data and even socket closes for 20 s
+# and more, which showed up as slow calls and orphaned transactions that
+# were the transport's fault, not the ledger's. On the Docker host's network
+# the harness reaches Postgres's published port inside the VM, with no
+# forwarder in between. TESTCONTAINERS_HOST_OVERRIDE=localhost makes
+# testcontainers use that address instead of guessing a gateway from inside
+# a container, and the Docker socket is passed in so it can start Postgres
+# (and Ryuk, its clean-up container). On Linux (CI) the same command runs on
+# the runner's network, so local runs and CI take the same path.
+# PROVE_ON_HOST=1 runs the harness directly on this machine instead (with
+# the Go version go.mod names on PATH: the harness builds ./cmd/ledger).
 PROVE_SEED   ?= 20261220
 PROVE_REPORT ?= bin/prove-report.json
+PROVE_ARGS    = --embedded --seed $(PROVE_SEED) --controls --commit "$$(git rev-parse HEAD)" --report $(PROVE_REPORT)
 
 .PHONY: prove
-prove: ## Proof harness: invariants I1-I6 and the negative controls (Docker)
+prove: ## Proof harness: invariants I1-I6, scenarios 1-5 and 9, and the negative controls (Docker)
 	@mkdir -p $(dir $(PROVE_REPORT))
-	go run ./cmd/prove --embedded --seed $(PROVE_SEED) --controls \
-		--commit "$$(git rev-parse HEAD)" --report $(PROVE_REPORT)
+ifeq ($(PROVE_ON_HOST),1)
+	go run ./cmd/prove $(PROVE_ARGS)
+else
+	docker run --rm --init --network host \
+		-v /var/run/docker.sock:/var/run/docker.sock \
+		-e TESTCONTAINERS_HOST_OVERRIDE=localhost \
+		-e TESTCONTAINERS_DOCKER_SOCKET_OVERRIDE=/var/run/docker.sock \
+		-v "$(CURDIR)":/src -w /src \
+		-v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build \
+		$(GO_IMAGE) go run ./cmd/prove $(PROVE_ARGS)
+endif
 
 # Demo against the running stack: scripts/ledger-demo.sh. grpcurl runs from a
 # pinned image inside the ledger container's network namespace, with a client
