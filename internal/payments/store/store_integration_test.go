@@ -482,6 +482,13 @@ func TestPaymentsSchema(t *testing.T) {
 		}
 
 		// Completed with the final state; a retry gets the stored response.
+		// An internal payment settles only once approved (migration 00002).
+		_, err = st.TransitionPayment(ctx, svc, store.Transition{ID: winner, FromState: store.StateCreated,
+			ToState: store.StateSettled, LedgerTxnID: id(uuid.New())}, nil)
+		wantErr(t, err, store.ErrApprovalNotAllowed)
+		if _, err := st.Approve(ctx, svc, winner, store.Limits{Single: 1000, Daily: 1000, Monthly: 1000}); err != nil {
+			t.Fatal(err)
+		}
 		_, err = st.TransitionPayment(ctx, svc, store.Transition{ID: winner, FromState: store.StateCreated,
 			ToState: store.StateSettled, LedgerTxnID: id(uuid.New())},
 			&store.Finish{KeyRef: ref, Response: store.Response{Code: 0, Body: []byte("stored-response")}})

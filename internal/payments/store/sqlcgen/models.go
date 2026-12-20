@@ -7,6 +7,7 @@ package sqlcgen
 import (
 	"database/sql/driver"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -309,6 +310,22 @@ type PaymentsPayment struct {
 	CreatedActor           string
 	CreatedAt              pgtype.Timestamptz
 	UpdatedAt              pgtype.Timestamptz
+}
+
+type PaymentsPaymentApproval struct {
+	PaymentID             uuid.UUID
+	CustomerID            uuid.UUID
+	Currency              string
+	AmountMinor           int64
+	BusinessDate          time.Time
+	SingleLimitMinor      int64
+	DailyLimitMinor       int64
+	MonthlyLimitMinor     int64
+	DayTotalBeforeMinor   int64
+	MonthTotalBeforeMinor int64
+	Service               string
+	Actor                 string
+	ApprovedAt            pgtype.Timestamptz
 }
 
 type PaymentsPaymentEvent struct {

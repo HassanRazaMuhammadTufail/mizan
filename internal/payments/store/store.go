@@ -68,9 +68,25 @@ var (
 	// ErrDuplicatePayee is returned when the customer has a live payee with
 	// the IBAN.
 	ErrDuplicatePayee = errors.New("store: payee already exists")
+	// ErrAlreadyApproved is returned when another worker approved the
+	// payment first; read the approval with GetApproval.
+	ErrAlreadyApproved = errors.New("store: payment already approved")
 	// ErrInvalid is a CHECK or foreign key violation: a bug in the caller's
 	// validation, never a client-visible detail.
 	ErrInvalid = errors.New("store: invalid row")
+	// ErrSingleLimit is raised by the database when approving a payment
+	// above the single payment limit (MP009).
+	ErrSingleLimit = errors.New("store: single payment limit exceeded")
+	// ErrDailyLimit is raised when the day's approved total would pass the
+	// daily outflow limit (MP010).
+	ErrDailyLimit = errors.New("store: daily outflow limit exceeded")
+	// ErrMonthlyLimit is raised when the month's approved total would pass
+	// the monthly outflow limit (MP011).
+	ErrMonthlyLimit = errors.New("store: monthly outflow limit exceeded")
+	// ErrApprovalNotAllowed is raised by the database (MP012): the payment
+	// is not a created internal or outbound payment, or an internal payment
+	// would settle without an approval.
+	ErrApprovalNotAllowed = errors.New("store: approval not allowed")
 )
 
 // Store reads and writes the payments database as the app role.
@@ -116,6 +132,8 @@ func mapErr(err error) error {
 			return ErrReturnExists
 		case "payees_one_live_per_iban":
 			return ErrDuplicatePayee
+		case "payment_approvals_pkey":
+			return ErrAlreadyApproved
 		}
 	case "23514", "23503", "23502":
 		// The constraint name says which rule; it never carries row data.
@@ -130,6 +148,14 @@ func mapErr(err error) error {
 		return ErrReturnNotAllowed
 	case "MP008":
 		return ErrImmutable
+	case "MP009":
+		return ErrSingleLimit
+	case "MP010":
+		return ErrDailyLimit
+	case "MP011":
+		return ErrMonthlyLimit
+	case "MP012":
+		return ErrApprovalNotAllowed
 	}
 	return err
 }
@@ -150,6 +176,12 @@ type (
 	NewPayment = sqlcgen.InsertPaymentParams
 	// NewPayee is what AddPayee inserts.
 	NewPayee = sqlcgen.InsertPayeeParams
+	// Approval records that a payment passed the debtor's limits.
+	Approval = sqlcgen.PaymentsPaymentApproval
+	// PaymentKind is the database enum of payment kinds.
+	PaymentKind = sqlcgen.PaymentsPaymentKind
+	// PaymentState is the database enum of payment states.
+	PaymentState = sqlcgen.PaymentsPaymentState
 )
 
 // Kinds, states and statuses, re-exported for callers.
@@ -434,6 +466,90 @@ func (s *Store) ListOpenPayments(ctx context.Context, id db.Identity, before tim
 		out, err = q.ListOpenPayments(ctx, sqlcgen.ListOpenPaymentsParams{
 			UpdatedBefore: pgtype.Timestamptz{Time: before, Valid: true}, MaxRows: limit,
 		})
+		return err
+	})
+	return out, err
+}
+
+// KeyForPayment returns the idempotency key a payment was created with,
+// whichever service claimed it, or ErrNotFound.
+func (s *Store) KeyForPayment(ctx context.Context, id db.Identity, paymentID uuid.UUID) (IdempotencyKey, error) {
+	var out IdempotencyKey
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.GetIdempotencyKeyForPayment(ctx, pgtype.UUID{Bytes: paymentID, Valid: true})
+		return err
+	})
+	return out, err
+}
+
+// PageCursor is where a page of ListCustomerPayments starts: after the
+// payment with this creation time and id. The zero value is the first page.
+type PageCursor struct {
+	CreatedAt time.Time
+	ID        uuid.UUID
+}
+
+// ListCustomerPayments returns up to limit payments the customer made, or
+// received into one of accountIDs, newest first, after the cursor.
+func (s *Store) ListCustomerPayments(ctx context.Context, id db.Identity, customerID uuid.UUID, accountIDs []uuid.UUID,
+	after PageCursor, limit int32,
+) ([]Payment, error) {
+	if accountIDs == nil {
+		accountIDs = []uuid.UUID{}
+	}
+	var out []Payment
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.ListCustomerPayments(ctx, sqlcgen.ListCustomerPaymentsParams{
+			CustomerID: pgtype.UUID{Bytes: customerID, Valid: true}, AccountIds: accountIDs,
+			After:           after.ID != uuid.Nil,
+			BeforeCreatedAt: pgtype.Timestamptz{Time: after.CreatedAt, Valid: true},
+			BeforeID:        after.ID, MaxRows: limit,
+		})
+		return err
+	})
+	return out, err
+}
+
+// Limits are the debtor's limits in the payment's currency, in minor units.
+type Limits struct {
+	Single, Daily, Monthly int64
+}
+
+// Approve records that a created internal or outbound payment is within
+// the customer's limits, counting every approved payment of theirs today
+// and this month (Asia/Dubai, database clock) that was not rejected or
+// voided. Approvals of one customer are serialised by the database, so
+// concurrent payments cannot together pass a limit. It returns
+// ErrSingleLimit, ErrDailyLimit or ErrMonthlyLimit, and nothing is
+// written. If the payment is already approved it returns that approval:
+// the decision is never taken twice.
+func (s *Store) Approve(ctx context.Context, id db.Identity, paymentID uuid.UUID, l Limits) (Approval, error) {
+	if a, err := s.GetApproval(ctx, id, paymentID); !errors.Is(err, ErrNotFound) {
+		return a, err
+	}
+	var out Approval
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.InsertApproval(ctx, sqlcgen.InsertApprovalParams{
+			PaymentID: paymentID, SingleLimitMinor: l.Single, DailyLimitMinor: l.Daily, MonthlyLimitMinor: l.Monthly,
+		})
+		return err
+	})
+	if err != nil && !errors.Is(err, ErrNotFound) {
+		// Another worker may have approved it (and even settled it) first;
+		// its insert then counts towards this one's limits or trips the
+		// primary key. Its decision is the answer.
+		if a, gerr := s.GetApproval(ctx, id, paymentID); gerr == nil {
+			return a, nil
+		}
+	}
+	return out, err
+}
+
+// GetApproval returns a payment's approval or ErrNotFound.
+func (s *Store) GetApproval(ctx context.Context, id db.Identity, paymentID uuid.UUID) (Approval, error) {
+	var out Approval
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.GetApproval(ctx, paymentID)
 		return err
 	})
 	return out, err

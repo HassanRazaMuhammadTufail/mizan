@@ -1,0 +1,189 @@
+// Package service is the payments service's gRPC API
+// (proto/mizan/payments/v1, docs/design/payments.md). This version moves
+// money between Mizan customers (CreateInternalTransfer) and reads payments
+// (GetPayment, ListPayments); outbound payments, payees, inbound payments
+// and returns come in later tasks.
+//
+// Every transfer follows ADR-002: the idempotency key and the payment are
+// committed before anything leaves the service; the decision (KYC, customer
+// status, accounts, limits) is recorded as an approval before the ledger is
+// called; the ledger posting uses a key derived from the payment id; and the
+// key is completed or failed in the same transaction as the payment's final
+// state. A crash anywhere is finished by a retry with the same key or by
+// RecoverStale, with exactly one ledger posting.
+//
+// Logs, errors and ledger requests carry ids and reason codes only: never
+// the payer's reference text, an IBAN or a name.
+package service
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"sync/atomic"
+	"time"
+
+	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
+	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
+)
+
+// Store is the part of *store.Store the service uses.
+type Store interface {
+	Begin(ctx context.Context, id db.Identity, c store.Claim, p *store.NewPayment) (store.Begun, error)
+	Reclaim(ctx context.Context, id db.Identity, ref store.KeyRef, staleBefore time.Time) (store.IdempotencyKey, error)
+	KeyForPayment(ctx context.Context, id db.Identity, paymentID uuid.UUID) (store.IdempotencyKey, error)
+	GetPayment(ctx context.Context, id db.Identity, paymentID uuid.UUID) (store.Payment, error)
+	Approve(ctx context.Context, id db.Identity, paymentID uuid.UUID, l store.Limits) (store.Approval, error)
+	GetApproval(ctx context.Context, id db.Identity, paymentID uuid.UUID) (store.Approval, error)
+	TransitionPayment(ctx context.Context, id db.Identity, t store.Transition, f *store.Finish) (store.Payment, error)
+	ListOpenPayments(ctx context.Context, id db.Identity, before time.Time, limit int32) ([]store.Payment, error)
+	ListCustomerPayments(ctx context.Context, id db.Identity, customerID uuid.UUID, accountIDs []uuid.UUID,
+		after store.PageCursor, limit int32) ([]store.Payment, error)
+}
+
+var _ Store = (*store.Store)(nil)
+
+// Ledger is the part of the ledger payments uses; *ledgerclient.Client.
+type Ledger interface {
+	PostTransfer(ctx context.Context, actor string, t ledgerclient.Transfer) (uuid.UUID, error)
+	GetAccount(ctx context.Context, actor string, accountID uuid.UUID) (ledgerclient.Account, error)
+}
+
+var _ Ledger = (*ledgerclient.Client)(nil)
+
+// Customers is the part of the customers service payments uses;
+// *customersclient.Client.
+type Customers interface {
+	KycStatus(ctx context.Context, actor string, customerID uuid.UUID) (*customersv1.GetKycStatusResponse, error)
+	Limits(ctx context.Context, actor string, customerID uuid.UUID) (*customersv1.GetCustomerLimitsResponse, error)
+}
+
+var _ Customers = (*customersclient.Client)(nil)
+
+// Defaults for Deps.
+const (
+	// DefaultLease is how long an attempt holds an idempotency key before a
+	// retry or recovery may take it over.
+	DefaultLease = 30 * time.Second
+	// DefaultCallTimeout bounds the work after the claim. It is detached
+	// from the client's context, so a client that hangs up does not leave
+	// a payment half-way.
+	DefaultCallTimeout = 15 * time.Second
+)
+
+// RecoveryActor is the actor recorded for steps recovery takes.
+const RecoveryActor = "system:payments-recovery"
+
+// Service implements paymentsv1.PaymentServiceServer.
+type Service struct {
+	paymentsv1.UnimplementedPaymentServiceServer
+
+	store       Store
+	ledger      Ledger
+	customers   Customers
+	identity    IdentityFromContext
+	log         *slog.Logger
+	lease       atomic.Int64 // time.Duration
+	callTimeout time.Duration
+	now         func() time.Time
+	newID       func() (uuid.UUID, error)
+}
+
+// Deps are what New needs.
+type Deps struct {
+	Store     Store     // *store.Store over a mizan_payments_app pool
+	Ledger    Ledger    // posts transfers, reads accounts
+	Customers Customers // KYC, status, accounts and limits
+	Identity  IdentityFromContext
+	Logger    *slog.Logger
+	// Lease is DefaultLease if zero.
+	Lease time.Duration
+	// CallTimeout is DefaultCallTimeout if zero.
+	CallTimeout time.Duration
+}
+
+// New returns the payments service.
+func New(d Deps) (*Service, error) {
+	if d.Store == nil || d.Ledger == nil || d.Customers == nil || d.Identity == nil {
+		return nil, errors.New("payments service: store, ledger, customers and identity are required")
+	}
+	if d.Logger == nil {
+		d.Logger = slog.Default()
+	}
+	if d.Lease == 0 {
+		d.Lease = DefaultLease
+	}
+	if d.CallTimeout == 0 {
+		d.CallTimeout = DefaultCallTimeout
+	}
+	s := &Service{store: d.Store, ledger: d.Ledger, customers: d.Customers, identity: d.Identity,
+		log: d.Logger, callTimeout: d.CallTimeout, now: time.Now, newID: uuid.NewV7}
+	s.lease.Store(int64(d.Lease))
+	return s, nil
+}
+
+func (s *Service) staleBefore() time.Time {
+	return s.now().Add(-time.Duration(s.lease.Load()))
+}
+
+// ---------------------------------------------------------------------------
+// Errors. Logged with what failed and ids, never with request data.
+// ---------------------------------------------------------------------------
+
+func errInternal() error {
+	return paymentserr.New(codes.Internal, paymentsv1.ErrorReason_ERROR_REASON_INTERNAL, "internal error")
+}
+
+func (s *Service) internal(ctx context.Context, what string, err error) error {
+	s.log.ErrorContext(ctx, "internal error", "op", what, "error", safeError(err))
+	return errInternal()
+}
+
+// safeError is what is logged of an error: the store's and clients'
+// sentinel texts, or for a status, its code and reason, never its message
+// (another service's message could quote a request).
+func safeError(err error) string {
+	if st, ok := status.FromError(err); ok && st.Code() != codes.OK {
+		return st.Code().String()
+	}
+	if pe, ok := db.AsPgError(err); ok {
+		return "sqlstate " + pe.Code + " " + pe.Constraint
+	}
+	return err.Error()
+}
+
+func errUnavailable(what string) error {
+	return paymentserr.New(codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE,
+		what+" did not answer; retry the same request with the same idempotency key")
+}
+
+func invalid(field, msg string) error {
+	return paymentserr.WithMetadata(codes.InvalidArgument, paymentsv1.ErrorReason_ERROR_REASON_INVALID_REQUEST,
+		field+": "+msg, map[string]string{"field": field})
+}
+
+func errPaymentNotFound() error {
+	return paymentserr.New(codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_PAYMENT_NOT_FOUND, "no such payment")
+}
+
+// transient reports whether a call to another service failed in a way a
+// retry may cure: it did not answer, or answered "try again".
+func transient(err error) bool {
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return true
+	}
+	switch status.Code(err) {
+	case codes.Unavailable, codes.DeadlineExceeded, codes.Canceled, codes.Aborted, codes.ResourceExhausted, codes.Unknown:
+		return true
+	}
+	return false
+}
