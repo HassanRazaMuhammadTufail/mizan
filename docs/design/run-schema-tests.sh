@@ -31,9 +31,9 @@ sleep 1
 docker exec "$C" postgres --version
 cat "$ROOT/deploy/postgres/init/01-databases.sql" "$ROOT/deploy/postgres/init/02-ledger-roles.sql" \
   | docker exec -i "$C" psql -U postgres -v ON_ERROR_STOP=1 -q
-# Up, down, up: the Down must leave nothing behind that stops the Up.
+# Up, down to zero, up: every Down must leave nothing behind that stops the Up.
 goose up >/dev/null
-goose down >/dev/null
+goose reset >/dev/null
 LEFT=$(docker exec "$C" psql -U postgres -d ledger -tAc \
   "SELECT count(*) FROM pg_namespace WHERE nspname = 'ledger'")
 [ "$LEFT" = 0 ] || { echo "goose down left schema ledger behind" >&2; exit 1; }
