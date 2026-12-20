@@ -4,7 +4,8 @@
 GOLANGCI  := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
 GOVULN    := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 GITLEAKS  := go run github.com/zricethezav/gitleaks/v8@v8.30.1
-BUF       := go run github.com/bufbuild/buf/cmd/buf@v1.76.0
+BUF_PKG   := github.com/bufbuild/buf/cmd/buf@v1.76.0
+BUF       := go run $(BUF_PKG)
 BASE      ?= origin/develop
 PROTO     := $(shell find proto -name '*.proto' 2>/dev/null)
 
@@ -24,7 +25,7 @@ GOOSE_LEDGER = PGPASSWORD="$$(cat .secrets/ledger_migrate_password)" \
 
 .PHONY: help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up down \
-        migrate migrate-status ledger-login
+        migrate migrate-status ledger-login ledger-dsn ledger-ready demo
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -71,15 +72,35 @@ secrets: ## Create local secrets for compose (git-ignored)
 	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token openbao_customers_token; do \
 	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
 	done
+	@$(MAKE) --no-print-directory ledger-dsn
 
 certs: ## Create the local CA and service certificates in .certs/ (FORCE=1 to recreate)
 	@scripts/certs.sh
 
-up: secrets certs ## Start the local stack (core profile)
-	docker compose --profile core up -d --wait
+# The ledger reads its whole DSN from one file (DATABASE_URL_FILE), built from
+# the app login's password. The password is hex, so it needs no URL escaping.
+# The host name "postgres" is in the server certificate's names.
+ledger-dsn:
+	@test -f .secrets/ledger_database_url || (umask 077; \
+	  printf 'postgres://mizan_ledger_app_login:%s@postgres:5432/ledger?sslmode=verify-full&sslrootcert=/certs/ca.crt\n' \
+	  "$$(cat .secrets/ledger_app_password)" > .secrets/ledger_database_url && echo "created .secrets/ledger_database_url")
 
-down: ## Stop the local stack, keep data
-	docker compose --profile core down
+# Order matters: the ledger needs the app login's password (ledger-login) and
+# the schema (migrate), and both need Postgres running. So Postgres and OpenBao
+# come up first, then the logins and migrations, then the ledger.
+up: secrets certs ## Start the local stack (core profile): databases, migrations, ledger
+	docker compose --profile core up -d --wait postgres openbao
+	@$(MAKE) --no-print-directory migrate
+	docker compose --profile core up -d --build ledger
+	@$(MAKE) --no-print-directory ledger-ready
+
+ledger-ready: ## Wait until the ledger answers /readyz (no shell in the image for a compose healthcheck)
+	@i=0; until curl -fsS -o /dev/null http://127.0.0.1:$${LEDGER_HTTP_PORT:-8080}/readyz 2>/dev/null; do \
+	  i=$$((i+1)); [ $$i -lt 60 ] || { echo "ledger: not ready after 60s; see docker compose --profile core logs ledger"; exit 1; }; sleep 1; done; \
+	  echo "ledger: ready"
+
+down: ## Stop the local stack, keep data (make down V=1 also deletes the volumes)
+	docker compose --profile core down $(if $(V),-v)
 
 # The logins' passwords (migrate, and the ledger runtime's app login) live in
 # .secrets/, not in the bootstrap SQL, so they are set (or rotated) here
@@ -145,3 +166,16 @@ prove: ## Proof harness: invariants I1-I6 and the negative controls (Docker)
 	@mkdir -p $(dir $(PROVE_REPORT))
 	go run ./cmd/prove --embedded --seed $(PROVE_SEED) --controls \
 		--commit "$$(git rev-parse HEAD)" --report $(PROVE_REPORT)
+
+# Demo against the running stack: scripts/ledger-demo.sh. grpcurl runs from a
+# pinned image inside the ledger container's network namespace, with a client
+# certificate from .certs/ and the contract compiled into bin/ledger.protoset
+# (gRPC reflection stays off).
+.PHONY: ledger-protoset
+ledger-protoset: ## Compile the ledger contract for grpcurl into bin/ledger.protoset
+	@mkdir -p bin
+	@docker run --rm -v "$(CURDIR)":/src -w /src -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build $(GO_IMAGE) \
+	  go run $(BUF_PKG) build --path proto/mizan/ledger/v1/ledger.proto -o bin/ledger.protoset
+
+demo: ledger-protoset ## Ledger demo over mutual TLS: accounts, transfer, hold, settle, two refusals
+	@scripts/ledger-demo.sh
