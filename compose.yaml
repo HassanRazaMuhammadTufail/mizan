@@ -1,9 +1,10 @@
-# Local stack. Services join in the phase that builds them; until then only
-# Postgres runs. Profiles: core (databases, services), obs (tracing and
+# Local stack. Services join in the phase that builds them; until then
+# Postgres and OpenBao run. Profiles: core (databases, services), obs (tracing and
 # metrics, phase 4), ai (AML agent, phase 5), console (phase 6).
 #
-# The Postgres password is read from .secrets/ and the TLS certificates from
-# .certs/; `make secrets` and `make certs` create them and git ignores both. Ports bind to localhost only.
+# The Postgres password and the OpenBao tokens are read from .secrets/ and the
+# TLS certificates from .certs/; `make secrets` and `make certs` create them
+# and git ignores both. Ports bind to localhost only.
 name: mizan
 
 services:
@@ -35,9 +36,37 @@ services:
       timeout: 3s
       retries: 30
 
+  # Keys for signing day seals (ADR-007). Dev mode: in memory and unsealed,
+  # so a restart loses the key and every token. DEV ONLY. The root token and
+  # the ledger's token are read from .secrets/; the entrypoint sets up the
+  # transit key, the narrow ledger-seal policy and the ledger's token, and
+  # the health check passes only once that is done.
+  openbao:
+    profiles: [core]
+    image: openbao/openbao:2.7.4@sha256:6e7c059d654591ae0bc342e9d86d7f8e8c63ecc3353d1b7ea9087da302969908
+    # Root only to read the secrets; the server runs as the openbao user.
+    user: "0:0"
+    entrypoint: ["/usr/bin/dumb-init", "/bin/sh", "/usr/local/share/openbao/entrypoint.sh"]
+    secrets:
+      - openbao_root_token
+      - openbao_ledger_token
+    ports:
+      - "127.0.0.1:8200:8200"
+    volumes:
+      - ./deploy/openbao:/usr/local/share/openbao:ro
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/openbao-ready && wget -q -O /dev/null http://127.0.0.1:8200/v1/sys/health"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
 secrets:
   postgres_password:
     file: ./.secrets/postgres_password
+  openbao_root_token:
+    file: ./.secrets/openbao_root_token
+  openbao_ledger_token:
+    file: ./.secrets/openbao_ledger_token
 
 volumes:
   pgdata:
