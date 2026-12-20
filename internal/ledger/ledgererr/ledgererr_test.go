@@ -80,6 +80,8 @@ func TestFromPg(t *testing.T) {
 		{"credit limit", db.PgError{Code: "23514", Constraint: "credits_within_debits"}, codes.FailedPrecondition, "INSUFFICIENT_FUNDS"},
 		{"closing a non-empty account", db.PgError{Code: "23514", Constraint: "closed_accounts_are_empty"}, codes.FailedPrecondition, "ACCOUNT_NOT_EMPTY"},
 		{"unmasked counterparty", db.PgError{Code: "23514", Constraint: "counterparty_ref_is_masked"}, codes.InvalidArgument, "INVALID_COUNTERPARTY_REF"},
+		{"unknown transaction code", db.PgError{Code: "23503", Constraint: "transactions_code_fkey"}, codes.PermissionDenied, "CODE_NOT_ALLOWED"},
+		{"unknown currency", db.PgError{Code: "23503", Constraint: "accounts_currency_fkey"}, codes.InvalidArgument, "INVALID_REQUEST"},
 		{"other check", db.PgError{Code: "23514", Constraint: "whatever"}, codes.InvalidArgument, "INVALID_REQUEST"},
 		{"idempotency key", db.PgError{Code: "23505", Constraint: "idempotency_per_service"}, codes.AlreadyExists, "IDEMPOTENCY_KEY_REUSED"},
 		{"hold resolved twice", db.PgError{Code: "23505", Constraint: "one_resolution_per_pending"}, codes.FailedPrecondition, "HOLD_NOT_OPEN"},
