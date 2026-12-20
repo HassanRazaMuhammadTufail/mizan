@@ -3,9 +3,19 @@
 version: v2
 modules:
   - path: proto
+deps:
+  - buf.build/googleapis/googleapis
 lint:
   use:
     - STANDARD
+  # The ledger API returns Account, Transaction and AccountChange directly and
+  # shares them across RPCs (docs/design/ledger-api.md), so these two rules
+  # cannot hold for this file.
+  ignore_only:
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - proto/mizan/ledger/v1/ledger.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - proto/mizan/ledger/v1/ledger.proto
 breaking:
   use:
     - FILE
