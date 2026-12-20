@@ -706,36 +706,42 @@ func TestLeaseKilledRepeatedlyUnderLoadLosesNothing(t *testing.T) {
 	a := e.start(t, 25, 100*time.Millisecond, nil)
 	b := e.start(t, 25, 100*time.Millisecond, nil)
 	stop := make(chan struct{})
-	killed := make(chan int, 1)
+	done := make(chan struct{})
+	var kills atomic.Int64
 	go func() {
-		n := 0
-		defer func() { killed <- n }()
+		defer close(done)
 		for {
 			select {
 			case <-stop:
 				return
-			case <-time.After(300 * time.Millisecond):
+			case <-time.After(200 * time.Millisecond):
 			}
 			for _, r := range []*running{a, b} {
 				if r.p.Leading() {
 					if _, err := e.super.Exec(ctx, "SELECT pg_terminate_backend($1)", outbox.BackendPID(r.p)); err == nil {
-						n++
+						kills.Add(1)
 					}
 				}
 			}
 		}
 	}()
-	e.writeConcurrently(t, 50, 8) // 400 events while leaders are being killed
+	// Keep writing in waves until at least three leaders have been killed
+	// mid-load: on a fast machine one burst of writes is published before the
+	// first kill, and a run where no kill lands proves nothing.
+	for round := 0; round < 10 || kills.Load() < 3; round++ {
+		if round == 200 {
+			t.Fatalf("only %d leader kills landed in %d rounds of writes", kills.Load(), round)
+		}
+		e.writeConcurrently(t, 5, 8) // 40 events per round
+		time.Sleep(50 * time.Millisecond)
+	}
 	close(stop)
-	kills := <-killed
+	<-done
 	eventually(t, 60*time.Second, "everything published", func() bool { return e.unpublished(t) == 0 })
 	rows := e.outboxRows(t)
 	got := e.consume(t, len(rows), 10*time.Second)
 	missing, dups := deliveryCheck(rows, got)
-	t.Logf("lease killed %d times: %d events, %d records consumed, missing %d, duplicates %d", kills, len(rows), len(got), len(missing), dups)
-	if kills == 0 {
-		t.Fatal("no leader was killed")
-	}
+	t.Logf("lease killed %d times: %d events, %d records consumed, missing %d, duplicates %d", kills.Load(), len(rows), len(got), len(missing), dups)
 	if len(missing) != 0 {
 		t.Fatalf("missing %d events", len(missing))
 	}
