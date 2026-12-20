@@ -1,0 +1,338 @@
+// Package service is the customers service's gRPC API
+// (proto/mizan/customers/v1, docs/design/customers.md). This is the P2.2
+// skeleton: CreateCustomer and GetCustomer work end to end; the other RPCs
+// return UNIMPLEMENTED until P2.5 to P2.8 build them.
+//
+// Personal data is handled here and in the store only. It is never logged,
+// never put in an error message or audit detail, and leaves the service
+// masked except through RevealCustomerPii (audited). The Emirates ID number
+// is encrypted (envelope) before it reaches the store and indexed with a
+// keyed HMAC (blind index) for duplicate checks.
+package service
+
+import (
+	"context"
+	"crypto/hmac"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/google/uuid"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/envelope"
+)
+
+// Store is the part of *store.Store the service uses.
+type Store interface {
+	IndexVersionsInUse(ctx context.Context, id db.Identity) ([]int32, error)
+	CustomerIDByIdempotencyKey(ctx context.Context, id db.Identity, key string) (uuid.UUID, error)
+	CreateCustomer(ctx context.Context, id db.Identity, p store.NewCustomer, dupIndexes []envelope.Index) (store.Created, error)
+	GetCustomer(ctx context.Context, id db.Identity, customerID uuid.UUID) (store.Customer, error)
+}
+
+var _ Store = (*store.Store)(nil)
+
+// Sealer encrypts and decrypts personal data; *envelope.Cipher implements it.
+type Sealer interface {
+	Seal(ctx context.Context, c envelope.Context, plaintext []byte) ([]byte, error)
+	Open(ctx context.Context, c envelope.Context, env []byte) ([]byte, error)
+}
+
+var _ Sealer = (*envelope.Cipher)(nil)
+
+// emiratesIDContext binds a customer's Emirates ID envelope to its row.
+func emiratesIDContext(customerID uuid.UUID) envelope.Context {
+	return envelope.Context{Table: "customers.customers", Column: "emirates_id_envelope", RecordID: customerID.String()}
+}
+
+// Service implements customersv1.CustomerServiceServer.
+type Service struct {
+	customersv1.UnimplementedCustomerServiceServer
+
+	store    Store
+	sealer   Sealer
+	hasher   envelope.Hasher
+	identity IdentityFromContext
+	log      *slog.Logger
+	now      func() time.Time
+	newID    func() (uuid.UUID, error)
+}
+
+// Deps are what New needs.
+type Deps struct {
+	Store    Store
+	Sealer   Sealer          // encrypts Emirates ID numbers
+	Hasher   envelope.Hasher // computes their blind index
+	Identity IdentityFromContext
+	Logger   *slog.Logger
+}
+
+// New returns the customers service.
+func New(d Deps) (*Service, error) {
+	if d.Store == nil || d.Sealer == nil || d.Hasher == nil || d.Identity == nil {
+		return nil, errors.New("customers service: store, sealer, hasher and identity are required")
+	}
+	if d.Logger == nil {
+		d.Logger = slog.Default()
+	}
+	return &Service{store: d.Store, sealer: d.Sealer, hasher: d.Hasher, identity: d.Identity,
+		log: d.Logger, now: time.Now, newID: uuid.NewV7}, nil
+}
+
+// CreateCustomer implements customersv1.CustomerServiceServer.
+func (s *Service) CreateCustomer(ctx context.Context, req *customersv1.CreateCustomerRequest) (*customersv1.CreateCustomerResponse, error) {
+	id, err := s.identity.Identity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	in, err := validateCreate(req, s.now())
+	if err != nil {
+		return nil, err
+	}
+
+	// A replay is answered before anything is encrypted or written.
+	if resp, done, err := s.replay(ctx, id, req, in.emiratesID); done {
+		return resp, err
+	}
+
+	latest, err := envelope.EmiratesIDIndex(ctx, s.hasher, in.emiratesID)
+	if err != nil {
+		return nil, s.keyError("blind index", err)
+	}
+	// While an index key rotation is being backfilled, the same number may
+	// be indexed under an older version: check every version in use.
+	versions, err := s.store.IndexVersionsInUse(ctx, id)
+	if err != nil {
+		return nil, s.storeError("index versions", err)
+	}
+	dup := []envelope.Index{latest}
+	for _, v := range versions {
+		if int(v) == latest.KeyVersion {
+			continue
+		}
+		ix, err := envelope.EmiratesIDIndexAt(ctx, s.hasher, in.emiratesID, int(v))
+		if err != nil {
+			return nil, s.keyError("blind index", err)
+		}
+		dup = append(dup, ix)
+	}
+
+	hash, err := requestHash(req, latest.MAC)
+	if err != nil {
+		return nil, s.internal("request hash", err)
+	}
+	cid, err := s.newID()
+	if err != nil {
+		return nil, s.internal("generate id", err)
+	}
+	sealed, err := s.sealer.Seal(ctx, emiratesIDContext(cid), []byte(in.emiratesID))
+	if err != nil {
+		return nil, s.keyError("seal", err)
+	}
+
+	created, err := s.store.CreateCustomer(ctx, id, store.NewCustomer{
+		ID:                     cid,
+		FullName:               in.fullName,
+		DateOfBirth:            in.dateOfBirth,
+		Nationality:            in.nationality,
+		Mobile:                 in.mobile,
+		Email:                  in.email,
+		EmiratesIDEnvelope:     sealed,
+		EmiratesIDIndexVersion: int32(latest.KeyVersion), //nolint:gosec // transit key versions are small positive integers
+		EmiratesIDIndexMac:     latest.MAC,
+		CreateIdempotencyKey:   req.GetIdempotencyKey(),
+		CreateRequestHash:      hash,
+	}, dup)
+	switch {
+	case errors.Is(err, store.ErrIdempotencyKeyExists), errors.Is(err, store.ErrDuplicateEmiratesID):
+		// A concurrent request with the same key may have won the race, and
+		// then also holds this number: answer it as a replay if it is one.
+		if resp, done, err := s.replay(ctx, id, req, in.emiratesID); done {
+			return resp, err
+		}
+		if errors.Is(err, store.ErrIdempotencyKeyExists) {
+			return nil, s.internal("idempotency key vanished", err)
+		}
+		return nil, customerserr.New(codes.AlreadyExists, customersv1.ErrorReason_ERROR_REASON_DUPLICATE_EMIRATES_ID,
+			"another customer has this Emirates ID number")
+	case err != nil:
+		return nil, s.storeError("create customer", err)
+	}
+
+	s.log.InfoContext(ctx, "customer created", "customer_id", cid.String(), "caller", id.Service)
+	return &customersv1.CreateCustomerResponse{Customer: &customersv1.Customer{
+		Id:              cid.String(),
+		Status:          customerStatus(string(created.Status)),
+		Tier:            created.Tier,
+		FullNameMasked:  maskName(in.fullName),
+		MobileMasked:    maskMobile(in.mobile),
+		EmailMasked:     maskEmail(in.email),
+		Nationality:     in.nationality,
+		ScreeningStatus: screeningStatus(string(created.ScreeningStatus)),
+		KycState:        customersv1.KycState_KYC_STATE_NOT_SUBMITTED,
+		CreatedAt:       timestamppb.New(created.CreatedAt.Time),
+		UpdatedAt:       timestamppb.New(created.UpdatedAt.Time),
+	}}, nil
+}
+
+// replay looks for a customer the caller already created with this key.
+// done is false when there is none. Otherwise the same request returns that
+// customer, marked replayed, and a different one is IDEMPOTENCY_KEY_REUSED.
+// The stored hash covers the Emirates ID number's blind index under the key
+// version the customer was indexed with, so it is recomputed under that
+// version.
+func (s *Service) replay(ctx context.Context, id db.Identity, req *customersv1.CreateCustomerRequest, emiratesID string) (*customersv1.CreateCustomerResponse, bool, error) {
+	cid, err := s.store.CustomerIDByIdempotencyKey(ctx, id, req.GetIdempotencyKey())
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, false, nil
+	}
+	if err != nil {
+		return nil, true, s.storeError("idempotency lookup", err)
+	}
+	c, err := s.store.GetCustomer(ctx, id, cid)
+	if err != nil {
+		return nil, true, s.storeError("read replayed customer", err)
+	}
+	ix, err := envelope.EmiratesIDIndexAt(ctx, s.hasher, emiratesID, int(c.EmiratesIDIndexVersion))
+	if err != nil {
+		return nil, true, s.keyError("blind index", err)
+	}
+	hash, err := requestHash(req, ix.MAC)
+	if err != nil {
+		return nil, true, s.internal("request hash", err)
+	}
+	if !hmac.Equal(hash, c.CreateRequestHash) {
+		return nil, true, customerserr.New(codes.AlreadyExists, customersv1.ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_REUSED,
+			"idempotency key was used for a different request")
+	}
+	return &customersv1.CreateCustomerResponse{Customer: toCustomer(c), Replayed: true}, true, nil
+}
+
+// GetCustomer implements customersv1.CustomerServiceServer. Personal data
+// comes back masked; this read is not audited (RevealCustomerPii is).
+func (s *Service) GetCustomer(ctx context.Context, req *customersv1.GetCustomerRequest) (*customersv1.GetCustomerResponse, error) {
+	id, err := s.identity.Identity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cid, err := parseID("customer_id", req.GetCustomerId())
+	if err != nil {
+		return nil, err
+	}
+	c, err := s.store.GetCustomer(ctx, id, cid)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, customerNotFound()
+	}
+	if err != nil {
+		return nil, s.storeError("get customer", err)
+	}
+	return &customersv1.GetCustomerResponse{Customer: toCustomer(c)}, nil
+}
+
+func toCustomer(c store.Customer) *customersv1.Customer {
+	return &customersv1.Customer{
+		Id:              c.ID.String(),
+		Status:          customerStatus(string(c.Status)),
+		Tier:            c.Tier,
+		FullNameMasked:  maskName(c.FullName),
+		MobileMasked:    maskMobile(c.Mobile),
+		EmailMasked:     maskEmail(c.Email),
+		Nationality:     c.Nationality,
+		ScreeningStatus: screeningStatus(string(c.ScreeningStatus)),
+		KycState:        kycState(c.KycState),
+		CreatedAt:       timestamppb.New(c.CreatedAt.Time),
+		UpdatedAt:       timestamppb.New(c.UpdatedAt.Time),
+	}
+}
+
+func customerStatus(s string) customersv1.CustomerStatus {
+	switch s {
+	case "pending":
+		return customersv1.CustomerStatus_CUSTOMER_STATUS_PENDING
+	case "active":
+		return customersv1.CustomerStatus_CUSTOMER_STATUS_ACTIVE
+	case "suspended":
+		return customersv1.CustomerStatus_CUSTOMER_STATUS_SUSPENDED
+	case "closed":
+		return customersv1.CustomerStatus_CUSTOMER_STATUS_CLOSED
+	}
+	return customersv1.CustomerStatus_CUSTOMER_STATUS_UNSPECIFIED
+}
+
+func screeningStatus(s string) customersv1.ScreeningStatus {
+	switch s {
+	case "not_screened":
+		return customersv1.ScreeningStatus_SCREENING_STATUS_NOT_SCREENED
+	case "clear":
+		return customersv1.ScreeningStatus_SCREENING_STATUS_CLEAR
+	case "potential_match":
+		return customersv1.ScreeningStatus_SCREENING_STATUS_POTENTIAL_MATCH
+	case "confirmed_match":
+		return customersv1.ScreeningStatus_SCREENING_STATUS_CONFIRMED_MATCH
+	}
+	return customersv1.ScreeningStatus_SCREENING_STATUS_UNSPECIFIED
+}
+
+func kycState(s string) customersv1.KycState {
+	switch s {
+	case "":
+		return customersv1.KycState_KYC_STATE_NOT_SUBMITTED
+	case "pending":
+		return customersv1.KycState_KYC_STATE_PENDING
+	case "verified":
+		return customersv1.KycState_KYC_STATE_VERIFIED
+	case "rejected":
+		return customersv1.KycState_KYC_STATE_REJECTED
+	case "expired":
+		return customersv1.KycState_KYC_STATE_EXPIRED
+	}
+	return customersv1.KycState_KYC_STATE_UNSPECIFIED
+}
+
+// ---------------------------------------------------------------------------
+// Errors. Logged with what failed, never with request data.
+// ---------------------------------------------------------------------------
+
+func customerNotFound() error {
+	return customerserr.New(codes.NotFound, customersv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND, "no such customer")
+}
+
+func errInternal() error {
+	return customerserr.New(codes.Internal, customersv1.ErrorReason_ERROR_REASON_INTERNAL, "internal error")
+}
+
+func (s *Service) internal(what string, err error) error {
+	s.log.Error("internal error", "op", what, "error", err.Error())
+	return errInternal()
+}
+
+// storeError passes on statuses the store already mapped and turns the
+// rest into INTERNAL. Postgres errors are logged by SQLSTATE and constraint
+// only: their messages and details can quote a row.
+func (s *Service) storeError(what string, err error) error {
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	if pe, ok := db.AsPgError(err); ok {
+		s.log.Error("store error", "op", what, "sqlstate", pe.Code, "constraint", pe.Constraint)
+		return errInternal()
+	}
+	return s.internal(what, err)
+}
+
+// keyError is a failure of the key service (OpenBao) or of the envelope.
+func (s *Service) keyError(what string, err error) error {
+	if errors.Is(err, envelope.ErrEmiratesID) {
+		return invalid("emirates_id", envelope.ErrEmiratesID.Error())
+	}
+	s.log.Error("key service error", "op", what, "error", err.Error())
+	return customerserr.New(codes.Unavailable, customersv1.ErrorReason_ERROR_REASON_KEY_SERVICE_UNAVAILABLE,
+		"key service unavailable; retry with the same idempotency key")
+}

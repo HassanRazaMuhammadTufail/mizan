@@ -1,0 +1,97 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/service"
+)
+
+func env(kv map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) { v, ok := kv[k]; return v, ok }
+}
+
+func files(m map[string]string) func(string) ([]byte, error) {
+	return func(p string) ([]byte, error) {
+		if v, ok := m[p]; ok {
+			return []byte(v), nil
+		}
+		return nil, errors.New("no such file")
+	}
+}
+
+var base = map[string]string{ //nolint:gosec // file paths, not credentials
+	"TLS_CERT_FILE": "/c/customers.crt", "TLS_KEY_FILE": "/c/customers.key", "TLS_CA_FILE": "/c/ca.crt",
+	"OPENBAO_ADDR": "https://openbao:8200", "OPENBAO_TOKEN_FILE": "/run/secrets/openbao_customers_token",
+}
+
+var secretFiles = map[string]string{"/run/secrets/openbao_customers_token": "fake-token-for-tests\n"}
+
+func TestConfigDefaults(t *testing.T) {
+	c, err := loadCustomersConfig(env(base), files(secretFiles))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Insecure || c.TLS.Cert != "/c/customers.crt" || c.GRPCAddr != ":9090" || c.Reflection {
+		t.Errorf("config = %+v", c)
+	}
+	if c.Transit.Addr != "https://openbao:8200" || c.Transit.Token != "fake-token-for-tests" || c.Transit.PIIKey != "customers-pii" {
+		t.Errorf("transit = %v", c.Transit)
+	}
+}
+
+func TestConfigNeedsTLSAndOpenBao(t *testing.T) {
+	_, err := loadCustomersConfig(env(map[string]string{}), files(nil))
+	if err == nil {
+		t.Fatal("started without TLS or OpenBao")
+	}
+	for _, name := range []string{"TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_CA_FILE", "OPENBAO_ADDR", "OPENBAO_TOKEN"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error %q does not name %s", err, name)
+		}
+	}
+}
+
+func TestConfigInsecureNeedsNoTLS(t *testing.T) {
+	kv := map[string]string{"GRPC_INSECURE_FOR_TESTS": "true", "OPENBAO_ADDR": "http://openbao:8200", //nolint:gosec // a file path, not a credential
+		"OPENBAO_TOKEN_FILE": "/run/secrets/openbao_customers_token"}
+	c, err := loadCustomersConfig(env(kv), files(secretFiles))
+	if err != nil || !c.Insecure {
+		t.Fatalf("config %+v, err %v", c, err)
+	}
+	opts, id, err := transport(c, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := id.(service.MetadataIdentity); !ok || opts.Policy == nil || opts.Credentials != nil {
+		t.Fatalf("insecure transport: %+v %T", opts, id)
+	}
+}
+
+func TestConfigRejectsBadValues(t *testing.T) {
+	kv := map[string]string{}
+	for k, v := range base {
+		kv[k] = v
+	}
+	kv["GRPC_REFLECTION"] = "maybe"
+	kv["LOG_LEVEL"] = "loud"
+	_, err := loadCustomersConfig(env(kv), files(secretFiles))
+	if err == nil || !strings.Contains(err.Error(), "GRPC_REFLECTION") || !strings.Contains(err.Error(), "LOG_LEVEL") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestConfigErrorNeverPrintsTheToken(t *testing.T) {
+	c, err := loadCustomersConfig(env(base), files(secretFiles))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var b strings.Builder
+	slog.New(slog.NewJSONHandler(&b, nil)).Info("x", "config", c.Transit)
+	if strings.Contains(b.String(), "fake-token-for-tests") {
+		t.Fatalf("token logged: %s", b.String())
+	}
+}

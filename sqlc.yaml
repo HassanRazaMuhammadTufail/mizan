@@ -21,3 +21,24 @@ sql:
           - db_type: date
             nullable: true
             go_type: github.com/jackc/pgx/v5/pgtype.Date
+  - engine: postgresql
+    # The customers migration is the source of truth, as for the ledger.
+    schema: migrations/customers/00001_customers_schema.sql
+    queries: internal/customers/store/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/customers/store/sqlcgen
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.UUID
+          - db_type: date
+            go_type: time.Time
+          - db_type: date
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.Date

@@ -7,6 +7,7 @@ these contracts (gRPC, mutual TLS); none reads another's database.
 | Contract | Design |
 |---|---|
 | `mizan/ledger/v1/ledger.proto` | `docs/design/ledger-api.md` |
+| `mizan/customers/v1/customers.proto` | `docs/design/customers.md` |
 
 Dates use `google.type.Date` and times `google.protobuf.Timestamp`. Google's
 types come from the `buf.build/googleapis/googleapis` dependency pinned in
