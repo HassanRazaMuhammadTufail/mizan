@@ -16,3 +16,6 @@ coverage.*
 
 # Local agent worktrees
 .claude/
+
+# Generated SBOMs (CI uploads them as artifacts)
+sbom-*.cdx.json
