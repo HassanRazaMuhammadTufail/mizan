@@ -1,0 +1,32 @@
+MIZAN - STATEMENT OF ACCOUNT
+============================
+Account        AE07****3456
+Holder         Test Customer
+Account ref    6f1d2c3e-0000-4000-8000-00000000a001
+Currency       AED
+Period         2026-02-01 to 2026-02-28 (business dates, Asia/Dubai)
+
+Opening balance   975.00 AED
+Total debits      138.00 AED  (2)
+Total credits     575.00 AED  (2)
+Closing balance   1,412.00 AED
+
+  Date       Posted (Asia/Dubai) Code        Debit Credit  Balance Description
+ -----------------------------------------------------------------------------
+  2026-02-01 2026-02-01 00:00:00 payment_in        500.00 1,475.00 Transfer from Sara [ref E2E-0002]
+  2026-02-03 2026-02-03 14:15:00 transfer   120.00        1,355.00 Groceries split <with> & friends
+  2026-02-10 2026-02-10 13:00:00 card_auth   18.00        1,337.00 Card capture, Carrefour [ref AUTH-77]
+  2026-02-28 2026-03-01 00:30:00 payment_in         75.00 1,412.00 Refund [ref E2E-0003]
+
+Holds placed in this period (not included in the balances above)
+  Date       Posted (Asia/Dubai) Code      Debit Credit  Description
+ -------------------------------------------------------------------
+  2026-02-01 2026-02-01 09:30:00 card_auth 30.00         Card authorisation, Carrefour [ref AUTH-77]
+  A hold that was settled also appears above as its own entry; a hold that
+  was released or expired moved no money. This list does not say which.
+
+Dates are business dates of the bank's ledger, not the time of the entry.
+Amounts are in AED. Debits reduce and credits increase the balance.
+Schema         mizan.statement/1
+Content hash   sha256:aae9952839a360868ab763cb93788783f793392f30960389851828e02f3eab6f
+(SHA-256 of the machine-readable JSON statement; the same figures, the same hash.)
