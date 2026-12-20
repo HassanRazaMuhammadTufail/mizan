@@ -9,7 +9,7 @@ BASE      ?= develop
 PROTO     := $(shell find proto -name '*.proto' 2>/dev/null)
 
 .PHONY: help check lint test vuln secrets-scan proto-lint proto-breaking \
-        schema-test concurrency-test secrets up down
+        schema-test concurrency-test secrets certs up down
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -52,7 +52,10 @@ secrets: ## Create local secrets for compose (git-ignored)
 	@mkdir -p .secrets && chmod 700 .secrets
 	@test -f .secrets/postgres_password || (openssl rand -hex 24 > .secrets/postgres_password && chmod 600 .secrets/postgres_password && echo "created .secrets/postgres_password")
 
-up: secrets ## Start the local stack (core profile)
+certs: ## Create the local CA and service certificates in .certs/ (FORCE=1 to recreate)
+	@scripts/certs.sh
+
+up: secrets certs ## Start the local stack (core profile)
 	docker compose --profile core up -d --wait
 
 down: ## Stop the local stack, keep data
