@@ -21,9 +21,16 @@ import (
 
 // ServerOptions configures NewGRPCServer.
 type ServerOptions struct {
-	// Credentials secure the transport. Nil serves plaintext; task P1.10
-	// passes mutual-TLS credentials here.
+	// Credentials secure the transport. Nil serves plaintext (tests, and
+	// cmd/ledger with GRPC_INSECURE_FOR_TESTS); production passes
+	// credentials.NewTLS(mtls.ServerConfig(...)).
 	Credentials credentials.TransportCredentials
+	// Policy says which service may call which RPC, and Caller says who is
+	// calling (CertService under mTLS). With a Policy every call, health
+	// and reflection included, is checked before its handler; a nil Policy
+	// checks nothing, which only tests use.
+	Policy Policy
+	Caller CallerFunc
 	// Reflection exposes the gRPC reflection service. Off unless asked for.
 	Reflection bool
 	Logger     *slog.Logger
@@ -45,11 +52,22 @@ func NewGRPCServer(svc ledgerv1.LedgerServiceServer, o ServerOptions) *Server {
 	if creds == nil {
 		creds = insecure.NewCredentials()
 	}
+	// Logging sits outside recovery so it records the INTERNAL a panic
+	// becomes, and outside authorisation so refusals are logged too.
+	unary := []grpc.UnaryServerInterceptor{LoggingInterceptor(o.Logger), RecoveryInterceptor(o.Logger)}
+	var stream []grpc.StreamServerInterceptor
+	if o.Policy != nil {
+		caller := o.Caller
+		if caller == nil {
+			caller = CertService
+		}
+		unary = append(unary, AuthorizeUnary(o.Policy, caller))
+		stream = append(stream, AuthorizeStream(o.Policy, caller))
+	}
 	gs := grpc.NewServer(
 		grpc.Creds(creds),
-		// Logging sits outside recovery so it records the INTERNAL a panic
-		// becomes.
-		grpc.ChainUnaryInterceptor(LoggingInterceptor(o.Logger), RecoveryInterceptor(o.Logger)),
+		grpc.ChainUnaryInterceptor(unary...),
+		grpc.ChainStreamInterceptor(stream...),
 	)
 	ledgerv1.RegisterLedgerServiceServer(gs, svc)
 	hs := health.NewServer()

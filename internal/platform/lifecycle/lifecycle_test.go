@@ -153,3 +153,25 @@ func TestRunShutdownDeadline(t *testing.T) {
 		t.Fatal("run ignored the shutdown deadline")
 	}
 }
+
+func TestRunServesExtraHandlers(t *testing.T) {
+	ln := listener(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		done <- run(ctx, Options{Listener: ln, Handlers: map[string]http.Handler{
+			"/debug/vars": http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) }),
+		}})
+	}()
+	base := "http://" + ln.Addr().String()
+	if code := fetch(t, base+"/debug/vars"); code != http.StatusTeapot {
+		t.Errorf("/debug/vars = %d", code)
+	}
+	if code := fetch(t, base+"/healthz"); code != 200 {
+		t.Errorf("/healthz = %d", code)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+}

@@ -1,60 +1,131 @@
-// Command ledger runs the ledger service: the gRPC API on GRPC_ADDR and the
-// health endpoints on HTTP_ADDR.
+// Command ledger runs the ledger service: the gRPC API on GRPC_ADDR, the
+// background workers (hold expiry, hot-account balance deltas, business-day
+// close and seal signing), and the health endpoints and worker metrics on
+// HTTP_ADDR.
 //
 // Configuration (environment):
 //
 //	MIZAN_SERVICE        this service's name, normally "ledger" (required)
 //	DATABASE_URL(_FILE)  Postgres DSN of a mizan_ledger_app login, sslmode=verify-full (secret)
 //	GRPC_ADDR            gRPC listen address, default :9090
-//	HTTP_ADDR            health endpoints, default :8080
+//	HTTP_ADDR            health endpoints and /debug/vars, default :8080
+//	TLS_CERT_FILE        the ledger's certificate (PEM), required for mutual TLS
+//	TLS_KEY_FILE         its private key (PEM)
+//	TLS_CA_FILE          the CA that every caller's client certificate must chain to
+//	GRPC_INSECURE_FOR_TESTS  "true" serves plaintext and takes the caller's service
+//	                     from the x-mizan-service header. Tests only; default false.
 //	GRPC_REFLECTION      "true" to expose gRPC reflection, default false
+//	DAY_CLOSE_CUTOFF     wall-clock cut-off of the business day in Asia/Dubai, HH:MM, default 24:00
+//	DAY_CLOSE_EVERY      instead of a cut-off, close each day after it has been open
+//	                     this long (e.g. 5m), for demos. Not with DAY_CLOSE_CUTOFF.
+//	OPENBAO_ADDR         if set, day seals are signed through OpenBao transit; see
+//	                     seal.LoadTransitConfig for OPENBAO_TOKEN(_FILE) and the rest
 //	LOG_LEVEL            debug, info, warn or error, default info
-//	SHUTDOWN_TIMEOUT     default 20s
+//	SHUTDOWN_TIMEOUT     default 20s; in-flight worker calls get half of it
 package main
 
 import (
 	"context"
 	"errors"
+	"expvar"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
+	"time"
+	_ "time/tzdata" // Asia/Dubai for the day cut-off, whatever the image ships
 
+	"github.com/jackc/pgx/v5/pgxpool"
+	"google.golang.org/grpc/credentials"
+
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/seal"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/service"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/store"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/worker"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
 )
+
+// metricsName is the expvar name the worker metrics are published under.
+const metricsName = "ledger_workers"
 
 // ledgerConfig is what the ledger needs beyond config.Service.
 type ledgerConfig struct {
 	GRPCAddr   string
 	Reflection bool
 	LogLevel   slog.Level
+
+	// Insecure serves plaintext with header identities. TLS is unset then.
+	Insecure bool
+	TLS      mtls.Files
+
+	DayClose     worker.Schedule
+	DayCloseDesc string // for the start-up log
+
+	// Transit is set when OPENBAO_ADDR is: day seals are then signed.
+	Transit *seal.TransitConfig
 }
 
 func loadLedgerConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (ledgerConfig, error) {
 	l := config.NewLoader(lookup, readFile)
 	c := ledgerConfig{GRPCAddr: l.Optional("GRPC_ADDR", ":9090")}
-	if err := l.Err(); err != nil {
-		return c, err
-	}
 	var problems []error
-	refl, err := strconv.ParseBool(l.Optional("GRPC_REFLECTION", "false"))
-	if err != nil {
-		problems = append(problems, errors.New("GRPC_REFLECTION (want true or false)"))
+	boolean := func(name string) bool {
+		v, err := strconv.ParseBool(l.Optional(name, "false"))
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%s (want true or false)", name))
+		}
+		return v
 	}
-	c.Reflection = refl
+	c.Reflection = boolean("GRPC_REFLECTION")
+	c.Insecure = boolean("GRPC_INSECURE_FOR_TESTS")
+	if !c.Insecure {
+		c.TLS = mtls.LoadFiles(l)
+	}
 	if err := c.LogLevel.UnmarshalText([]byte(l.Optional("LOG_LEVEL", "info"))); err != nil {
 		problems = append(problems, errors.New("LOG_LEVEL (want debug, info, warn or error)"))
 	}
-	if len(problems) > 0 {
-		return c, fmt.Errorf("config: invalid: %w", errors.Join(problems...))
+
+	every := l.Duration("DAY_CLOSE_EVERY", 0)
+	cutoff, cutoffSet := lookup("DAY_CLOSE_CUTOFF")
+	switch {
+	case every > 0 && cutoffSet && cutoff != "":
+		problems = append(problems, errors.New("DAY_CLOSE_CUTOFF and DAY_CLOSE_EVERY are both set; set one"))
+	case every > 0:
+		c.DayClose, c.DayCloseDesc = worker.Every(every), "every "+every.String()
+	default:
+		cutoff = l.Optional("DAY_CLOSE_CUTOFF", "24:00")
+		dubai, err := worker.Dubai()
+		if err != nil {
+			problems = append(problems, fmt.Errorf("time zone Asia/Dubai: %w", err))
+			break
+		}
+		s, err := worker.ParseCutoff(cutoff, dubai)
+		if err != nil {
+			problems = append(problems, errors.New("DAY_CLOSE_CUTOFF (want HH:MM from 00:01 to 24:00)"))
+			break
+		}
+		c.DayClose, c.DayCloseDesc = s, "at "+cutoff+" Asia/Dubai"
 	}
-	return c, nil
+
+	if addr, ok := lookup("OPENBAO_ADDR"); ok && addr != "" {
+		tc := seal.LoadTransitConfig(l)
+		c.Transit = &tc
+	}
+
+	var errs []error
+	if err := l.Err(); err != nil {
+		errs = append(errs, err) // already says "config: missing/invalid"
+	}
+	if len(problems) > 0 {
+		errs = append(errs, fmt.Errorf("config: invalid: %w", errors.Join(problems...)))
+	}
+	return c, errors.Join(errs...)
 }
 
 func main() {
@@ -76,25 +147,48 @@ func run(ctx context.Context) error {
 	log := logging.New(os.Stdout, cfg.Name, lc.LogLevel)
 	slog.SetDefault(log)
 
+	opts, identity, err := transport(lc, log)
+	if err != nil {
+		return err
+	}
+
 	pool, err := db.Open(ctx, db.Config{DSN: cfg.DatabaseURL})
 	if err != nil {
 		return err
 	}
 
-	svc := service.New(store.New(pool), service.MetadataIdentity{}, log)
-	srv := service.NewGRPCServer(svc, service.ServerOptions{Reflection: lc.Reflection, Logger: log})
+	svc := service.New(store.New(pool), identity, log)
+	opts.Reflection, opts.Logger = lc.Reflection, log
+	srv := service.NewGRPCServer(svc, opts)
+
+	runner, err := workers(pool, lc, cfg.ShutdownTimeout, log)
+	if err != nil {
+		pool.Close()
+		return err
+	}
 
 	return lifecycle.Run(ctx, lifecycle.Options{
 		Addr:            cfg.HTTPAddr,
 		ShutdownTimeout: cfg.ShutdownTimeout,
 		Logger:          log,
 		Checks:          []lifecycle.Check{{Name: "postgres", Fn: pool.Ping}},
+		Handlers:        map[string]http.Handler{"/debug/vars": expvar.Handler()},
 		Serve: func(ctx context.Context) error {
 			ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", lc.GRPCAddr)
 			if err != nil {
 				return err
 			}
-			log.Info("grpc listening", "addr", ln.Addr().String(), "reflection", lc.Reflection)
+			log.Info("grpc listening", "addr", ln.Addr().String(), "reflection", lc.Reflection, "mtls", !lc.Insecure)
+
+			// The workers stop with the server, whichever ends first.
+			wctx, stopWorkers := context.WithCancel(ctx)
+			defer stopWorkers()
+			workersDone := make(chan struct{})
+			go func() {
+				defer close(workersDone)
+				_ = runner.Run(wctx)
+			}()
+
 			stopped := make(chan struct{})
 			go func() {
 				defer close(stopped)
@@ -104,6 +198,8 @@ func run(ctx context.Context) error {
 				srv.Stop(sctx)
 			}()
 			err = srv.Serve(ln)
+			stopWorkers()
+			<-workersDone
 			if ctx.Err() != nil {
 				<-stopped
 				return nil
@@ -114,4 +210,59 @@ func run(ctx context.Context) error {
 			func(context.Context) error { pool.Close(); return nil },
 		},
 	})
+}
+
+// transport picks the gRPC transport, identity source and authorisation:
+// mutual TLS with the certificate's name by default; plaintext with header
+// identities only when GRPC_INSECURE_FOR_TESTS=true. The per-RPC policy
+// applies either way.
+func transport(lc ledgerConfig, log *slog.Logger) (service.ServerOptions, service.IdentityFromContext, error) {
+	opts := service.ServerOptions{Policy: service.LedgerPolicy()}
+	if lc.Insecure {
+		log.Warn("GRPC_INSECURE_FOR_TESTS=true: gRPC is PLAINTEXT and the caller's service is taken from the " +
+			"x-mizan-service header, so anyone who can reach the port can claim to be any service. Tests only; never deploy this.")
+		opts.Caller = service.MetadataService
+		return opts, service.MetadataIdentity{}, nil
+	}
+	tcfg, err := mtls.ServerConfig(lc.TLS)
+	if err != nil {
+		return opts, nil, err
+	}
+	log.Info("mutual TLS", "cert", lc.TLS.Cert, "ca", lc.TLS.CA)
+	opts.Credentials = credentials.NewTLS(tcfg)
+	opts.Caller = service.CertService
+	return opts, service.CertIdentity{}, nil
+}
+
+// workers builds the background job runner as internal/ledger/worker
+// describes it: hold expiry, balance deltas and the day close, with the
+// seal signer when OpenBao is configured. In-flight calls get half the
+// shutdown timeout, so the workers finish (or roll back) before the process
+// deadline.
+func workers(pool *pgxpool.Pool, lc ledgerConfig, shutdown time.Duration, log *slog.Logger) (*worker.Runner, error) {
+	// A nil *seal.Sealer in the interface would not be nil: keep it untyped.
+	var sealer worker.SealSigner
+	if lc.Transit != nil {
+		tr, err := seal.NewTransit(*lc.Transit)
+		if err != nil {
+			return nil, err
+		}
+		s, err := seal.NewSealer(tr, tr.Key(), log)
+		if err != nil {
+			return nil, err
+		}
+		sealer = s
+		log.Info("day seals are signed", "openbao", lc.Transit.Addr, "key", tr.Key())
+	} else {
+		log.Warn("OPENBAO_ADDR not set: day seals are not signed")
+	}
+	dayClose, err := worker.NewCloseBusinessDay(lc.DayClose, 0, sealer)
+	if err != nil {
+		return nil, err
+	}
+	metrics := worker.NewMetrics()
+	metrics.Publish(metricsName)
+	log.Info("workers", "day_close", lc.DayCloseDesc, "grace", (shutdown / 2).String(), "metrics", "/debug/vars "+metricsName)
+	return worker.NewRunner(pool, worker.Options{Logger: log, Metrics: metrics, Grace: shutdown / 2},
+		worker.ExpireHolds{}, worker.ApplyBalanceDeltas{}, dayClose)
 }
