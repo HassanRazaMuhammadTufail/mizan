@@ -25,7 +25,7 @@ type mapping struct {
 }
 
 // byErrcode maps the ledger's own SQLSTATEs (ML001 to ML017), raised by the
-// triggers and functions in docs/design/ledger-schema.sql.
+// triggers and functions in migrations/ledger/00001_ledger_schema_v2.sql.
 var byErrcode = map[string]mapping{
 	"ML001": {codes.InvalidArgument, ledgerv1.ErrorReason_ERROR_REASON_UNBALANCED},              // debits differ from credits in a currency
 	"ML002": {codes.InvalidArgument, ledgerv1.ErrorReason_ERROR_REASON_UNBALANCED},              // fewer than two entries

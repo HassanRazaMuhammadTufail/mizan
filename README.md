@@ -84,7 +84,8 @@ every event is delivered ([ADR-008](docs/adr/008-proof-harness.md)).
 | Item | State |
 |---|---|
 | Decision records (8) | **written**; ADR-006 accepted, the others proposed and under review |
-| Ledger schema v2, from 24 written requirements | **written and tested in Postgres 17**: 94 rule checks, a negative control, a 20,000-request concurrency test ([design](docs/design/ledger-schema.md)); waiting for approval |
+| Ledger schema v2, from 24 written requirements | **approved and built as the first migration** ([`migrations/ledger`](migrations/ledger)), applied as the owner role, never a superuser; CI runs 94 rule checks, a 20,000-request concurrency test and up-down-up on it ([design](docs/design/ledger-schema.md)) |
+| Ledger gRPC contract v1, with every ledger rule mapped to a gRPC error | **built** ([proto](proto/mizan/ledger/v1/ledger.proto), [design](docs/design/ledger-api.md)); no service implements it yet |
 | Threat model and security baseline | **written** ([ADR-007](docs/adr/007-security-baseline.md)), design |
 | Proof harness design | **written** ([ADR-008](docs/adr/008-proof-harness.md)), nothing built |
 | Repo foundations: one Go module, CI (golangci-lint with gosec, race-detector tests, govulncheck, gitleaks, the schema tests), actions and images pinned by digest, compose with Postgres, a log masker | **built**; contract and migration folders set up, empty until phase 1 |

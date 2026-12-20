@@ -13,7 +13,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
 
-const schemaPath = "../../../docs/design/ledger-schema.sql"
+const schemaPath = "../../../migrations/ledger/00001_ledger_schema_v2.sql"
 
 // schemaCodes lists every ML error code the schema raises.
 func schemaCodes(t *testing.T) []string {
