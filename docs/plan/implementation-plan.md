@@ -75,7 +75,7 @@ prints the invariant report.
     - Distroless, non-root, pinned base; Trivy in CI; SBOM
 12. **Proof harness v1** (L)
     - `cmd/prove`: its own record of what it sent, concurrent transfers, retries, holds
-    - Invariants I1 to I5 from ADR-008, JSON report, negative control in CI
+    - Invariants I1 to I6 from ADR-008 (I1 to I5 in the first draft of this plan; ADR-008's numbering wins), JSON report, negative controls in CI
 13. **Phase 1 docs and gate** (S)
     - README status, runbook for the ledger, pages updated
 
