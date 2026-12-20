@@ -33,6 +33,9 @@ type Options struct {
 	CheckTimeout    time.Duration // per readiness check, default 2s
 	Logger          *slog.Logger  // default slog.Default()
 	Checks          []Check
+	// Handlers are extra paths served next to the health endpoints, for
+	// example "/debug/vars": expvar.Handler(). Optional.
+	Handlers map[string]http.Handler
 
 	// Serve is the service's own work (a gRPC server, a relay loop). It
 	// should return when ctx is cancelled. Optional.
@@ -69,8 +72,17 @@ func run(ctx context.Context, o Options) error {
 			return err
 		}
 	}
+	handler := Handler(o.Checks, o.CheckTimeout)
+	if len(o.Handlers) > 0 {
+		mux := http.NewServeMux()
+		mux.Handle("/", handler)
+		for path, h := range o.Handlers {
+			mux.Handle(path, h)
+		}
+		handler = mux
+	}
 	srv := &http.Server{
-		Handler:           Handler(o.Checks, o.CheckTimeout),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second, // gosec G112: slowloris
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

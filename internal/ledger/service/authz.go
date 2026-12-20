@@ -1,0 +1,149 @@
+package service
+
+import (
+	"context"
+	"slices"
+
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
+	"google.golang.org/grpc/status"
+
+	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/ledgererr"
+)
+
+// AnyService in a Policy row allows every caller whose service the
+// CallerFunc establishes, that is, under mTLS, every client with a
+// certificate from the CA.
+const AnyService = "*"
+
+// ReasonRPCNotAllowed is the ErrorInfo reason of a call refused by the
+// Policy. It is not (yet) an ErrorReason enum value: the proto is unchanged.
+const ReasonRPCNotAllowed = "RPC_NOT_ALLOWED"
+
+// Policy maps a full gRPC method name ("/package.Service/Method") to the
+// services that may call it. It is deny by default: a method with no row,
+// and a service not in a method's row, are refused with PERMISSION_DENIED.
+type Policy map[string][]string
+
+// Allows reports whether service may call method.
+func (p Policy) Allows(method, service string) bool {
+	row, ok := p[method]
+	if !ok {
+		return false
+	}
+	return slices.Contains(row, AnyService) || slices.Contains(row, service)
+}
+
+// LedgerPolicy is which service may call which RPC of the ledger (ADR-007,
+// "Who may do what"). It is the first line; the second is the database,
+// which allows each service only its own transaction codes
+// (ledger.txn_codes.allowed_services), so payments may call Post but cannot
+// post profit_accrual. Note: the certificate is named "products"
+// (scripts/certs.sh) while txn_codes allows profit_accrual to "product"
+// (ADR-007); until one of them changes, the database refuses products'
+// postings.
+//
+//	RPC                    payments customers products aml prove
+//	OpenAccount                -        x        x      -    x
+//	GetAccount                 x        x        x      x    x
+//	ListEntries                x        -        x      x    x
+//	Post                       x        -        x      -    x
+//	CreateHold                 x        -        -      -    x
+//	SettleHold                 x        -        -      -    x
+//	VoidHold                   x        -        -      -    x
+//	Reverse                    x        -        -      -    x
+//	RequestAccountChange       -        x        -      -    x
+//	ApproveAccountChange       -        x        -      -    x
+//	grpc.health.v1.Health/*    any client with a verified certificate
+//	gRPC reflection            the same (registered only with GRPC_REFLECTION=true)
+//
+// prove is the test harness and may call everything. Any other name (ledger,
+// simulators, a certificate for "intruder") gets nothing. Settlement and
+// suspense accounts are opened by the products (bank set-up) identity or
+// prove; payments opens no accounts. Adding an RPC means adding a row:
+// TestPolicyCoversEveryRPC fails until it is there.
+func LedgerPolicy() Policy {
+	const (
+		payments  = "payments"
+		customers = "customers"
+		products  = "products"
+		aml       = "aml"
+		prove     = "prove"
+	)
+	return Policy{
+		ledgerv1.LedgerService_OpenAccount_FullMethodName:          {customers, products, prove},
+		ledgerv1.LedgerService_GetAccount_FullMethodName:           {payments, customers, products, aml, prove},
+		ledgerv1.LedgerService_ListEntries_FullMethodName:          {payments, products, aml, prove},
+		ledgerv1.LedgerService_Post_FullMethodName:                 {payments, products, prove},
+		ledgerv1.LedgerService_CreateHold_FullMethodName:           {payments, prove},
+		ledgerv1.LedgerService_SettleHold_FullMethodName:           {payments, prove},
+		ledgerv1.LedgerService_VoidHold_FullMethodName:             {payments, prove},
+		ledgerv1.LedgerService_Reverse_FullMethodName:              {payments, prove},
+		ledgerv1.LedgerService_RequestAccountChange_FullMethodName: {customers, prove},
+		ledgerv1.LedgerService_ApproveAccountChange_FullMethodName: {customers, prove},
+
+		healthpb.Health_Check_FullMethodName: {AnyService},
+		healthpb.Health_List_FullMethodName:  {AnyService},
+		healthpb.Health_Watch_FullMethodName: {AnyService},
+
+		reflectionv1.ServerReflection_ServerReflectionInfo_FullMethodName: {AnyService},
+		"/grpc.reflection.v1alpha.ServerReflection/ServerReflectionInfo":  {AnyService},
+	}
+}
+
+// CallerFunc returns the calling service's name, or an UNAUTHENTICATED
+// error. CertService (mTLS) and MetadataService (tests) are the two.
+type CallerFunc func(ctx context.Context) (string, error)
+
+// AuthorizeUnary refuses a unary call the policy does not allow, before the
+// handler runs.
+func AuthorizeUnary(p Policy, caller CallerFunc) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		if err := authorize(ctx, p, caller, info.FullMethod); err != nil {
+			return nil, err
+		}
+		return handler(ctx, req)
+	}
+}
+
+// AuthorizeStream is AuthorizeUnary for streaming calls (health Watch,
+// reflection).
+func AuthorizeStream(p Policy, caller CallerFunc) grpc.StreamServerInterceptor {
+	return func(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		if err := authorize(ss.Context(), p, caller, info.FullMethod); err != nil {
+			return err
+		}
+		return handler(srv, ss)
+	}
+}
+
+func authorize(ctx context.Context, p Policy, caller CallerFunc, method string) error {
+	svc, err := caller(ctx)
+	if err != nil {
+		return err
+	}
+	if p.Allows(method, svc) {
+		return nil
+	}
+	return permissionDenied(svc, method)
+}
+
+// permissionDenied is PERMISSION_DENIED with an ErrorInfo in the ledger's
+// domain, naming the service and method so the caller's operator can see
+// which row of the policy is missing.
+func permissionDenied(svc, method string) error {
+	st := status.New(codes.PermissionDenied, "service "+svc+" may not call "+method)
+	withInfo, err := st.WithDetails(&errdetails.ErrorInfo{
+		Reason:   ReasonRPCNotAllowed,
+		Domain:   ledgererr.Domain,
+		Metadata: map[string]string{"service": svc, "method": method},
+	})
+	if err != nil {
+		return st.Err()
+	}
+	return withInfo.Err()
+}
