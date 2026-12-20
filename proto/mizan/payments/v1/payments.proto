@@ -1,0 +1,261 @@
+// The payments service's gRPC contract, version 1 (docs/design/payments.md).
+//
+// Only other Mizan services call it, over mutual TLS; Kong never exposes it.
+// The calling service comes from the client certificate and the person or
+// job from the `x-mizan-actor` metadata header (`customer:<id>`,
+// `user:<id>` or `system:<job>`). A customer-facing caller (`api`) also sends
+// `x-mizan-client-id`, the API client Kong authenticated, which scopes
+// idempotency keys. None of these is ever a request field.
+//
+// Amounts are integers in minor units (fils for AED) with an ISO 4217
+// currency, as in the ledger.
+//
+// Errors are gRPC statuses with a google.rpc.ErrorInfo whose domain is
+// `payments.mizan` and whose reason is one of the ErrorReason values below
+// without the prefix. Branch on the reason, never on the message text.
+// Messages and metadata never contain IBANs, names or reference text.
+syntax = "proto3";
+
+package mizan.payments.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1;paymentsv1";
+
+// PaymentService owns payments: internal transfers now; outbound payments,
+// inbound payments and returns, payees and fraud rules in later versions of
+// this file (added RPCs, never changed ones):
+//
+//   - P3.5 CreateOutboundPayment (to a saved payee, over the rail)
+//   - P3.6 inbound pacs.008 and pacs.004 come from the rail adapter, not from
+//     clients; they appear here only as payments of kind INBOUND and RETURN
+//   - P3.7 AddPayee, ListPayees, DeletePayee
+//   - P3.8 fraud rules refuse with their own ErrorReason values
+//
+// Every money-moving RPC is idempotent per (calling service, API client,
+// idempotency_key): the same request with the same key returns the first
+// answer, success or refusal, with replayed = true on success; the same key
+// with a different request is refused (IDEMPOTENCY_KEY_REUSED).
+service PaymentService {
+  // CreateInternalTransfer moves money from a customer's account to another
+  // Mizan customer's account at once and free of charge. The debtor must
+  // have verified KYC, be ACTIVE, own the debtor account, and stay within
+  // their single-payment, daily and monthly limits. A refusal records the
+  // payment as REJECTED and returns an error whose ErrorInfo metadata names
+  // the payment (`payment_id`); retrying with the same key returns the same
+  // refusal.
+  rpc CreateInternalTransfer(CreateInternalTransferRequest) returns (CreateInternalTransferResponse);
+
+  // GetPayment returns one payment. A customer caller sees only payments
+  // they made or received; anything else is PAYMENT_NOT_FOUND.
+  rpc GetPayment(GetPaymentRequest) returns (GetPaymentResponse);
+
+  // ListPayments lists the payments a customer made or received, newest
+  // first, one page at a time.
+  rpc ListPayments(ListPaymentsRequest) returns (ListPaymentsResponse);
+}
+
+// ---------------------------------------------------------------------------
+// Enums. Each mirrors a database enum; zero is always UNSPECIFIED.
+// ---------------------------------------------------------------------------
+
+// PaymentKind is what kind of money movement a payment is.
+enum PaymentKind {
+  PAYMENT_KIND_UNSPECIFIED = 0;
+  // Customer to customer inside Mizan: one ledger posting.
+  PAYMENT_KIND_INTERNAL = 1;
+  // To another bank over the rail (P3.5).
+  PAYMENT_KIND_OUTBOUND = 2;
+  // From another bank (P3.6).
+  PAYMENT_KIND_INBOUND = 3;
+  // A pacs.004 return of a settled outbound or inbound payment (P3.6).
+  PAYMENT_KIND_RETURN = 4;
+}
+
+// PaymentState is where a payment is. An INTERNAL payment goes from CREATED
+// to SETTLED or REJECTED; the others are for outbound payments (P3.5).
+enum PaymentState {
+  PAYMENT_STATE_UNSPECIFIED = 0;
+  // Accepted; not yet settled or refused.
+  PAYMENT_STATE_CREATED = 1;
+  // Outbound: money held in the ledger.
+  PAYMENT_STATE_HELD = 2;
+  // Outbound: the rail accepted it.
+  PAYMENT_STATE_SENT = 3;
+  // Outbound: the rail's answer was lost; the hold is kept until it is known.
+  PAYMENT_STATE_UNKNOWN = 4;
+  // Money moved. Final for INTERNAL.
+  PAYMENT_STATE_SETTLED = 5;
+  // Refused before any money moved; see reject_reason. Final.
+  PAYMENT_STATE_REJECTED = 6;
+  // Outbound: the hold was released. Final.
+  PAYMENT_STATE_VOIDED = 7;
+  // Returned by a settled RETURN payment. Final.
+  PAYMENT_STATE_RETURNED = 8;
+}
+
+// ErrorReason is the `reason` in the google.rpc.ErrorInfo of every error the
+// payments service returns, with domain `payments.mizan`. The gRPC code is
+// shown for each value. Refusals of a payment (KYC, customer status,
+// accounts, limits, funds) carry `payment_id` in the ErrorInfo metadata.
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  // INVALID_ARGUMENT. A field is missing, malformed or out of range. The
+  // ErrorInfo metadata names the field; the value is never echoed.
+  ERROR_REASON_INVALID_REQUEST = 1;
+  // UNAUTHENTICATED. The caller's service, actor or API client is missing or
+  // malformed.
+  ERROR_REASON_IDENTITY_MISSING = 2;
+  // PERMISSION_DENIED. The calling service may not call this RPC.
+  ERROR_REASON_RPC_NOT_ALLOWED = 3;
+  // PERMISSION_DENIED. The actor is a customer other than the one the
+  // request names.
+  ERROR_REASON_CUSTOMER_MISMATCH = 4;
+  // INVALID_ARGUMENT. The idempotency key was used before for a different
+  // request (or another operation). Use a new key.
+  ERROR_REASON_IDEMPOTENCY_KEY_REUSED = 5;
+  // ABORTED. Another attempt with this key is still running. Retry the same
+  // request later; it returns that attempt's answer.
+  ERROR_REASON_IDEMPOTENCY_KEY_IN_PROGRESS = 6;
+  // NOT_FOUND. No such payment, or not one the caller may see.
+  ERROR_REASON_PAYMENT_NOT_FOUND = 7;
+  // NOT_FOUND. The customers service has no such customer.
+  ERROR_REASON_CUSTOMER_NOT_FOUND = 8;
+  // FAILED_PRECONDITION. The debtor's KYC is not verified (never submitted,
+  // pending, rejected or expired).
+  ERROR_REASON_KYC_NOT_VERIFIED = 9;
+  // FAILED_PRECONDITION. The debtor is suspended (sanctions review or KYC
+  // expired) or not yet active.
+  ERROR_REASON_CUSTOMER_SUSPENDED = 10;
+  // FAILED_PRECONDITION. The debtor is no longer a customer.
+  ERROR_REASON_CUSTOMER_CLOSED = 11;
+  // NOT_FOUND. The debtor account is not the debtor's, or the creditor
+  // account is not a Mizan customer account. Metadata `account` is
+  // `debtor` or `creditor`.
+  ERROR_REASON_ACCOUNT_NOT_FOUND = 12;
+  // FAILED_PRECONDITION. The ledger refused the movement because an account
+  // is frozen, debit-blocked or closed.
+  ERROR_REASON_ACCOUNT_NOT_ACTIVE = 13;
+  // INVALID_ARGUMENT. The currency is not the accounts' currency.
+  ERROR_REASON_CURRENCY_MISMATCH = 14;
+  // FAILED_PRECONDITION. The payment would exceed one of the debtor's limits.
+  // Metadata `limit` is `single_payment`, `daily_outflow` or
+  // `monthly_outflow`.
+  ERROR_REASON_LIMIT_EXCEEDED = 15;
+  // FAILED_PRECONDITION. The ledger refused the debit: not enough available
+  // balance, counting holds.
+  ERROR_REASON_INSUFFICIENT_FUNDS = 16;
+  // UNAVAILABLE. The customers service or the ledger did not answer. Nothing
+  // was decided that cannot be finished: retry the same request with the
+  // same key (after IDEMPOTENCY_KEY_IN_PROGRESS clears).
+  ERROR_REASON_DEPENDENCY_UNAVAILABLE = 17;
+  // INTERNAL. Not caused by the caller; do not retry blindly.
+  ERROR_REASON_INTERNAL = 18;
+  // INVALID_ARGUMENT. The creditor IBAN is not a Mizan IBAN. Payments to
+  // other banks are outbound payments (P3.5).
+  ERROR_REASON_NOT_A_MIZAN_IBAN = 19;
+  // UNIMPLEMENTED. Naming the creditor by IBAN needs an IBAN lookup in the
+  // customers service that does not exist yet; name the creditor account.
+  ERROR_REASON_CREDITOR_IBAN_NOT_SUPPORTED = 20;
+  // Values from 21 are for later RPCs: outbound payments, payees
+  // (PAYEE_NOT_FOUND, PAYEE_NOT_SCREENED), returns and fraud rules.
+}
+
+// ---------------------------------------------------------------------------
+// Shared messages
+// ---------------------------------------------------------------------------
+
+// Payment is one money movement. Counterparty details are masked; full
+// IBANs and names never leave the service.
+message Payment {
+  // Payment id (UUIDv7, assigned by the service).
+  string id = 1;
+  PaymentKind kind = 2;
+  PaymentState state = 3;
+  // Amount in minor units (fils for AED).
+  int64 amount_minor = 4;
+  // ISO 4217 code.
+  string currency = 5;
+  // The Mizan customer: the payer for INTERNAL and OUTBOUND, the payee for
+  // INBOUND.
+  string customer_id = 6;
+  // The ledger account debited, if it is a Mizan account.
+  string debtor_account_id = 7;
+  // The ledger account credited, if it is a Mizan account.
+  string creditor_account_id = 8;
+  // The payer's reference text, as given.
+  string reference = 9;
+  // The ledger posting (or, for OUTBOUND, the hold's settlement), once
+  // SETTLED.
+  string ledger_transaction_id = 10;
+  // For REJECTED (and VOIDED): a reason code such as "insufficient_funds"
+  // or "limit_exceeded_daily". Never free text.
+  string reject_reason = 11;
+  google.protobuf.Timestamp created_at = 12;
+  google.protobuf.Timestamp updated_at = 13;
+  // Field numbers 14 to 29 are left for outbound and inbound details:
+  // payee id, masked counterparty IBAN and name, BIC, UETR, end-to-end id,
+  // rail status, the ledger hold and void ids, and a return's original
+  // payment and reason code.
+}
+
+// ---------------------------------------------------------------------------
+// Requests and responses
+// ---------------------------------------------------------------------------
+
+message CreateInternalTransferRequest {
+  // The caller's key for this request: 1 to 128 of A-Z a-z 0-9 _ . : -
+  string idempotency_key = 1;
+  // The paying customer. A customer actor may only name themselves.
+  string customer_id = 2;
+  // The paying customer's ledger account.
+  string debtor_account_id = 3;
+  // Who is paid: exactly one of these.
+  oneof creditor {
+    // A Mizan customer's ledger account.
+    string creditor_account_id = 4;
+    // A Mizan IBAN (bank code 999). Not supported yet:
+    // CREDITOR_IBAN_NOT_SUPPORTED.
+    string creditor_iban = 5;
+  }
+  // Greater than zero, in minor units.
+  int64 amount_minor = 6;
+  // ISO 4217 code; must be both accounts' currency.
+  string currency = 7;
+  // Optional reference for the payee, at most 140 characters, no control
+  // characters. Kept in payments only; never sent to the ledger.
+  string reference = 8;
+}
+
+message CreateInternalTransferResponse {
+  // The payment, SETTLED.
+  Payment payment = 1;
+  // True if this is the answer to an earlier request with the same key.
+  // Nothing was done this time.
+  bool replayed = 2;
+}
+
+message GetPaymentRequest {
+  string payment_id = 1;
+}
+
+message GetPaymentResponse {
+  Payment payment = 1;
+}
+
+message ListPaymentsRequest {
+  // The customer whose payments to list (made or received). A customer
+  // actor may only name themselves.
+  string customer_id = 1;
+  // Page size. Defaults to 50, at most 200.
+  int32 page_size = 2;
+  // The next_page_token of the previous response. Empty for the first page.
+  string page_token = 3;
+}
+
+message ListPaymentsResponse {
+  // Newest first.
+  repeated Payment payments = 1;
+  // Pass as page_token to get the next page. Empty on the last page.
+  string next_page_token = 2;
+}

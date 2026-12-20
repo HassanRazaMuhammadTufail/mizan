@@ -1,12 +1,14 @@
 # Payments service: schema, idempotency and state machine
 
-**Status:** proposed, for review at the phase 3 gate · task P3.1 (#25)
+**Status:** proposed, for review at the phase 3 gate · tasks P3.1 (#25), P3.4 (#28)
 
 This note covers the first payments migration
 (`migrations/payments/00001_payments_schema.sql`), its bootstrap
 (`deploy/postgres/init/04-payments-roles.sql`), the sqlc store in
 `internal/payments/store` and the test helper `internal/payments/paymentstest`.
-There is no gRPC contract or service yet. The schema is built so that internal
+P3.4 adds the gRPC contract (`proto/mizan/payments/v1/payments.proto`), the
+service (`internal/payments/service`, `cmd/payments`) and internal transfers
+end to end; see "Internal transfers (P3.4)" below. The schema is built so that internal
 transfers (P3.4), the outbound saga (P3.5), inbound payments and returns
 (P3.6), payees and screening (P3.7), fraud rules (P3.8) and reconciliation
 (P3.9) can be added without reshaping it.
@@ -20,6 +22,7 @@ transfers (P3.4), the outbound saga (P3.5), inbound payments and returns
 | `payment_transitions` | Allowed state changes per kind | Seeded; the app reads it, a trigger enforces it |
 | `payment_events` | History: one row per payment created and per change of state or rail status | Written only by a trigger; append-only even for the owner |
 | `payees` | A customer's saved beneficiaries at other banks | IBAN, name, BIC immutable; soft delete; screening; `created_at` set by the database |
+| `payment_approvals` | One row per payment that passed the debtor's limits (00002, P3.4) | Written before the ledger call; limits checked by the insert trigger under a per-customer lock; append-only |
 | `audit_log` | Hash-chained audit log | `audit.SQL("payments")`, pasted; `TestMigrationAuditBlockIsCurrent` keeps it equal to the package's output |
 
 Money is `bigint` minor units with an ISO 4217 currency, as in the ledger.
@@ -160,6 +163,148 @@ key, then moves to `settled`.
   `payment_events` is history, not the outbox: it is never published or
   deleted.
 
+## Internal transfers (P3.4)
+
+### Contract
+
+`mizan.payments.v1.PaymentService`: `CreateInternalTransfer`, `GetPayment`,
+`ListPayments`. `Payment` carries the kind and state enums for every kind
+already, and leaves field numbers 14 to 29 for outbound and inbound details;
+`ErrorReason` values from 21 are for outbound payments, payees, returns and
+fraud rules. Those RPCs are added later (P3.5 `CreateOutboundPayment`, P3.7
+`AddPayee`/`ListPayees`/`DeletePayee`); inbound payments and returns come from
+the rail adapter, not from clients. ErrorInfo domain `payments.mizan`;
+refusals of a payment carry `payment_id` in the metadata, `LIMIT_EXCEEDED`
+names the limit, `ACCOUNT_NOT_FOUND` names `debtor` or `creditor`.
+
+The creditor is a ledger account id. `creditor_iban` is in the contract, but
+answers `CREDITOR_IBAN_NOT_SUPPORTED` (UNIMPLEMENTED) for a Mizan IBAN and
+`NOT_A_MIZAN_IBAN` for any other bank's: resolving an IBAN needs a customers
+RPC that does not exist (see "Needed from customers").
+
+### Callers
+
+| RPC | api | console | prove |
+|---|---|---|---|
+| CreateInternalTransfer | x | - | x |
+| GetPayment | x | x | x |
+| ListPayments | x | x | x |
+
+Deny by default (`internal/payments/service/authz.go`, a test fails if an RPC
+has no row). `api` is the customer-facing API backend behind Kong (new name,
+added to `scripts/certs.sh`); it must call as `customer:<id>` and send
+`x-mizan-client-id` (the Kong consumer), which scopes idempotency keys. Every
+other caller's keys are scoped to its own service name. A customer actor may
+only name themselves (`CUSTOMER_MISMATCH`) and only sees payments they made or
+received (`PAYMENT_NOT_FOUND` otherwise). Payments calls the ledger
+(`Post`, `GetAccount`) and customers (`GetKycStatus`, `GetCustomerLimits`) as
+`payments` over mTLS, with the request's actor (recovery: `system:payments-recovery`).
+
+### Flow
+
+1. **Validate** the request and the caller (nothing written on a refusal here).
+2. **Begin** (ADR-002): claim `(service, client_id, key)` with operation
+   `create_transfer` and the SHA-256 of the request without its key, and insert
+   the payment `created`, in one committed transaction. An existing key is a
+   replay (stored response or stored error), `IDEMPOTENCY_KEY_REUSED`, or in
+   progress: if the holder's lease (`IDEMPOTENCY_LEASE`, 30 s) has expired the
+   call takes the key over (`Reclaim`) and continues from step 3, otherwise
+   `IDEMPOTENCY_KEY_IN_PROGRESS` (ABORTED).
+3. **Decide**, only if the payment has no approval: customers `GetKycStatus`
+   (closed, KYC not verified, not active, debtor account not the customer's or
+   other currency), ledger `GetAccount` on the creditor (must be a customer
+   account in the currency, not closed), customers `GetCustomerLimits`, then
+   **approve** (migration 00002): the database records the approval only if the
+   payment is within the single, daily and monthly limits. Any refusal moves the
+   payment to `rejected` (reason code) and fails the key with the stored error,
+   in one transaction.
+4. **Post**: ledger `Post`, code `transfer`, key `pay:<payment id>:post`,
+   debit debtor / credit creditor, fixed description, external ref = payment
+   id. The request depends only on the payment row, so every attempt is the same
+   ledger request. INSUFFICIENT_FUNDS, ACCOUNT_NOT_ACTIVE, CURRENCY_MISMATCH and
+   ACCOUNT_NOT_FOUND reject the payment as in step 3 (the ledger refused, so
+   nothing was posted under the key).
+5. **Record**: `created → settled` with the ledger transaction id, and the key
+   completed with the response, in one transaction. The database refuses to
+   settle an internal payment without an approval (MP012).
+
+Work after the claim runs on a context detached from the client's
+(`CALL_TIMEOUT`, 15 s, shorter than the lease), so a client hanging up does not
+stop a payment half-way. `RecoverStale` (every `RECOVERY_INTERVAL`) finishes
+internal payments left `created` for longer than the lease: it takes the key
+over as the service that claimed it and runs steps 3 to 5.
+
+**The invariant that makes retries safe:** no ledger `Post` without a committed
+approval, and a payment with an approval is never decided again. A retry
+without an approval re-decides (nothing has reached the ledger); a retry with
+one only posts (the ledger answers from its record if it already posted). So a
+KYC change, a limit filled by other payments, or a new day between a crash and
+its retry can never turn a posted payment into a rejected one.
+
+### Daily and monthly limits
+
+"Daily" is the calendar day in Asia/Dubai by the payments database's clock
+(`(now() AT TIME ZONE 'Asia/Dubai')::date`, no DST); "monthly" the calendar
+month. The sum is payments' own: every approved payment of the customer in
+that currency (internal now; outbound will use the same table) whose payment
+is not `rejected` or `voided`, so in-flight approved payments count and refused
+ones stop counting. The approval insert takes a per-customer advisory lock
+(held to commit) before summing, so approvals of one customer are serial:
+**there is no race window**, concurrent payments cannot together pass a limit
+(a test runs 20 concurrent approvals against a limit of 10). The approval row
+keeps the limits applied and the totals seen, so each decision can be audited.
+Limits come from the customers service at decision time (tier limits; per
+customer overrides are P2.7). The max-balance limit of the creditor is not
+checked here.
+
+### Failure table
+
+| Crash or failure after | Left behind | What a retry (same key) or recovery does | Postings |
+|---|---|---|---|
+| validation / authz refusal | nothing | the same refusal; no key | 0 |
+| Begin rolled back | nothing | starts again | 0 |
+| Begin committed | key `in_progress`, payment `created`, no approval | after the lease: decides, posts, records | 1 |
+| customers or ledger read fails (UNAVAILABLE) | same | same | 1 |
+| a check refuses | payment `rejected`, key `failed` (one transaction) | stored error replayed, nothing re-run | 0 |
+| approval committed | approval, payment `created` | posts with `pay:<id>:post` (no new decision) | 1 |
+| ledger `Post` sent, no answer (timeout, crash) | approval; posting maybe made | posts again; the ledger replays its record or posts now | 1 |
+| ledger refuses (funds, frozen) | payment `rejected`, key `failed` | stored error replayed | 0 |
+| ledger posted, before recording | posting, payment `created` | posts again → ledger replay (same txn id) → `settled` | 1 |
+| recorded | payment `settled`, key `completed` (one transaction) | stored response, `replayed = true` | 1 |
+| two attempts race after a takeover | both may post | the ledger key makes the second a replay; the CAS on the state lets one record; the other answers from the key | 1 |
+
+Tests run the real ledger and the real customers service in process (each on
+its own Postgres) with payments on a third: happy path; replay; 8 concurrent
+identical requests (one ledger transaction); key reuse; KYC not verified and
+suspended (nothing posted); account checks; single and daily limits;
+insufficient funds (payment rejected, key failed, replayed); a crash injected
+after the ledger posted, finished by a retry after the lease and by
+`RecoverStale` (one posting each); authorisation refusals; paging; and the
+captured logs searched for IBANs, names, contact data and the reference text.
+
+### Needed from customers (additive, not made here)
+
+Resolving a Mizan creditor IBAN needs, in `mizan.customers.v1`:
+
+```proto
+// ResolveAccount returns the Mizan account an IBAN belongs to. Payments only.
+rpc ResolveAccount(ResolveAccountRequest) returns (ResolveAccountResponse);
+
+message ResolveAccountRequest { string iban = 1; }
+message ResolveAccountResponse {
+  string customer_id = 1;
+  CustomerAccount account = 2;          // ledger_account_id, iban_masked, currency, product_code
+  CustomerStatus customer_status = 3;
+}
+// ErrorReason: ACCOUNT_NOT_FOUND = 14 (NOT_FOUND), no such Mizan IBAN.
+```
+
+with a policy row `{payments, prove}` (the IBAN is already plaintext and unique
+in `customer_accounts`, so it is one indexed read). Payments would resolve the
+IBAN before Begin (a read), store the creditor account id, and put the IBAN in
+neither the payment row (internal payments have no counterparty columns) nor
+the logs.
+
 ## Personal data (ADR-007)
 
 Payments must hold some third-party personal data: a pacs.008 carries the
@@ -208,8 +353,14 @@ deletes a payment or payee.
 
 SQLSTATEs (domain `payments.mizan`): MP001 transition not allowed or final;
 MP002 idempotency key final or set-once; MP003 identity missing; MP004
-`payment_events` append-only; MP005 key not yet expired; MP006 payee not
-usable; MP007 return not allowed; MP008 set-once field.
+`payment_events` (and, from 00002, `payment_approvals`) append-only; MP005 key
+not yet expired; MP006 payee not usable; MP007 return not allowed; MP008
+set-once field; MP009, MP010, MP011 single, daily, monthly limit exceeded;
+MP012 approval not allowed, or an internal payment settled without one.
+
+`payment_approvals` (00002): app SELECT and INSERT of the three limits only
+(customer, currency, amount, day and totals are set by the trigger); reader
+and auditor SELECT (no personal data in it).
 
 ## Decisions for review
 
@@ -247,3 +398,39 @@ usable; MP007 return not allowed; MP008 set-once field.
     step. Payee changes (and later, PII reads by staff) are audited.
 11. **No reconciliation tables yet**; P3.9 adds them. No outbox table; phase 4
     adds it.
+
+### Added decisions for review (P3.4)
+
+12. **A limit approval row, written before the ledger call** (migration
+    00002), is both the limit check (per-customer lock, exact, no race) and the
+    durable "decided" marker that stops a retry from refusing a payment the
+    ledger may already have posted. Alternatives: checks before Begin (no
+    record of refusals, and the decision is not durable), or an `approved`
+    payment state (an enum change and a transition-table change).
+13. **Daily/monthly = calendar day/month in Asia/Dubai by the database clock**,
+    summing approved internal and outbound payments not rejected or voided,
+    including in-flight ones. Internal transfers count as outflow.
+14. **Refusals after the claim are recorded**: the payment `rejected` with a
+    reason code and the key `failed` with the error (naming the payment),
+    replayed on retry (decision 3). Validation and authorisation refusals leave
+    nothing.
+15. **A dependency that does not answer leaves the key in progress**; the
+    client gets `DEPENDENCY_UNAVAILABLE`, then `IDEMPOTENCY_KEY_IN_PROGRESS`
+    until the 30 s lease passes, after which a retry (or recovery) takes over.
+    Keys cannot be released early (the 00001 triggers force `locked_at` to
+    `now()`).
+16. **The creditor must be a customer-class account**, not closed, in the
+    payment's currency; the creditor's KYC is not checked (money may arrive for
+    a suspended customer, as in customers.md). The creditor's max-balance limit
+    is not checked.
+17. **The payer's reference stays in payments** (`remittance_info`, app-only);
+    the ledger gets a fixed description and the payment id. The reference is
+    returned to the payer, the payee and staff.
+18. **Callers `api` (new certificate) and `console`**; `api` must act as a
+    customer and send the Kong consumer as `x-mizan-client-id`.
+19. **Recovery finishes the key as the service that claimed it**, with actor
+    `system:payments-recovery`, because keys are scoped by `mizan.service`.
+20. **IBAN creditors wait for a customers `ResolveAccount` RPC**; the contract
+    field exists and answers UNIMPLEMENTED until then.
+21. **`IDEMPOTENCY_KEY_REUSED` is INVALID_ARGUMENT** (the design's 422), where
+    the ledger and customers use ALREADY_EXISTS.

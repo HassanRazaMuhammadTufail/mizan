@@ -12,6 +12,32 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getIdempotencyKeyForPayment = `-- name: GetIdempotencyKeyForPayment :one
+SELECT service, client_id, key, operation, request_hash, state, payment_id, response_code, response_body, created_at, locked_at, completed_at FROM payments.idempotency_keys WHERE payment_id = $1
+`
+
+// The key a payment was created with, whichever service claimed it: for
+// recovery, which finishes the key as that service.
+func (q *Queries) GetIdempotencyKeyForPayment(ctx context.Context, paymentID pgtype.UUID) (PaymentsIdempotencyKey, error) {
+	row := q.db.QueryRow(ctx, getIdempotencyKeyForPayment, paymentID)
+	var i PaymentsIdempotencyKey
+	err := row.Scan(
+		&i.Service,
+		&i.ClientID,
+		&i.Key,
+		&i.Operation,
+		&i.RequestHash,
+		&i.State,
+		&i.PaymentID,
+		&i.ResponseCode,
+		&i.ResponseBody,
+		&i.CreatedAt,
+		&i.LockedAt,
+		&i.CompletedAt,
+	)
+	return i, err
+}
+
 const getPayment = `-- name: GetPayment :one
 SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at FROM payments.payments WHERE id = $1
 `
@@ -182,6 +208,82 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (P
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const listCustomerPayments = `-- name: ListCustomerPayments :many
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at FROM payments.payments
+WHERE (customer_id = $1 OR creditor_account_id = ANY($2::uuid[]))
+  AND (NOT $3::boolean OR (created_at, id) < ($4::timestamptz, $5::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT $6
+`
+
+type ListCustomerPaymentsParams struct {
+	CustomerID      pgtype.UUID
+	AccountIds      []uuid.UUID
+	After           bool
+	BeforeCreatedAt pgtype.Timestamptz
+	BeforeID        uuid.UUID
+	MaxRows         int32
+}
+
+// A customer's payments, made (customer_id) or received into one of their
+// accounts, newest first, after the (created_at, id) of the previous page.
+func (q *Queries) ListCustomerPayments(ctx context.Context, arg ListCustomerPaymentsParams) ([]PaymentsPayment, error) {
+	rows, err := q.db.Query(ctx, listCustomerPayments,
+		arg.CustomerID,
+		arg.AccountIds,
+		arg.After,
+		arg.BeforeCreatedAt,
+		arg.BeforeID,
+		arg.MaxRows,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PaymentsPayment{}
+	for rows.Next() {
+		var i PaymentsPayment
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.State,
+			&i.AmountMinor,
+			&i.Currency,
+			&i.CustomerID,
+			&i.DebtorAccountID,
+			&i.CreditorAccountID,
+			&i.PayeeID,
+			&i.CounterpartyIban,
+			&i.CounterpartyName,
+			&i.CounterpartyAgentBic,
+			&i.CounterpartyIbanMasked,
+			&i.CounterpartyNameMasked,
+			&i.RemittanceInfo,
+			&i.Uetr,
+			&i.EndToEndID,
+			&i.OriginalPaymentID,
+			&i.ReturnReasonCode,
+			&i.LedgerHoldID,
+			&i.LedgerTxnID,
+			&i.LedgerVoidID,
+			&i.RailStatus,
+			&i.RailReasonCode,
+			&i.Reason,
+			&i.CreatedService,
+			&i.CreatedActor,
+			&i.CreatedAt,
+			&i.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listOpenPayments = `-- name: ListOpenPayments :many

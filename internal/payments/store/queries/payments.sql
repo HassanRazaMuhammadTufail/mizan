@@ -51,3 +51,17 @@ LIMIT @max_rows;
 
 -- name: ListPaymentEvents :many
 SELECT * FROM payments.payment_events WHERE payment_id = @payment_id ORDER BY id;
+
+-- name: ListCustomerPayments :many
+-- A customer's payments, made (customer_id) or received into one of their
+-- accounts, newest first, after the (created_at, id) of the previous page.
+SELECT * FROM payments.payments
+WHERE (customer_id = @customer_id OR creditor_account_id = ANY(@account_ids::uuid[]))
+  AND (NOT @after::boolean OR (created_at, id) < (@before_created_at::timestamptz, @before_id::uuid))
+ORDER BY created_at DESC, id DESC
+LIMIT @max_rows;
+
+-- name: GetIdempotencyKeyForPayment :one
+-- The key a payment was created with, whichever service claimed it: for
+-- recovery, which finishes the key as that service.
+SELECT * FROM payments.idempotency_keys WHERE payment_id = @payment_id;

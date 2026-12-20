@@ -1,0 +1,92 @@
+package main
+
+import (
+	"errors"
+	"io"
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/service"
+)
+
+func env(kv map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) { v, ok := kv[k]; return v, ok }
+}
+
+func noFiles(string) ([]byte, error) { return nil, errors.New("no such file") }
+
+var base = map[string]string{ //nolint:gosec // file paths, not credentials
+	"TLS_CERT_FILE": "/c/payments.crt", "TLS_KEY_FILE": "/c/payments.key", "TLS_CA_FILE": "/c/ca.crt",
+	"LEDGER_ADDR": "ledger:9090", "CUSTOMERS_ADDR": "customers:9090",
+}
+
+func with(kv map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range kv {
+		out[k] = v
+	}
+	return out
+}
+
+func TestConfigDefaults(t *testing.T) {
+	c, err := loadPaymentsConfig(env(base), noFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Insecure || c.TLS.Cert != "/c/payments.crt" || c.GRPCAddr != ":9090" || c.Reflection {
+		t.Errorf("config = %+v", c)
+	}
+	if c.LedgerServerName != "ledger" || c.CustomersServerName != "customers" || c.Lease != 30*time.Second ||
+		c.CallTimeout != 15*time.Second || c.RecoveryEvery != 30*time.Second {
+		t.Errorf("config = %+v", c)
+	}
+}
+
+func TestConfigNeedsTLSAndPeers(t *testing.T) {
+	_, err := loadPaymentsConfig(env(map[string]string{}), noFiles)
+	if err == nil {
+		t.Fatal("started without TLS or peers")
+	}
+	for _, name := range []string{"TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_CA_FILE", "LEDGER_ADDR", "CUSTOMERS_ADDR"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error %q does not name %s", err, name)
+		}
+	}
+}
+
+func TestConfigInsecureNeedsNoTLS(t *testing.T) {
+	c, err := loadPaymentsConfig(env(map[string]string{"GRPC_INSECURE_FOR_TESTS": "true",
+		"LEDGER_ADDR": "ledger:9090", "CUSTOMERS_ADDR": "customers:9090"}), noFiles)
+	if err != nil || !c.Insecure {
+		t.Fatalf("config %+v, err %v", c, err)
+	}
+	opts, id, err := transport(c, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := id.(service.MetadataIdentity); !ok || opts.Policy == nil || opts.Credentials != nil {
+		t.Fatalf("insecure transport: %+v %T", opts, id)
+	}
+	if creds, err := clientTransport(c, "ledger"); err != nil || creds != nil {
+		t.Fatalf("insecure client transport: %v %v", creds, err)
+	}
+}
+
+func TestConfigRejectsBadValues(t *testing.T) {
+	_, err := loadPaymentsConfig(env(with(map[string]string{"GRPC_REFLECTION": "maybe", "LOG_LEVEL": "loud",
+		"IDEMPOTENCY_LEASE": "soon", "RECOVERY_INTERVAL": "10ms"})), noFiles)
+	for _, name := range []string{"GRPC_REFLECTION", "LOG_LEVEL", "IDEMPOTENCY_LEASE", "RECOVERY_INTERVAL"} {
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("err = %v, want it to name %s", err, name)
+		}
+	}
+	_, err = loadPaymentsConfig(env(with(map[string]string{"IDEMPOTENCY_LEASE": "10s", "CALL_TIMEOUT": "20s"})), noFiles)
+	if err == nil || !strings.Contains(err.Error(), "CALL_TIMEOUT") {
+		t.Fatalf("a call timeout longer than the lease was accepted: %v", err)
+	}
+}

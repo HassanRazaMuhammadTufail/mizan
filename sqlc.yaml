@@ -46,8 +46,9 @@ sql:
             nullable: true
             go_type: github.com/jackc/pgx/v5/pgtype.Date
   - engine: postgresql
-    # The payments migration is the source of truth, as for the ledger.
-    schema: migrations/payments/00001_payments_schema.sql
+    # The payments migrations are the source of truth, as for the ledger;
+    # sqlc reads every file's Up section in order.
+    schema: migrations/payments
     queries: internal/payments/store/queries
     gen:
       go:
