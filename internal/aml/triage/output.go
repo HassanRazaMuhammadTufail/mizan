@@ -41,6 +41,7 @@ const (
 	RefuseUnknownEvidence   = "unknown_evidence"
 	RefuseUnknownReference  = "unknown_reference"
 	RefusePII               = "pii_in_output"
+	RefuseLink              = "link_in_output"
 	RefuseIncoherent        = "incoherent"
 )
 
@@ -89,6 +90,11 @@ func refuse(code string) (Draft, error) { return Draft{}, RefusalError{Code: cod
 
 var anyRef = regexp.MustCompile(`\b[CEXP][0-9]{1,5}\b`)
 
+// linkPattern finds a URL, a www. host or markdown link or image syntax in
+// a point. The console shows points to analysts: a link there is a phishing
+// lure, and an image the console fetched would carry data out (P5.5).
+var linkPattern = regexp.MustCompile(`(?i)\b[a-z][a-z0-9+.-]{1,15}://|\bwww\.|\]\(|\b(?:javascript|data|vbscript):\S`)
+
 // Validate parses and checks the model's answer against the prompt it was
 // given. It never repairs: anything off is refused with a code.
 //
@@ -100,7 +106,8 @@ var anyRef = regexp.MustCompile(`\b[CEXP][0-9]{1,5}\b`)
 //   - 1 to 6 points, each 1 to 280 characters of printable text, citing 1
 //     to 20 distinct E references, every one listed in the prompt;
 //   - every reference mentioned in a point's text (C1, E2, X3, P4) exists
-//     in the prompt, and no personal-data pattern appears;
+//     in the prompt, and no personal-data pattern, URL or markdown link
+//     appears;
 //   - coherent: high risk never closes, low risk never escalates.
 func Validate(r Response, p Prompt) (Draft, error) {
 	if r.FinishReason != "" && r.FinishReason != "stop" {
@@ -181,6 +188,9 @@ func Validate(r Response, p Prompt) (Draft, error) {
 		}
 		if piiIn(text) != "" {
 			return refuse(RefusePII)
+		}
+		if linkPattern.MatchString(text) {
+			return refuse(RefuseLink)
 		}
 		d.Points = append(d.Points, Point{Text: text, Evidence: append([]string(nil), cites...)})
 	}

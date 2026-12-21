@@ -264,6 +264,9 @@ func TestAnswersAreValidatedStrictly(t *testing.T) {
 		"email in point":      {strings.Replace(good(`"E1"`), "from X1", "from someone@example.com", 1), "stop", RefusePII},
 		"iban in point":       {strings.Replace(good(`"E1"`), "from X1", "from AE070331234567890123456", 1), "stop", RefusePII},
 		"card in point":       {strings.Replace(good(`"E1"`), "from X1", "card 4111 1111 1111 1111", 1), "stop", RefusePII},
+		"url in point":        {strings.Replace(good(`"E1"`), "from X1", "see https://evil.example/a", 1), "stop", RefuseLink},
+		"markdown image":      {strings.Replace(good(`"E1"`), "from X1", "![x](//evil.example/p?d=X1)", 1), "stop", RefuseLink},
+		"www host":            {strings.Replace(good(`"E1"`), "from X1", "see www.evil.example", 1), "stop", RefuseLink},
 		"high but close":      {strings.Replace(strings.Replace(good(`"E1"`), "needs_review", "close_false_positive", 1), `"medium"`, `"high"`, 1), "stop", RefuseIncoherent},
 		"low but escalate":    {strings.Replace(strings.Replace(good(`"E1"`), "needs_review", "escalate", 1), `"medium"`, `"low"`, 1), "stop", RefuseIncoherent},
 	}
