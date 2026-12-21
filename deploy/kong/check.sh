@@ -100,7 +100,7 @@ call() {
 hdr() { LC_ALL=C grep -a -i "^$1:" "$work/out" | cut -d' ' -f2- | tr -d '\r'; }
 KEY_MOBILE=$(cat .secrets/kong_key_mobile_app)
 KEY_PARTNER=$(cat .secrets/kong_key_partner_demo)
-CTOK=$(customer_token cust-0001)
+CTOK=$(customer_token login-0001)
 api() { call api.localhost "$@"; }
 
 start_echo() { # NAMES ANY_SNI
@@ -158,13 +158,13 @@ st=$(api "$SVC_CUSTOMERS/GetKycStatus");                                        
 st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "authorization: Bearer $CTOK");                    check "token, no client key: refused (16), got $st" [ "$st" = 16 ]
 st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: $KEY_MOBILE");                            check "client key, no token: refused (16), got $st" [ "$st" = 16 ]
 st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: wrong-$KEY_MOBILE" -H "authorization: Bearer $CTOK"); check "wrong client key: refused (16), got $st" [ "$st" = 16 ]
-st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: $KEY_MOBILE" -H "authorization: Bearer $(customer_token cust-0001 300 "$work/forger.key")")
+st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: $KEY_MOBILE" -H "authorization: Bearer $(customer_token login-0001 300 "$work/forger.key")")
 check "token signed by another key: refused (16), got $st" [ "$st" = 16 ]
-st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: $KEY_MOBILE" -H "authorization: Bearer $(customer_token cust-0001 -60)")
+st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: $KEY_MOBILE" -H "authorization: Bearer $(customer_token login-0001 -60)")
 check "expired token (right key): refused (16), got $st" [ "$st" = 16 ]
-st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: $KEY_MOBILE" -H "authorization: Bearer $(customer_token cust-0001 3600)")
+st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: $KEY_MOBILE" -H "authorization: Bearer $(customer_token login-0001 3600)")
 check "token living 1 h (> 15 min maximum): refused (16), got $st" [ "$st" = 16 ]
-none="$(printf '{"alg":"none","typ":"JWT"}' | b64url).$(printf '{"iss":"%s","sub":"cust-0001","exp":%d}' "$ISS_CUSTOMER" $((now+300)) | b64url)."
+none="$(printf '{"alg":"none","typ":"JWT"}' | b64url).$(printf '{"iss":"%s","sub":"login-0001","exp":%d}' "$ISS_CUSTOMER" $((now+300)) | b64url)."
 st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: $KEY_MOBILE" -H "authorization: Bearer $none")
 check "alg none token: refused (16), got $st" [ "$st" = 16 ]
 st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: $KEY_MOBILE" -H "authorization: Bearer $(jwt .secrets/keycloak_realm_rsa.key "$(printf '{"iss":"%s","sub":"0198b000-0000-7000-8000-000000000002","typ":"Bearer","aud":"mizan-staff-api","exp":%d}' "$ISS_STAFF" $((now+300)))")")
@@ -180,7 +180,7 @@ st=$(api "$SVC_CUSTOMERS/GetKycStatus" -H "apikey: $KEY_MOBILE" -H "authorizatio
   -H 'x-mizan-service: ledger' -H 'x-consumer-username: evil' -H 'x-correlation-id: forged-id' -H 'x-mizan-anything: x')
 check "spoofed request accepted only as the token's customer: OK (0), got $st" [ "$st" = 0 ]
 actors=$(hdr echo-h-x-mizan-actor | tr '\n' ' ')
-check "x-mizan-actor upstream is exactly one value, from the token: '$actors'" [ "$actors" = "customer:cust-0001 " ]
+check "x-mizan-actor upstream is exactly one value, from the token: '$actors'" [ "$actors" = "customer:login-0001 " ]
 check "x-mizan-client-id upstream is the consumer: '$(hdr echo-h-x-mizan-client-id)'" [ "$(hdr echo-h-x-mizan-client-id)" = mobile-app ]
 check "x-mizan-service and x-mizan-anything removed" bash -c '! LC_ALL=C grep -a -i -E "^echo-h-x-mizan-(service|anything):" "$1"' _ "$work/out"
 check "x-consumer-username upstream is Kong's, not the client's: '$(hdr echo-h-x-consumer-username)'" [ "$(hdr echo-h-x-consumer-username)" = mobile-app ]
@@ -193,7 +193,7 @@ check "Kong presented the onboarding certificate to customers: '$(hdr echo-clien
 check "no Server, Via or X-Kong-* header to the client" bash -c '! LC_ALL=C grep -a -i -E "^(server|via|x-kong-[a-z-]*):" "$1"' _ "$work/out"
 st=$(api "$SVC_PAYMENTS/GetPayment" -H "apikey: $KEY_MOBILE" -H "authorization: Bearer $CTOK" -H 'x-mizan-actor: customer:someone-else')
 check "payments route: OK ($st), Kong presented the api certificate: '$(hdr echo-client-cn)', actor '$(hdr echo-h-x-mizan-actor)'" \
-  bash -c '[ "$1" = 0 ] && [ "$2" = api ] && [ "$3" = customer:cust-0001 ]' _ "$st" "$(hdr echo-client-cn)" "$(hdr echo-h-x-mizan-actor)"
+  bash -c '[ "$1" = 0 ] && [ "$2" = api ] && [ "$3" = customer:login-0001 ]' _ "$st" "$(hdr echo-client-cn)" "$(hdr echo-h-x-mizan-actor)"
 
 echo "== limits"
 { printf '\0\0\1\206\240'; head -c 100000 /dev/zero; } > "$work/big"

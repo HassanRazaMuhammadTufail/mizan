@@ -3,8 +3,10 @@
 // The customers service is the only place in Mizan that holds personal data
 // (ADR-007). Only other Mizan services call it, over mutual TLS; Kong never
 // exposes it. The calling service comes from the client certificate and the
-// person or job from the `x-mizan-actor` metadata header (`customer:<id>`,
-// `user:<id>` or `system:<job>`). Neither is ever a request field.
+// person or job from the `x-mizan-actor` metadata header (`customer:<sub>`,
+// `user:<id>` or `system:<job>`). Neither is ever a request field. A
+// customer's `<sub>` is their login subject, not a customer id: this service
+// binds it at CreateCustomer and resolves it (ResolveCustomerActor).
 //
 // Responses carry masked personal data by default. Full personal data comes
 // only from RevealCustomerPii, which records an audit row for every read.
@@ -2704,6 +2706,89 @@ func (x *GetCustomerLimitsResponse) GetLimits() []*Limit {
 	return nil
 }
 
+// ResolveCustomerActorRequest is empty: the actor to resolve is the call's
+// own `x-mizan-actor`, so no caller can ask about someone else's subject.
+type ResolveCustomerActorRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveCustomerActorRequest) Reset() {
+	*x = ResolveCustomerActorRequest{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveCustomerActorRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveCustomerActorRequest) ProtoMessage() {}
+
+func (x *ResolveCustomerActorRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveCustomerActorRequest.ProtoReflect.Descriptor instead.
+func (*ResolveCustomerActorRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{24}
+}
+
+type ResolveCustomerActorResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The customer bound to the actor's subject.
+	CustomerId    string `protobuf:"bytes,1,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveCustomerActorResponse) Reset() {
+	*x = ResolveCustomerActorResponse{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveCustomerActorResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveCustomerActorResponse) ProtoMessage() {}
+
+func (x *ResolveCustomerActorResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveCustomerActorResponse.ProtoReflect.Descriptor instead.
+func (*ResolveCustomerActorResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ResolveCustomerActorResponse) GetCustomerId() string {
+	if x != nil {
+		return x.CustomerId
+	}
+	return ""
+}
+
 type ListScreeningCasesRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Only cases in this state. Unspecified lists every case that is not
@@ -2719,7 +2804,7 @@ type ListScreeningCasesRequest struct {
 
 func (x *ListScreeningCasesRequest) Reset() {
 	*x = ListScreeningCasesRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[24]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[26]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2731,7 +2816,7 @@ func (x *ListScreeningCasesRequest) String() string {
 func (*ListScreeningCasesRequest) ProtoMessage() {}
 
 func (x *ListScreeningCasesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[24]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[26]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2744,7 +2829,7 @@ func (x *ListScreeningCasesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListScreeningCasesRequest.ProtoReflect.Descriptor instead.
 func (*ListScreeningCasesRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{24}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{26}
 }
 
 func (x *ListScreeningCasesRequest) GetState() ScreeningCaseState {
@@ -2777,7 +2862,7 @@ type ListScreeningCasesResponse struct {
 
 func (x *ListScreeningCasesResponse) Reset() {
 	*x = ListScreeningCasesResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[25]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[27]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2789,7 +2874,7 @@ func (x *ListScreeningCasesResponse) String() string {
 func (*ListScreeningCasesResponse) ProtoMessage() {}
 
 func (x *ListScreeningCasesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[25]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[27]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2802,7 +2887,7 @@ func (x *ListScreeningCasesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListScreeningCasesResponse.ProtoReflect.Descriptor instead.
 func (*ListScreeningCasesResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{25}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{27}
 }
 
 func (x *ListScreeningCasesResponse) GetCases() []*ScreeningCase {
@@ -2822,7 +2907,7 @@ type ResolveScreeningMatchRequest struct {
 
 func (x *ResolveScreeningMatchRequest) Reset() {
 	*x = ResolveScreeningMatchRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[26]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[28]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2834,7 +2919,7 @@ func (x *ResolveScreeningMatchRequest) String() string {
 func (*ResolveScreeningMatchRequest) ProtoMessage() {}
 
 func (x *ResolveScreeningMatchRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[26]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[28]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2847,7 +2932,7 @@ func (x *ResolveScreeningMatchRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveScreeningMatchRequest.ProtoReflect.Descriptor instead.
 func (*ResolveScreeningMatchRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{26}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{28}
 }
 
 func (x *ResolveScreeningMatchRequest) GetCaseId() string {
@@ -2873,7 +2958,7 @@ type ResolveScreeningMatchResponse struct {
 
 func (x *ResolveScreeningMatchResponse) Reset() {
 	*x = ResolveScreeningMatchResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[27]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[29]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2885,7 +2970,7 @@ func (x *ResolveScreeningMatchResponse) String() string {
 func (*ResolveScreeningMatchResponse) ProtoMessage() {}
 
 func (x *ResolveScreeningMatchResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[27]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[29]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2898,7 +2983,7 @@ func (x *ResolveScreeningMatchResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ResolveScreeningMatchResponse.ProtoReflect.Descriptor instead.
 func (*ResolveScreeningMatchResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{27}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{29}
 }
 
 func (x *ResolveScreeningMatchResponse) GetScreeningCase() *ScreeningCase {
@@ -2917,7 +3002,7 @@ type ApproveScreeningDismissalRequest struct {
 
 func (x *ApproveScreeningDismissalRequest) Reset() {
 	*x = ApproveScreeningDismissalRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[28]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[30]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2929,7 +3014,7 @@ func (x *ApproveScreeningDismissalRequest) String() string {
 func (*ApproveScreeningDismissalRequest) ProtoMessage() {}
 
 func (x *ApproveScreeningDismissalRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[28]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[30]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2942,7 +3027,7 @@ func (x *ApproveScreeningDismissalRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveScreeningDismissalRequest.ProtoReflect.Descriptor instead.
 func (*ApproveScreeningDismissalRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{28}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{30}
 }
 
 func (x *ApproveScreeningDismissalRequest) GetCaseId() string {
@@ -2961,7 +3046,7 @@ type ApproveScreeningDismissalResponse struct {
 
 func (x *ApproveScreeningDismissalResponse) Reset() {
 	*x = ApproveScreeningDismissalResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[29]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[31]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2973,7 +3058,7 @@ func (x *ApproveScreeningDismissalResponse) String() string {
 func (*ApproveScreeningDismissalResponse) ProtoMessage() {}
 
 func (x *ApproveScreeningDismissalResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[29]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[31]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2986,7 +3071,7 @@ func (x *ApproveScreeningDismissalResponse) ProtoReflect() protoreflect.Message 
 
 // Deprecated: Use ApproveScreeningDismissalResponse.ProtoReflect.Descriptor instead.
 func (*ApproveScreeningDismissalResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{29}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{31}
 }
 
 func (x *ApproveScreeningDismissalResponse) GetScreeningCase() *ScreeningCase {
@@ -3020,7 +3105,7 @@ type RequestCustomerChangeRequest struct {
 
 func (x *RequestCustomerChangeRequest) Reset() {
 	*x = RequestCustomerChangeRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[30]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[32]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3032,7 +3117,7 @@ func (x *RequestCustomerChangeRequest) String() string {
 func (*RequestCustomerChangeRequest) ProtoMessage() {}
 
 func (x *RequestCustomerChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[30]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[32]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3045,7 +3130,7 @@ func (x *RequestCustomerChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestCustomerChangeRequest.ProtoReflect.Descriptor instead.
 func (*RequestCustomerChangeRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{30}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{32}
 }
 
 func (x *RequestCustomerChangeRequest) GetIdempotencyKey() string {
@@ -3166,7 +3251,7 @@ type RequestCustomerChangeResponse struct {
 
 func (x *RequestCustomerChangeResponse) Reset() {
 	*x = RequestCustomerChangeResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[31]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[33]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3178,7 +3263,7 @@ func (x *RequestCustomerChangeResponse) String() string {
 func (*RequestCustomerChangeResponse) ProtoMessage() {}
 
 func (x *RequestCustomerChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[31]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[33]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3191,7 +3276,7 @@ func (x *RequestCustomerChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestCustomerChangeResponse.ProtoReflect.Descriptor instead.
 func (*RequestCustomerChangeResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{31}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{33}
 }
 
 func (x *RequestCustomerChangeResponse) GetChange() *CustomerChange {
@@ -3217,7 +3302,7 @@ type ApproveCustomerChangeRequest struct {
 
 func (x *ApproveCustomerChangeRequest) Reset() {
 	*x = ApproveCustomerChangeRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[32]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[34]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3229,7 +3314,7 @@ func (x *ApproveCustomerChangeRequest) String() string {
 func (*ApproveCustomerChangeRequest) ProtoMessage() {}
 
 func (x *ApproveCustomerChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[32]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[34]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3242,7 +3327,7 @@ func (x *ApproveCustomerChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveCustomerChangeRequest.ProtoReflect.Descriptor instead.
 func (*ApproveCustomerChangeRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{32}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{34}
 }
 
 func (x *ApproveCustomerChangeRequest) GetChangeId() string {
@@ -3261,7 +3346,7 @@ type ApproveCustomerChangeResponse struct {
 
 func (x *ApproveCustomerChangeResponse) Reset() {
 	*x = ApproveCustomerChangeResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[33]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[35]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3273,7 +3358,7 @@ func (x *ApproveCustomerChangeResponse) String() string {
 func (*ApproveCustomerChangeResponse) ProtoMessage() {}
 
 func (x *ApproveCustomerChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[33]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[35]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3286,7 +3371,7 @@ func (x *ApproveCustomerChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveCustomerChangeResponse.ProtoReflect.Descriptor instead.
 func (*ApproveCustomerChangeResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{33}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{35}
 }
 
 func (x *ApproveCustomerChangeResponse) GetChange() *CustomerChange {
@@ -3307,7 +3392,7 @@ type RejectCustomerChangeRequest struct {
 
 func (x *RejectCustomerChangeRequest) Reset() {
 	*x = RejectCustomerChangeRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[34]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3319,7 +3404,7 @@ func (x *RejectCustomerChangeRequest) String() string {
 func (*RejectCustomerChangeRequest) ProtoMessage() {}
 
 func (x *RejectCustomerChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[34]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3332,7 +3417,7 @@ func (x *RejectCustomerChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RejectCustomerChangeRequest.ProtoReflect.Descriptor instead.
 func (*RejectCustomerChangeRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{34}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{36}
 }
 
 func (x *RejectCustomerChangeRequest) GetChangeId() string {
@@ -3358,7 +3443,7 @@ type RejectCustomerChangeResponse struct {
 
 func (x *RejectCustomerChangeResponse) Reset() {
 	*x = RejectCustomerChangeResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[35]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3370,7 +3455,7 @@ func (x *RejectCustomerChangeResponse) String() string {
 func (*RejectCustomerChangeResponse) ProtoMessage() {}
 
 func (x *RejectCustomerChangeResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[35]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3383,7 +3468,7 @@ func (x *RejectCustomerChangeResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RejectCustomerChangeResponse.ProtoReflect.Descriptor instead.
 func (*RejectCustomerChangeResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{35}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *RejectCustomerChangeResponse) GetChange() *CustomerChange {
@@ -3408,7 +3493,7 @@ type ListCustomerChangesRequest struct {
 
 func (x *ListCustomerChangesRequest) Reset() {
 	*x = ListCustomerChangesRequest{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[36]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3420,7 +3505,7 @@ func (x *ListCustomerChangesRequest) String() string {
 func (*ListCustomerChangesRequest) ProtoMessage() {}
 
 func (x *ListCustomerChangesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[36]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3433,7 +3518,7 @@ func (x *ListCustomerChangesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCustomerChangesRequest.ProtoReflect.Descriptor instead.
 func (*ListCustomerChangesRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{36}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *ListCustomerChangesRequest) GetCustomerId() string {
@@ -3466,7 +3551,7 @@ type ListCustomerChangesResponse struct {
 
 func (x *ListCustomerChangesResponse) Reset() {
 	*x = ListCustomerChangesResponse{}
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[37]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -3478,7 +3563,7 @@ func (x *ListCustomerChangesResponse) String() string {
 func (*ListCustomerChangesResponse) ProtoMessage() {}
 
 func (x *ListCustomerChangesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_customers_v1_customers_proto_msgTypes[37]
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -3491,7 +3576,7 @@ func (x *ListCustomerChangesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListCustomerChangesResponse.ProtoReflect.Descriptor instead.
 func (*ListCustomerChangesResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{37}
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *ListCustomerChangesResponse) GetChanges() []*CustomerChange {
@@ -3671,7 +3756,11 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"customerId\"b\n" +
 	"\x19GetCustomerLimitsResponse\x12\x12\n" +
 	"\x04tier\x18\x01 \x01(\tR\x04tier\x121\n" +
-	"\x06limits\x18\x02 \x03(\v2\x19.mizan.customers.v1.LimitR\x06limits\"\x97\x01\n" +
+	"\x06limits\x18\x02 \x03(\v2\x19.mizan.customers.v1.LimitR\x06limits\"\x1d\n" +
+	"\x1bResolveCustomerActorRequest\"?\n" +
+	"\x1cResolveCustomerActorResponse\x12\x1f\n" +
+	"\vcustomer_id\x18\x01 \x01(\tR\n" +
+	"customerId\"\x97\x01\n" +
 	"\x19ListScreeningCasesRequest\x12<\n" +
 	"\x05state\x18\x01 \x01(\x0e2&.mizan.customers.v1.ScreeningCaseStateR\x05state\x12\x1f\n" +
 	"\vcustomer_id\x18\x02 \x01(\tR\n" +
@@ -3811,7 +3900,7 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"#ERROR_REASON_CHANGE_ALREADY_PENDING\x10\x15\x12#\n" +
 	"\x1fERROR_REASON_CHANGE_NOT_ALLOWED\x10\x16\x12+\n" +
 	"'ERROR_REASON_CUSTOMER_ALREADY_ONBOARDED\x10\x17\x12)\n" +
-	"%ERROR_REASON_PII_REVEAL_LIMIT_REACHED\x10\x182\xe8\v\n" +
+	"%ERROR_REASON_PII_REVEAL_LIMIT_REACHED\x10\x182\xe3\f\n" +
 	"\x0fCustomerService\x12g\n" +
 	"\x0eCreateCustomer\x12).mizan.customers.v1.CreateCustomerRequest\x1a*.mizan.customers.v1.CreateCustomerResponse\x12^\n" +
 	"\vGetCustomer\x12&.mizan.customers.v1.GetCustomerRequest\x1a'.mizan.customers.v1.GetCustomerResponse\x12p\n" +
@@ -3825,7 +3914,8 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\x15RequestCustomerChange\x120.mizan.customers.v1.RequestCustomerChangeRequest\x1a1.mizan.customers.v1.RequestCustomerChangeResponse\x12|\n" +
 	"\x15ApproveCustomerChange\x120.mizan.customers.v1.ApproveCustomerChangeRequest\x1a1.mizan.customers.v1.ApproveCustomerChangeResponse\x12y\n" +
 	"\x14RejectCustomerChange\x12/.mizan.customers.v1.RejectCustomerChangeRequest\x1a0.mizan.customers.v1.RejectCustomerChangeResponse\x12v\n" +
-	"\x13ListCustomerChanges\x12..mizan.customers.v1.ListCustomerChangesRequest\x1a/.mizan.customers.v1.ListCustomerChangesResponseBNZLgithub.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1;customersv1b\x06proto3"
+	"\x13ListCustomerChanges\x12..mizan.customers.v1.ListCustomerChangesRequest\x1a/.mizan.customers.v1.ListCustomerChangesResponse\x12y\n" +
+	"\x14ResolveCustomerActor\x12/.mizan.customers.v1.ResolveCustomerActorRequest\x1a0.mizan.customers.v1.ResolveCustomerActorResponseBNZLgithub.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1;customersv1b\x06proto3"
 
 var (
 	file_mizan_customers_v1_customers_proto_rawDescOnce sync.Once
@@ -3840,7 +3930,7 @@ func file_mizan_customers_v1_customers_proto_rawDescGZIP() []byte {
 }
 
 var file_mizan_customers_v1_customers_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_mizan_customers_v1_customers_proto_msgTypes = make([]protoimpl.MessageInfo, 38)
+var file_mizan_customers_v1_customers_proto_msgTypes = make([]protoimpl.MessageInfo, 40)
 var file_mizan_customers_v1_customers_proto_goTypes = []any{
 	(CustomerStatus)(0),                       // 0: mizan.customers.v1.CustomerStatus
 	(KycState)(0),                             // 1: mizan.customers.v1.KycState
@@ -3878,41 +3968,43 @@ var file_mizan_customers_v1_customers_proto_goTypes = []any{
 	(*GetKycStatusResponse)(nil),              // 33: mizan.customers.v1.GetKycStatusResponse
 	(*GetCustomerLimitsRequest)(nil),          // 34: mizan.customers.v1.GetCustomerLimitsRequest
 	(*GetCustomerLimitsResponse)(nil),         // 35: mizan.customers.v1.GetCustomerLimitsResponse
-	(*ListScreeningCasesRequest)(nil),         // 36: mizan.customers.v1.ListScreeningCasesRequest
-	(*ListScreeningCasesResponse)(nil),        // 37: mizan.customers.v1.ListScreeningCasesResponse
-	(*ResolveScreeningMatchRequest)(nil),      // 38: mizan.customers.v1.ResolveScreeningMatchRequest
-	(*ResolveScreeningMatchResponse)(nil),     // 39: mizan.customers.v1.ResolveScreeningMatchResponse
-	(*ApproveScreeningDismissalRequest)(nil),  // 40: mizan.customers.v1.ApproveScreeningDismissalRequest
-	(*ApproveScreeningDismissalResponse)(nil), // 41: mizan.customers.v1.ApproveScreeningDismissalResponse
-	(*RequestCustomerChangeRequest)(nil),      // 42: mizan.customers.v1.RequestCustomerChangeRequest
-	(*RequestCustomerChangeResponse)(nil),     // 43: mizan.customers.v1.RequestCustomerChangeResponse
-	(*ApproveCustomerChangeRequest)(nil),      // 44: mizan.customers.v1.ApproveCustomerChangeRequest
-	(*ApproveCustomerChangeResponse)(nil),     // 45: mizan.customers.v1.ApproveCustomerChangeResponse
-	(*RejectCustomerChangeRequest)(nil),       // 46: mizan.customers.v1.RejectCustomerChangeRequest
-	(*RejectCustomerChangeResponse)(nil),      // 47: mizan.customers.v1.RejectCustomerChangeResponse
-	(*ListCustomerChangesRequest)(nil),        // 48: mizan.customers.v1.ListCustomerChangesRequest
-	(*ListCustomerChangesResponse)(nil),       // 49: mizan.customers.v1.ListCustomerChangesResponse
-	(*timestamppb.Timestamp)(nil),             // 50: google.protobuf.Timestamp
-	(*date.Date)(nil),                         // 51: google.type.Date
+	(*ResolveCustomerActorRequest)(nil),       // 36: mizan.customers.v1.ResolveCustomerActorRequest
+	(*ResolveCustomerActorResponse)(nil),      // 37: mizan.customers.v1.ResolveCustomerActorResponse
+	(*ListScreeningCasesRequest)(nil),         // 38: mizan.customers.v1.ListScreeningCasesRequest
+	(*ListScreeningCasesResponse)(nil),        // 39: mizan.customers.v1.ListScreeningCasesResponse
+	(*ResolveScreeningMatchRequest)(nil),      // 40: mizan.customers.v1.ResolveScreeningMatchRequest
+	(*ResolveScreeningMatchResponse)(nil),     // 41: mizan.customers.v1.ResolveScreeningMatchResponse
+	(*ApproveScreeningDismissalRequest)(nil),  // 42: mizan.customers.v1.ApproveScreeningDismissalRequest
+	(*ApproveScreeningDismissalResponse)(nil), // 43: mizan.customers.v1.ApproveScreeningDismissalResponse
+	(*RequestCustomerChangeRequest)(nil),      // 44: mizan.customers.v1.RequestCustomerChangeRequest
+	(*RequestCustomerChangeResponse)(nil),     // 45: mizan.customers.v1.RequestCustomerChangeResponse
+	(*ApproveCustomerChangeRequest)(nil),      // 46: mizan.customers.v1.ApproveCustomerChangeRequest
+	(*ApproveCustomerChangeResponse)(nil),     // 47: mizan.customers.v1.ApproveCustomerChangeResponse
+	(*RejectCustomerChangeRequest)(nil),       // 48: mizan.customers.v1.RejectCustomerChangeRequest
+	(*RejectCustomerChangeResponse)(nil),      // 49: mizan.customers.v1.RejectCustomerChangeResponse
+	(*ListCustomerChangesRequest)(nil),        // 50: mizan.customers.v1.ListCustomerChangesRequest
+	(*ListCustomerChangesResponse)(nil),       // 51: mizan.customers.v1.ListCustomerChangesResponse
+	(*timestamppb.Timestamp)(nil),             // 52: google.protobuf.Timestamp
+	(*date.Date)(nil),                         // 53: google.type.Date
 }
 var file_mizan_customers_v1_customers_proto_depIdxs = []int32{
 	0,  // 0: mizan.customers.v1.Customer.status:type_name -> mizan.customers.v1.CustomerStatus
 	3,  // 1: mizan.customers.v1.Customer.screening_status:type_name -> mizan.customers.v1.ScreeningStatus
 	1,  // 2: mizan.customers.v1.Customer.kyc_state:type_name -> mizan.customers.v1.KycState
-	50, // 3: mizan.customers.v1.Customer.created_at:type_name -> google.protobuf.Timestamp
-	50, // 4: mizan.customers.v1.Customer.updated_at:type_name -> google.protobuf.Timestamp
+	52, // 3: mizan.customers.v1.Customer.created_at:type_name -> google.protobuf.Timestamp
+	52, // 4: mizan.customers.v1.Customer.updated_at:type_name -> google.protobuf.Timestamp
 	4,  // 5: mizan.customers.v1.ScreeningCase.state:type_name -> mizan.customers.v1.ScreeningCaseState
 	5,  // 6: mizan.customers.v1.ScreeningCase.band:type_name -> mizan.customers.v1.ScreeningBand
-	50, // 7: mizan.customers.v1.ScreeningCase.opened_at:type_name -> google.protobuf.Timestamp
-	50, // 8: mizan.customers.v1.ScreeningCase.decided_at:type_name -> google.protobuf.Timestamp
-	50, // 9: mizan.customers.v1.ScreeningCase.approved_at:type_name -> google.protobuf.Timestamp
-	51, // 10: mizan.customers.v1.CustomerPii.date_of_birth:type_name -> google.type.Date
+	52, // 7: mizan.customers.v1.ScreeningCase.opened_at:type_name -> google.protobuf.Timestamp
+	52, // 8: mizan.customers.v1.ScreeningCase.decided_at:type_name -> google.protobuf.Timestamp
+	52, // 9: mizan.customers.v1.ScreeningCase.approved_at:type_name -> google.protobuf.Timestamp
+	53, // 10: mizan.customers.v1.CustomerPii.date_of_birth:type_name -> google.type.Date
 	2,  // 11: mizan.customers.v1.KycRecord.method:type_name -> mizan.customers.v1.KycMethod
 	1,  // 12: mizan.customers.v1.KycRecord.state:type_name -> mizan.customers.v1.KycState
-	51, // 13: mizan.customers.v1.KycRecord.document_expires_on:type_name -> google.type.Date
-	50, // 14: mizan.customers.v1.KycRecord.submitted_at:type_name -> google.protobuf.Timestamp
-	50, // 15: mizan.customers.v1.KycRecord.decided_at:type_name -> google.protobuf.Timestamp
-	50, // 16: mizan.customers.v1.KycRecord.expires_at:type_name -> google.protobuf.Timestamp
+	53, // 13: mizan.customers.v1.KycRecord.document_expires_on:type_name -> google.type.Date
+	52, // 14: mizan.customers.v1.KycRecord.submitted_at:type_name -> google.protobuf.Timestamp
+	52, // 15: mizan.customers.v1.KycRecord.decided_at:type_name -> google.protobuf.Timestamp
+	52, // 16: mizan.customers.v1.KycRecord.expires_at:type_name -> google.protobuf.Timestamp
 	9,  // 17: mizan.customers.v1.Limit.kind:type_name -> mizan.customers.v1.LimitKind
 	9,  // 18: mizan.customers.v1.LimitOverride.kind:type_name -> mizan.customers.v1.LimitKind
 	7,  // 19: mizan.customers.v1.CustomerChange.kind:type_name -> mizan.customers.v1.ChangeKind
@@ -3922,16 +4014,16 @@ var file_mizan_customers_v1_customers_proto_depIdxs = []int32{
 	20, // 23: mizan.customers.v1.CustomerChange.freeze_lift:type_name -> mizan.customers.v1.FreezeLift
 	21, // 24: mizan.customers.v1.CustomerChange.edd_clear:type_name -> mizan.customers.v1.EddClear
 	22, // 25: mizan.customers.v1.CustomerChange.contact_change:type_name -> mizan.customers.v1.ContactChange
-	50, // 26: mizan.customers.v1.CustomerChange.requested_at:type_name -> google.protobuf.Timestamp
-	50, // 27: mizan.customers.v1.CustomerChange.expires_at:type_name -> google.protobuf.Timestamp
-	50, // 28: mizan.customers.v1.CustomerChange.decided_at:type_name -> google.protobuf.Timestamp
-	51, // 29: mizan.customers.v1.CreateCustomerRequest.date_of_birth:type_name -> google.type.Date
+	52, // 26: mizan.customers.v1.CustomerChange.requested_at:type_name -> google.protobuf.Timestamp
+	52, // 27: mizan.customers.v1.CustomerChange.expires_at:type_name -> google.protobuf.Timestamp
+	52, // 28: mizan.customers.v1.CustomerChange.decided_at:type_name -> google.protobuf.Timestamp
+	53, // 29: mizan.customers.v1.CreateCustomerRequest.date_of_birth:type_name -> google.type.Date
 	12, // 30: mizan.customers.v1.CreateCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
 	12, // 31: mizan.customers.v1.GetCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
 	10, // 32: mizan.customers.v1.RevealCustomerPiiRequest.purpose:type_name -> mizan.customers.v1.RevealPurpose
 	14, // 33: mizan.customers.v1.RevealCustomerPiiResponse.pii:type_name -> mizan.customers.v1.CustomerPii
 	2,  // 34: mizan.customers.v1.SubmitKycRequest.method:type_name -> mizan.customers.v1.KycMethod
-	51, // 35: mizan.customers.v1.SubmitKycRequest.document_expires_on:type_name -> google.type.Date
+	53, // 35: mizan.customers.v1.SubmitKycRequest.document_expires_on:type_name -> google.type.Date
 	15, // 36: mizan.customers.v1.SubmitKycResponse.record:type_name -> mizan.customers.v1.KycRecord
 	16, // 37: mizan.customers.v1.SubmitKycResponse.accounts:type_name -> mizan.customers.v1.CustomerAccount
 	1,  // 38: mizan.customers.v1.GetKycStatusResponse.state:type_name -> mizan.customers.v1.KycState
@@ -3960,28 +4052,30 @@ var file_mizan_customers_v1_customers_proto_depIdxs = []int32{
 	30, // 61: mizan.customers.v1.CustomerService.SubmitKyc:input_type -> mizan.customers.v1.SubmitKycRequest
 	32, // 62: mizan.customers.v1.CustomerService.GetKycStatus:input_type -> mizan.customers.v1.GetKycStatusRequest
 	34, // 63: mizan.customers.v1.CustomerService.GetCustomerLimits:input_type -> mizan.customers.v1.GetCustomerLimitsRequest
-	36, // 64: mizan.customers.v1.CustomerService.ListScreeningCases:input_type -> mizan.customers.v1.ListScreeningCasesRequest
-	38, // 65: mizan.customers.v1.CustomerService.ResolveScreeningMatch:input_type -> mizan.customers.v1.ResolveScreeningMatchRequest
-	40, // 66: mizan.customers.v1.CustomerService.ApproveScreeningDismissal:input_type -> mizan.customers.v1.ApproveScreeningDismissalRequest
-	42, // 67: mizan.customers.v1.CustomerService.RequestCustomerChange:input_type -> mizan.customers.v1.RequestCustomerChangeRequest
-	44, // 68: mizan.customers.v1.CustomerService.ApproveCustomerChange:input_type -> mizan.customers.v1.ApproveCustomerChangeRequest
-	46, // 69: mizan.customers.v1.CustomerService.RejectCustomerChange:input_type -> mizan.customers.v1.RejectCustomerChangeRequest
-	48, // 70: mizan.customers.v1.CustomerService.ListCustomerChanges:input_type -> mizan.customers.v1.ListCustomerChangesRequest
-	25, // 71: mizan.customers.v1.CustomerService.CreateCustomer:output_type -> mizan.customers.v1.CreateCustomerResponse
-	27, // 72: mizan.customers.v1.CustomerService.GetCustomer:output_type -> mizan.customers.v1.GetCustomerResponse
-	29, // 73: mizan.customers.v1.CustomerService.RevealCustomerPii:output_type -> mizan.customers.v1.RevealCustomerPiiResponse
-	31, // 74: mizan.customers.v1.CustomerService.SubmitKyc:output_type -> mizan.customers.v1.SubmitKycResponse
-	33, // 75: mizan.customers.v1.CustomerService.GetKycStatus:output_type -> mizan.customers.v1.GetKycStatusResponse
-	35, // 76: mizan.customers.v1.CustomerService.GetCustomerLimits:output_type -> mizan.customers.v1.GetCustomerLimitsResponse
-	37, // 77: mizan.customers.v1.CustomerService.ListScreeningCases:output_type -> mizan.customers.v1.ListScreeningCasesResponse
-	39, // 78: mizan.customers.v1.CustomerService.ResolveScreeningMatch:output_type -> mizan.customers.v1.ResolveScreeningMatchResponse
-	41, // 79: mizan.customers.v1.CustomerService.ApproveScreeningDismissal:output_type -> mizan.customers.v1.ApproveScreeningDismissalResponse
-	43, // 80: mizan.customers.v1.CustomerService.RequestCustomerChange:output_type -> mizan.customers.v1.RequestCustomerChangeResponse
-	45, // 81: mizan.customers.v1.CustomerService.ApproveCustomerChange:output_type -> mizan.customers.v1.ApproveCustomerChangeResponse
-	47, // 82: mizan.customers.v1.CustomerService.RejectCustomerChange:output_type -> mizan.customers.v1.RejectCustomerChangeResponse
-	49, // 83: mizan.customers.v1.CustomerService.ListCustomerChanges:output_type -> mizan.customers.v1.ListCustomerChangesResponse
-	71, // [71:84] is the sub-list for method output_type
-	58, // [58:71] is the sub-list for method input_type
+	38, // 64: mizan.customers.v1.CustomerService.ListScreeningCases:input_type -> mizan.customers.v1.ListScreeningCasesRequest
+	40, // 65: mizan.customers.v1.CustomerService.ResolveScreeningMatch:input_type -> mizan.customers.v1.ResolveScreeningMatchRequest
+	42, // 66: mizan.customers.v1.CustomerService.ApproveScreeningDismissal:input_type -> mizan.customers.v1.ApproveScreeningDismissalRequest
+	44, // 67: mizan.customers.v1.CustomerService.RequestCustomerChange:input_type -> mizan.customers.v1.RequestCustomerChangeRequest
+	46, // 68: mizan.customers.v1.CustomerService.ApproveCustomerChange:input_type -> mizan.customers.v1.ApproveCustomerChangeRequest
+	48, // 69: mizan.customers.v1.CustomerService.RejectCustomerChange:input_type -> mizan.customers.v1.RejectCustomerChangeRequest
+	50, // 70: mizan.customers.v1.CustomerService.ListCustomerChanges:input_type -> mizan.customers.v1.ListCustomerChangesRequest
+	36, // 71: mizan.customers.v1.CustomerService.ResolveCustomerActor:input_type -> mizan.customers.v1.ResolveCustomerActorRequest
+	25, // 72: mizan.customers.v1.CustomerService.CreateCustomer:output_type -> mizan.customers.v1.CreateCustomerResponse
+	27, // 73: mizan.customers.v1.CustomerService.GetCustomer:output_type -> mizan.customers.v1.GetCustomerResponse
+	29, // 74: mizan.customers.v1.CustomerService.RevealCustomerPii:output_type -> mizan.customers.v1.RevealCustomerPiiResponse
+	31, // 75: mizan.customers.v1.CustomerService.SubmitKyc:output_type -> mizan.customers.v1.SubmitKycResponse
+	33, // 76: mizan.customers.v1.CustomerService.GetKycStatus:output_type -> mizan.customers.v1.GetKycStatusResponse
+	35, // 77: mizan.customers.v1.CustomerService.GetCustomerLimits:output_type -> mizan.customers.v1.GetCustomerLimitsResponse
+	39, // 78: mizan.customers.v1.CustomerService.ListScreeningCases:output_type -> mizan.customers.v1.ListScreeningCasesResponse
+	41, // 79: mizan.customers.v1.CustomerService.ResolveScreeningMatch:output_type -> mizan.customers.v1.ResolveScreeningMatchResponse
+	43, // 80: mizan.customers.v1.CustomerService.ApproveScreeningDismissal:output_type -> mizan.customers.v1.ApproveScreeningDismissalResponse
+	45, // 81: mizan.customers.v1.CustomerService.RequestCustomerChange:output_type -> mizan.customers.v1.RequestCustomerChangeResponse
+	47, // 82: mizan.customers.v1.CustomerService.ApproveCustomerChange:output_type -> mizan.customers.v1.ApproveCustomerChangeResponse
+	49, // 83: mizan.customers.v1.CustomerService.RejectCustomerChange:output_type -> mizan.customers.v1.RejectCustomerChangeResponse
+	51, // 84: mizan.customers.v1.CustomerService.ListCustomerChanges:output_type -> mizan.customers.v1.ListCustomerChangesResponse
+	37, // 85: mizan.customers.v1.CustomerService.ResolveCustomerActor:output_type -> mizan.customers.v1.ResolveCustomerActorResponse
+	72, // [72:86] is the sub-list for method output_type
+	58, // [58:72] is the sub-list for method input_type
 	58, // [58:58] is the sub-list for extension type_name
 	58, // [58:58] is the sub-list for extension extendee
 	0,  // [0:58] is the sub-list for field type_name
@@ -3999,7 +4093,7 @@ func file_mizan_customers_v1_customers_proto_init() {
 		(*CustomerChange_EddClear)(nil),
 		(*CustomerChange_ContactChange)(nil),
 	}
-	file_mizan_customers_v1_customers_proto_msgTypes[30].OneofWrappers = []any{
+	file_mizan_customers_v1_customers_proto_msgTypes[32].OneofWrappers = []any{
 		(*RequestCustomerChangeRequest_LimitOverride)(nil),
 		(*RequestCustomerChangeRequest_TierChange)(nil),
 		(*RequestCustomerChangeRequest_FreezeLift)(nil),
@@ -4012,7 +4106,7 @@ func file_mizan_customers_v1_customers_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mizan_customers_v1_customers_proto_rawDesc), len(file_mizan_customers_v1_customers_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   38,
+			NumMessages:   40,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -63,3 +63,28 @@ func notCustomer(id db.Identity) error {
 	}
 	return nil
 }
+
+// ResolveCustomerActor implements customersv1.CustomerServiceServer: the
+// customer bound to the calling customer actor's subject. It is the only
+// place a login subject becomes a customer id; payments (and anything else
+// acting for a customer) asks here rather than reading the actor as an id
+// (issue #123, decision 51). The request is empty: the subject resolved is
+// the call's own actor, so no caller can ask about another subject.
+func (s *Service) ResolveCustomerActor(ctx context.Context, _ *customersv1.ResolveCustomerActorRequest) (*customersv1.ResolveCustomerActorResponse, error) {
+	id, err := s.identity.Identity(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sub, ok := customerSubject(id.Actor)
+	if !ok {
+		return nil, invalid("x-mizan-actor", "must be a customer actor")
+	}
+	own, err := s.store.CustomerIDBySubject(ctx, id, sub)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, customerNotFound()
+	case err != nil:
+		return nil, s.storeError("customer by subject", err)
+	}
+	return &customersv1.ResolveCustomerActorResponse{CustomerId: own.String()}, nil
+}

@@ -59,6 +59,7 @@ const (
 //	ApproveCustomerChange    -         x       -      -    -
 //	RejectCustomerChange     -         x       -      -    -
 //	ListCustomerChanges      -         x       -      -    -
+//	ResolveCustomerActor     x         -       x      -    x
 //	grpc.health.v1.Health/*  any client with a verified certificate
 //	gRPC reflection          the same (only with GRPC_REFLECTION=true)
 //
@@ -87,6 +88,11 @@ func CustomersPolicy() Policy {
 		customersv1.CustomerService_ApproveCustomerChange_FullMethodName: {Console},
 		customersv1.CustomerService_RejectCustomerChange_FullMethodName:  {Console},
 		customersv1.CustomerService_ListCustomerChanges_FullMethodName:   {Console},
+
+		// A customer actor's login subject to their customer id (issue #123):
+		// for the services that act for a signed-in customer. The handler
+		// refuses any actor but customer:, and resolves only the caller's own.
+		customersv1.CustomerService_ResolveCustomerActor_FullMethodName: {Onboarding, Payments, Prove},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

@@ -4,12 +4,15 @@ import (
 	"context"
 	"slices"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	reflectionv1 "google.golang.org/grpc/reflection/grpc_reflection_v1"
 
+	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
 )
 
@@ -34,7 +37,8 @@ func (p Policy) Allows(method, service string) bool {
 // Caller names, as in each service's certificate CN (scripts/certs.sh).
 const (
 	// API is the customer-facing API backend behind Kong. It calls as the
-	// customer (actor customer:<id>) and forwards the Kong consumer as
+	// customer (actor customer:<login subject>, resolved to the customer by
+	// the customers service) and forwards the Kong consumer as
 	// x-mizan-client-id.
 	API = "api"
 	// Console is the operations console backend (staff, actor user:<id>).
@@ -122,12 +126,48 @@ func authorize(ctx context.Context, p Policy, caller CallerFunc, method string) 
 
 // actFor refuses a customer actor acting for another customer, and an api
 // call that is not a customer's: the api service only ever speaks for the
-// signed-in customer.
-func actFor(c Caller, customerID string) error {
-	own, isCustomer := c.CustomerID()
-	if (isCustomer && own != customerID) || (c.Service == API && !isCustomer) {
-		return paymentserr.New(codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH,
-			"the actor may not act for this customer")
+// signed-in customer. A customer actor's subject is resolved to its customer
+// through the customers service first (customerOf); the actor itself is
+// never compared with a customer id (issue #123). Staff and job actors of
+// the other services are not scoped by customer and cost no call.
+func (s *Service) actFor(ctx context.Context, c Caller, customerID uuid.UUID) error {
+	if !c.isCustomer() {
+		if c.Service == API {
+			return errCustomerMismatch()
+		}
+		return nil
+	}
+	own, err := s.customerOf(ctx, c)
+	if err != nil {
+		return err
+	}
+	if own != customerID {
+		return errCustomerMismatch()
 	}
 	return nil
+}
+
+// customerOf returns the customer bound to a customer actor's login
+// subject, asked of the customers service: the only place that knows it.
+// A subject bound to no customer (not onboarded) is CUSTOMER_NOT_FOUND; a
+// customers service that does not answer is UNAVAILABLE, and the caller
+// has recorded nothing yet, so the client retries the same request.
+func (s *Service) customerOf(ctx context.Context, c Caller) (uuid.UUID, error) {
+	own, err := s.customers.ResolveActor(ctx, c.Actor)
+	switch {
+	case err == nil:
+		return own, nil
+	case customerserr.Reason(err) == customerserr.ReasonName(customersv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND):
+		return uuid.Nil, paymentserr.New(codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND,
+			"the signed-in customer has no customer record")
+	case transient(err):
+		s.log.WarnContext(ctx, "customers did not resolve the customer actor", "error", safeError(err))
+		return uuid.Nil, errUnavailable("the customers service")
+	}
+	return uuid.Nil, s.internal(ctx, "resolve customer actor", err)
+}
+
+func errCustomerMismatch() error {
+	return paymentserr.New(codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH,
+		"the actor may not act for this customer")
 }

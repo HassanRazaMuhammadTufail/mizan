@@ -163,6 +163,17 @@ func TestPayees(t *testing.T) {
 		_, err = e.client.DeletePayee(asCustomer(other), &paymentsv1.DeletePayeeRequest{CustomerId: other.String(),
 			PayeeId: mine.GetPayees()[0].GetId()})
 		wantReason(t, err, codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_PAYEE_NOT_FOUND)
+		// The customer id as the actor is not a login subject (#123), and a
+		// subject bound to nobody has no payees to add, list or delete.
+		for _, actor := range []string{"customer:" + cid.String(), "customer:login-nobody"} {
+			ctx := callAs(API, actor, "mobile-app")
+			_, err = e.client.ListPayees(ctx, &paymentsv1.ListPayeesRequest{CustomerId: cid.String()})
+			wantReason(t, err, codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND)
+			_, err = e.client.AddPayee(ctx, addReq("payee-unbound", cid, e.payeeIBAN(t), "A Name"))
+			wantReason(t, err, codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND)
+			_, err = e.client.DeletePayee(ctx, &paymentsv1.DeletePayeeRequest{CustomerId: cid.String(), PayeeId: mine.GetPayees()[0].GetId()})
+			wantReason(t, err, codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND)
+		}
 		staff, err := e.client.ListPayees(callAs(Console, "user:staff1", ""), &paymentsv1.ListPayeesRequest{CustomerId: cid.String()})
 		if err != nil || len(staff.GetPayees()) != len(mine.GetPayees()) {
 			t.Fatalf("%v %v", staff, err)

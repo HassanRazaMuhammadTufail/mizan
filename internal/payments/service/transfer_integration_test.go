@@ -232,9 +232,24 @@ func callAs(svc, actor, clientID string) context.Context {
 	return metadata.AppendToOutgoingContext(context.Background(), kv...)
 }
 
+// subjects maps each test customer to the login subject they were created
+// (and bound) under. Kong's actor is customer:<subject>, never the customer
+// id: only the customers service maps one to the other (issue #123).
+var subjects sync.Map // uuid.UUID -> string
+
+// actorOf is the customer actor Kong would forward for the customer: their
+// bound login subject. A customer the tests did not create gets a subject
+// bound to nobody.
+func actorOf(cid uuid.UUID) string {
+	if sub, ok := subjects.Load(cid); ok {
+		return "customer:" + sub.(string)
+	}
+	return "customer:unbound-" + cid.String()
+}
+
 // asCustomer calls as the api service on the customer's behalf.
 func asCustomer(cid uuid.UUID) context.Context {
-	return callAs(API, "customer:"+cid.String(), "mobile-app")
+	return callAs(API, actorOf(cid), "mobile-app")
 }
 
 // customer creates a customer and, if verify, verifies their KYC (which
@@ -243,7 +258,10 @@ func (e *env) customer(t *testing.T, verify bool, fund int64) (uuid.UUID, uuid.U
 	t.Helper()
 	n := e.n.Add(1)
 	onb := callAs("onboarding", "system:onboarding", "")
-	r, err := e.customers.CreateCustomer(onb, &customersv1.CreateCustomerRequest{
+	// Created as the signed-in customer, through onboarding as Kong relays
+	// it, so the login subject is bound for real.
+	sub := fmt.Sprintf("login-%d", n)
+	r, err := e.customers.CreateCustomer(callAs("onboarding", "customer:"+sub, ""), &customersv1.CreateCustomerRequest{
 		IdempotencyKey: fmt.Sprintf("create-%d", n), FullName: fmt.Sprintf("Mariam Testcustomer%d Al Hashimi", n),
 		DateOfBirth: &date.Date{Year: 1990, Month: 4, Day: 17}, Nationality: "AE",
 		Mobile: fmt.Sprintf("+9715%08d", n), Email: fmt.Sprintf("mariam%d@example.ae", n),
@@ -252,6 +270,7 @@ func (e *env) customer(t *testing.T, verify bool, fund int64) (uuid.UUID, uuid.U
 		t.Fatal(err)
 	}
 	cid := uuid.MustParse(r.GetCustomer().GetId())
+	subjects.Store(cid, sub)
 	if !verify {
 		return cid, uuid.New()
 	}
@@ -344,8 +363,25 @@ func (e *env) suspend(t *testing.T, cid uuid.UUID) {
 
 func paymentID(err error) string { return paymentserr.Info(err).GetMetadata()["payment_id"] }
 
+// switchedCustomers counts actor resolutions and can make them fail as if
+// the customers service were down.
+type switchedCustomers struct {
+	Customers
+	down     atomic.Bool
+	resolves atomic.Int64
+}
+
+func (c *switchedCustomers) ResolveActor(ctx context.Context, actor string) (uuid.UUID, error) {
+	c.resolves.Add(1)
+	if c.down.Load() {
+		return uuid.Nil, status.Error(codes.Unavailable, "customers is down")
+	}
+	return c.Customers.ResolveActor(ctx, actor)
+}
+
 func TestInternalTransfers(t *testing.T) {
-	e := newEnv(t)
+	sw := &switchedCustomers{}
+	e := newEnv(t, func(_ *env, d *Deps) { sw.Customers = d.Customers; d.Customers = sw })
 	ctx := context.Background()
 	const reference = "December rent flat 12"
 	alice, aliceAcct := e.customer(t, true, 100_000_00)
@@ -399,7 +435,7 @@ func TestInternalTransfers(t *testing.T) {
 			t.Fatal("the replay moved money")
 		}
 		// Keys are per API client: the same key from another app is a new transfer.
-		other := callAs(API, "customer:"+alice.String(), "web-app")
+		other := callAs(API, actorOf(alice), "web-app")
 		r2, err := e.client.CreateInternalTransfer(other, transferReq("rent-dec", alice, aliceAcct, bobAcct, 1))
 		if err != nil || r2.GetReplayed() || r2.GetPayment().GetId() == first.GetPayment().GetId() {
 			t.Fatalf("other client: %v %v", r2, err)
@@ -595,7 +631,7 @@ func TestInternalTransfers(t *testing.T) {
 			{callAs("payments", "system:x", ""), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_RPC_NOT_ALLOWED},
 			{asCustomer(bob), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH},
 			{callAs(API, "user:staff1", "mobile-app"), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH},
-			{callAs(API, "customer:"+alice.String(), ""), codes.Unauthenticated, paymentsv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING},
+			{callAs(API, actorOf(alice), ""), codes.Unauthenticated, paymentsv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING},
 		} {
 			_, err := e.client.CreateInternalTransfer(c.ctx, req)
 			wantReason(t, err, c.code, c.reason)
@@ -605,6 +641,80 @@ func TestInternalTransfers(t *testing.T) {
 		var keys int
 		if err := e.pdb.Super.QueryRow(ctx, `SELECT count(*) FROM payments.idempotency_keys WHERE key = 'authz-1'`).Scan(&keys); err != nil || keys != 0 {
 			t.Fatalf("a refused call claimed a key: %d %v", keys, err)
+		}
+	})
+
+	t.Run("customer actors are resolved through customers, never read as an id (#123)", func(t *testing.T) {
+		keyClaimed := func(key string) bool {
+			var n int
+			if err := e.pdb.Super.QueryRow(ctx, `SELECT count(*) FROM payments.idempotency_keys WHERE key = $1`, key).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n != 0
+		}
+		before := e.balance(t, aliceAcct)
+
+		// Alice's customer id as the actor is not her login: it is bound to
+		// nobody, so payments finds no customer and records nothing.
+		_, err := e.client.CreateInternalTransfer(callAs(API, "customer:"+alice.String(), "mobile-app"),
+			transferReq("idact-1", alice, aliceAcct, bobAcct, 1_00))
+		wantReason(t, err, codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND)
+		// A signed-in person who has not onboarded: every RPC is NOT_FOUND.
+		nobody := callAs(API, "customer:login-nobody", "mobile-app")
+		_, err = e.client.CreateInternalTransfer(nobody, transferReq("idact-2", alice, aliceAcct, bobAcct, 1_00))
+		wantReason(t, err, codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND)
+		_, err = e.client.GetPayment(nobody, &paymentsv1.GetPaymentRequest{PaymentId: first.GetPayment().GetId()})
+		wantReason(t, err, codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND)
+		_, err = e.client.ListPayments(nobody, &paymentsv1.ListPaymentsRequest{CustomerId: alice.String()})
+		wantReason(t, err, codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND)
+
+		// Carol cannot pay from Alice's account, naming Alice or herself, nor
+		// read Alice's payments.
+		_, err = e.client.CreateInternalTransfer(asCustomer(carol), transferReq("idact-3", alice, aliceAcct, bobAcct, 1_00))
+		wantReason(t, err, codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH)
+		_, err = e.client.CreateInternalTransfer(asCustomer(carol), transferReq("idact-4", carol, aliceAcct, bobAcct, 1_00))
+		wantReason(t, err, codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_ACCOUNT_NOT_FOUND)
+		_, err = e.client.GetPayment(asCustomer(carol), &paymentsv1.GetPaymentRequest{PaymentId: first.GetPayment().GetId()})
+		wantReason(t, err, codes.NotFound, paymentsv1.ErrorReason_ERROR_REASON_PAYMENT_NOT_FOUND)
+		_, err = e.client.ListPayments(asCustomer(carol), &paymentsv1.ListPaymentsRequest{CustomerId: alice.String()})
+		wantReason(t, err, codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH)
+
+		// Staff are not resolved; a customer is, once per request.
+		n := sw.resolves.Load()
+		if _, err := e.client.GetPayment(callAs(Console, "user:staff1", ""), &paymentsv1.GetPaymentRequest{PaymentId: first.GetPayment().GetId()}); err != nil {
+			t.Fatal(err)
+		}
+		if sw.resolves.Load() != n {
+			t.Fatal("a staff actor was resolved")
+		}
+		if _, err := e.client.GetPayment(asCustomer(alice), &paymentsv1.GetPaymentRequest{PaymentId: first.GetPayment().GetId()}); err != nil {
+			t.Fatal(err)
+		}
+		if got := sw.resolves.Load() - n; got != 1 {
+			t.Fatalf("%d resolutions for one request", got)
+		}
+
+		// customers down: UNAVAILABLE, nothing claimed or posted; the same
+		// request succeeds once it is back.
+		sw.down.Store(true)
+		req := transferReq("idact-5", alice, aliceAcct, bobAcct, 1_00)
+		_, err = e.client.CreateInternalTransfer(asCustomer(alice), req)
+		wantReason(t, err, codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
+		_, err = e.client.GetPayment(asCustomer(alice), &paymentsv1.GetPaymentRequest{PaymentId: first.GetPayment().GetId()})
+		wantReason(t, err, codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
+		sw.down.Store(false)
+
+		for _, k := range []string{"idact-1", "idact-2", "idact-3", "idact-5"} {
+			if keyClaimed(k) {
+				t.Fatalf("refused request %s claimed its key", k)
+			}
+		}
+		if e.balance(t, aliceAcct) != before {
+			t.Fatal("a refused request moved money")
+		}
+		r, err := e.client.CreateInternalTransfer(asCustomer(alice), req)
+		if err != nil || r.GetPayment().GetState() != paymentsv1.PaymentState_PAYMENT_STATE_SETTLED {
+			t.Fatalf("retry after the outage: %v %v", r, err)
 		}
 	})
 

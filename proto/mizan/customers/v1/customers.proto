@@ -3,8 +3,10 @@
 // The customers service is the only place in Mizan that holds personal data
 // (ADR-007). Only other Mizan services call it, over mutual TLS; Kong never
 // exposes it. The calling service comes from the client certificate and the
-// person or job from the `x-mizan-actor` metadata header (`customer:<id>`,
-// `user:<id>` or `system:<job>`). Neither is ever a request field.
+// person or job from the `x-mizan-actor` metadata header (`customer:<sub>`,
+// `user:<id>` or `system:<job>`). Neither is ever a request field. A
+// customer's `<sub>` is their login subject, not a customer id: this service
+// binds it at CreateCustomer and resolves it (ResolveCustomerActor).
 //
 // Responses carry masked personal data by default. Full personal data comes
 // only from RevealCustomerPii, which records an audit row for every read.
@@ -112,6 +114,14 @@ service CustomerService {
   // ListCustomerChanges returns change requests, oldest first: pending ones by
   // default, or one customer's, or those in one state. Staff only.
   rpc ListCustomerChanges(ListCustomerChangesRequest) returns (ListCustomerChangesResponse);
+
+  // ResolveCustomerActor returns the customer bound to the calling customer
+  // actor (`customer:<subject>`, the subject of the customer's token): the
+  // only place a login subject becomes a customer id. Services that act for
+  // a customer call it instead of reading the actor as a customer id.
+  // CUSTOMER_NOT_FOUND if the subject is bound to no customer (not yet
+  // onboarded); INVALID_REQUEST for a staff or job actor, which has none.
+  rpc ResolveCustomerActor(ResolveCustomerActorRequest) returns (ResolveCustomerActorResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -597,6 +607,15 @@ message GetCustomerLimitsRequest {
 message GetCustomerLimitsResponse {
   string tier = 1;
   repeated Limit limits = 2;
+}
+
+// ResolveCustomerActorRequest is empty: the actor to resolve is the call's
+// own `x-mizan-actor`, so no caller can ask about someone else's subject.
+message ResolveCustomerActorRequest {}
+
+message ResolveCustomerActorResponse {
+  // The customer bound to the actor's subject.
+  string customer_id = 1;
 }
 
 message ListScreeningCasesRequest {

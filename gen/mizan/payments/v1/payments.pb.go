@@ -2,8 +2,10 @@
 //
 // Only other Mizan services call it, over mutual TLS; Kong never exposes it.
 // The calling service comes from the client certificate and the person or
-// job from the `x-mizan-actor` metadata header (`customer:<id>`,
-// `user:<id>` or `system:<job>`). A customer-facing caller (`api`) also sends
+// job from the `x-mizan-actor` metadata header (`customer:<sub>`,
+// `user:<id>` or `system:<job>`). A customer's `<sub>` is their login
+// subject, not a customer id; payments asks the customers service which
+// customer it is bound to before acting. A customer-facing caller (`api`) also sends
 // `x-mizan-client-id`, the API client Kong authenticated, which scopes
 // idempotency keys. None of these is ever a request field.
 //
@@ -198,7 +200,8 @@ const (
 	// PERMISSION_DENIED. The calling service may not call this RPC.
 	ErrorReason_ERROR_REASON_RPC_NOT_ALLOWED ErrorReason = 3
 	// PERMISSION_DENIED. The actor is a customer other than the one the
-	// request names.
+	// request names (as the customers service resolves the actor), or the
+	// customer-facing api service called without a customer actor.
 	ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH ErrorReason = 4
 	// INVALID_ARGUMENT. The idempotency key was used before for a different
 	// request (or another operation). Use a new key.
@@ -208,7 +211,8 @@ const (
 	ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_IN_PROGRESS ErrorReason = 6
 	// NOT_FOUND. No such payment, or not one the caller may see.
 	ErrorReason_ERROR_REASON_PAYMENT_NOT_FOUND ErrorReason = 7
-	// NOT_FOUND. The customers service has no such customer.
+	// NOT_FOUND. The customers service has no such customer, or the calling
+	// customer actor's login subject is bound to no customer (not onboarded).
 	ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND ErrorReason = 8
 	// FAILED_PRECONDITION. The debtor's KYC is not verified (never submitted,
 	// pending, rejected or expired).

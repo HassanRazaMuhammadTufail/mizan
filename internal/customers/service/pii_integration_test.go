@@ -226,6 +226,33 @@ func TestCustomerActorsActOnlyOnTheirOwnRecord(t *testing.T) {
 		}
 	})
 
+	t.Run("ResolveCustomerActor turns the caller's own subject into their customer id", func(t *testing.T) {
+		resolve := func(ctx context.Context) (*customersv1.ResolveCustomerActorResponse, error) {
+			return e.client.ResolveCustomerActor(ctx, &customersv1.ResolveCustomerActorRequest{})
+		}
+		for _, svc := range []string{Payments, Onboarding, Prove} {
+			r, err := resolve(e.as(svc, "customer:sub-alice"))
+			if err != nil || r.GetCustomerId() != alice.String() {
+				t.Fatalf("%s resolving sub-alice: %v %v", svc, r, err)
+			}
+		}
+		if r, err := resolve(e.as(Payments, "customer:sub-bob")); err != nil || r.GetCustomerId() != bob.String() {
+			t.Fatalf("sub-bob: %v %v", r, err)
+		}
+		// A subject bound to nothing, and an actor that is not a customer.
+		_, err := resolve(e.as(Payments, "customer:sub-nobody"))
+		wantStatus(t, err, codes.NotFound, "CUSTOMER_NOT_FOUND")
+		_, err = resolve(e.as(Payments, "user:staff-1"))
+		wantStatus(t, err, codes.InvalidArgument, "INVALID_REQUEST")
+		_, err = resolve(e.as(Payments, "system:payments-recovery"))
+		wantStatus(t, err, codes.InvalidArgument, "INVALID_REQUEST")
+		// Only the services that act for a customer may ask.
+		for _, svc := range []string{Console, AML} {
+			_, err = resolve(e.as(svc, "customer:sub-alice"))
+			wantStatus(t, err, codes.PermissionDenied, "RPC_NOT_ALLOWED")
+		}
+	})
+
 	t.Run("customers created by staff or jobs have no subject; the subject never changes", func(t *testing.T) {
 		cid := e.newCustomer(t)
 		var sub *string
@@ -436,6 +463,8 @@ func TestNoPersonalDataInLogs(t *testing.T) {
 	_, _ = e.client.GetKycStatus(e.customerAs("sub-log-1"), &customersv1.GetKycStatusRequest{CustomerId: a.String()})
 	_, _ = e.client.GetCustomerLimits(e.as(Payments, "system:payments"), &customersv1.GetCustomerLimitsRequest{CustomerId: a.String()})
 	_, _ = e.client.GetCustomerLimits(e.customerAs("sub-log-0"), &customersv1.GetCustomerLimitsRequest{CustomerId: b.String()})
+	_, _ = e.client.ResolveCustomerActor(e.as(Payments, "customer:sub-log-1"), &customersv1.ResolveCustomerActorRequest{})
+	_, _ = e.client.ResolveCustomerActor(e.as(Payments, "customer:sub-nobody"), &customersv1.ResolveCustomerActorRequest{})
 	for _, cid := range []uuid.UUID{a, b, listedID} {
 		if _, err := reveal(e, "user:staff-a", cid, "LOG-1"); err != nil {
 			t.Fatal(err)

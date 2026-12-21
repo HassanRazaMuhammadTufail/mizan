@@ -58,3 +58,19 @@ func (c *Client) KycStatus(ctx context.Context, actor string, customerID uuid.UU
 func (c *Client) Limits(ctx context.Context, actor string, customerID uuid.UUID) (*customersv1.GetCustomerLimitsResponse, error) {
 	return c.customers.GetCustomerLimits(as(ctx, actor), &customersv1.GetCustomerLimitsRequest{CustomerId: customerID.String()})
 }
+
+// ResolveActor returns the customer bound to a customer actor
+// ("customer:<subject>"). The subject is the login's, not a customer id:
+// only the customers service knows which customer it belongs to (issue
+// #123). An unbound subject is CUSTOMER_NOT_FOUND.
+func (c *Client) ResolveActor(ctx context.Context, actor string) (uuid.UUID, error) {
+	r, err := c.customers.ResolveCustomerActor(as(ctx, actor), &customersv1.ResolveCustomerActorRequest{})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	id, err := uuid.Parse(r.GetCustomerId())
+	if err != nil {
+		return uuid.Nil, fmt.Errorf("customersclient: resolved customer id: %w", err)
+	}
+	return id, nil
+}

@@ -127,6 +127,7 @@ intent, idempotency key on writes, identity from the certificate and
 | RequestCustomerChange (idempotent) | yes (P2.7) | console, a person only |
 | ApproveCustomerChange, RejectCustomerChange | yes (P2.7) | console, a person only |
 | ListCustomerChanges | yes (P2.7) | console |
+| ResolveCustomerActor (the caller's own customer actor to its customer id) | yes (#123) | payments, onboarding, prove |
 
 Every RPC is built. The three screening RPCs are the console's alone, not even `prove`'s: they are staff decisions, and a decision needs a person (`x-mizan-actor: user:<id>`), which a job's `system:` actor is refused. The policy table is in
 `internal/customers/service/authz.go`; a test fails if an RPC has no row.
@@ -628,10 +629,19 @@ audit roles.
 | CreateCustomer, `sub` already bound | `ALREADY_EXISTS` `CUSTOMER_ALREADY_ONBOARDED` (one customer per subject; also under a race, by the unique constraint) |
 | CreateCustomer replay (same key, same request) | the bound customer, `replayed`; a key whose customer is not bound to `sub` is `IDEMPOTENCY_KEY_REUSED`, and nothing about that customer is returned |
 | GetCustomer, SubmitKyc, GetKycStatus, GetCustomerLimits | `sub` is resolved to its customer id first (`CustomerIDBySubject`, which reads only that id); a request naming any other id, and an actor whose `sub` is bound to nothing, get `NOT_FOUND` `CUSTOMER_NOT_FOUND` before the named record is read. SubmitKyc checks before its idempotency lookup, so a replayed key cannot reach another customer's record either |
+| ResolveCustomerActor | the customer id bound to `sub`; `NOT_FOUND` `CUSTOMER_NOT_FOUND` if none. The request is empty: only the caller's own actor is resolved |
 | RevealCustomerPii, the screening and change RPCs, the list RPCs | `PERMISSION_DENIED` `RPC_NOT_ALLOWED` whatever service relays it (they need `user:`) |
 
 Staff (`user:`) and job (`system:`) actors are not scoped by customer: the
-policy table and `person()` govern them, unchanged.
+policy table and `person()` govern them, unchanged. ResolveCustomerActor
+refuses them (`INVALID_ARGUMENT`): they have no customer.
+
+**Other services translate through customers.** Customers is the only
+service that knows which customer a subject belongs to. Any other service
+that receives `customer:<sub>` (payments today, through Kong as `api`) asks
+ResolveCustomerActor and does its own ownership checks with the id it gets
+back; none reads the actor as a customer id (decision 51, payments.md
+"Customer actors").
 
 **NOT_FOUND, not PERMISSION_DENIED.** Another customer's id and an id nobody
 has get the same code, reason, message and details from the same work (one
@@ -738,13 +748,9 @@ is the main gap in anonymising at closure.
 
 41. **The customer actor's subject is bound at creation** (`identity_subject`),
     not assumed to be the customer id, because the subject exists first. One
-    customer per subject; the subject never changes. Payments still compares
-    `customer:<id>` with the debtor's customer id, so through Kong a payment
-    only works if the identity provider issues the customer id as `sub` after
-    onboarding; otherwise payments refuses (safe, but broken). Payments should
-    resolve the subject through customers (a lookup RPC) or the identity
-    provider should switch `sub` to the customer id at onboarding. For review
-    before P6 goes end to end.
+    customer per subject; the subject never changes. Other services resolve
+    the subject through customers (decision 51); the identity provider's
+    `sub` is never assumed to be a customer id.
 42. **Foreign and unknown customers are both `NOT_FOUND`** for customer actors,
     so no existence oracle; `PERMISSION_DENIED` is kept for RPCs a customer
     actor may never call.
@@ -780,3 +786,11 @@ is the main gap in anonymising at closure.
     question.
 50. **Event payloads carry ids only, not masked values,** enforced by
     `piiguard` in P4.3's tests rather than at runtime.
+51. **Customers translates customer actors for everyone** (issue #123,
+    option 1): `ResolveCustomerActor` returns the customer bound to the
+    caller's own `customer:<sub>`. A separate RPC rather than an id echoed
+    in GetKycStatus or GetCustomerLimits, because callers must decide
+    ownership before they record anything and cannot name a customer before
+    they know it (payments.md decision 48). Allowed to payments, onboarding
+    and prove; not to console or aml, which never act as a customer. The
+    request carries no subject, so it cannot be used to look up anyone else.
