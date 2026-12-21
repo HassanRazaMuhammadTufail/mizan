@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -264,6 +265,20 @@ func (e *env) railEvents(t *testing.T, pid, status string) int {
 	return n
 }
 
+// settledEvents counts the moves into settled: one per payment, however
+// many copies of the ACSC were applied. (railEvents counts every state
+// change recorded while the status was ACSC, which includes a late
+// held -> sent move that lands after the status was recorded.)
+func (e *env) settledEvents(t *testing.T, pid string) int {
+	t.Helper()
+	var n int
+	if err := e.pdb.Super.QueryRow(context.Background(), `SELECT count(*) FROM payments.payment_events
+		WHERE payment_id = $1 AND to_state = 'settled'`, pid).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
 func TestOutboundPayments(t *testing.T) {
 	e := newOutboundEnv(t)
 	ctx := context.Background()
@@ -425,9 +440,14 @@ func TestOutboundPayments(t *testing.T) {
 			t.Fatal(err)
 		}
 		p := e.waitState(t, r.GetPayment().GetId(), paymentsv1.PaymentState_PAYMENT_STATE_SETTLED)
-		time.Sleep(300 * time.Millisecond) // let the second copy land
-		if e.ledgerTxns(t, p.GetId(), "settle") != 1 || e.railEvents(t, p.GetId(), "ACSC") != 1 {
-			t.Fatal("the duplicate was applied")
+		time.Sleep(300 * time.Millisecond) // let the second copy land (the checks below hold whenever it does)
+		// One settle at the ledger and one move into settled. Not "one ACSC
+		// event": a held -> sent move that lands after the ACSC was recorded
+		// is also recorded with ACSC (finishOnRail then settles from sent),
+		// so two ACSC events can be one application of one status.
+		settles, moves, acsc := e.ledgerTxns(t, p.GetId(), "settle"), e.settledEvents(t, p.GetId()), e.railEvents(t, p.GetId(), "ACSC")
+		if settles != 1 || moves != 1 {
+			t.Fatalf("the duplicate was applied: %d settle ledger txns, %d moves into settled (want 1 and 1); %d ACSC state-change events", settles, moves, acsc)
 		}
 		sr := iso20022.StatusReport{OriginalUETR: p.GetUetr(), OriginalEndToEndID: p.GetEndToEndId(), Status: iso20022.StatusACSC}
 		if res, err := e.svc.ApplyStatusReport(ctx, sr); err != nil || res != StatusDuplicate {
@@ -435,6 +455,50 @@ func TestOutboundPayments(t *testing.T) {
 		}
 		if posted, _ := e.balances(t, acct); posted != 400_00 {
 			t.Fatalf("posted %d", posted)
+		}
+	})
+
+	t.Run("the same pacs.002 applied concurrently: settled once", func(t *testing.T) {
+		cid, acct, payee := payer(t, 500_00)
+		e.rule(t, rail.Rule{Mode: rail.ModeDrop}) // sent, and no status yet
+		r, err := e.client.CreateOutboundPayment(asCustomer(cid), outReq("out-dup-conc", cid, acct, payee, 100_00))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := r.GetPayment()
+		sr := iso20022.StatusReport{OriginalUETR: p.GetUetr(), OriginalEndToEndID: p.GetEndToEndId(), Status: iso20022.StatusACSC}
+		const n = 8
+		var ready, done sync.WaitGroup
+		start := make(chan struct{})
+		results := make([]StatusResult, n)
+		errs := make([]error, n)
+		ready.Add(n)
+		done.Add(n)
+		for i := range n {
+			go func() {
+				defer done.Done()
+				ready.Done()
+				<-start
+				results[i], errs[i] = e.svc.ApplyStatusReport(ctx, sr)
+			}()
+		}
+		ready.Wait()
+		close(start)
+		done.Wait()
+		for i := range n {
+			if errs[i] != nil || (results[i] != StatusApplied && results[i] != StatusDuplicate) {
+				t.Fatalf("copy %d: %s %v", i, results[i], errs[i])
+			}
+		}
+		if g := e.get(t, p.GetId()); g.GetState() != paymentsv1.PaymentState_PAYMENT_STATE_SETTLED {
+			t.Fatalf("%s", g.GetState())
+		}
+		settles, events := e.ledgerTxns(t, p.GetId(), "settle"), e.settledEvents(t, p.GetId())
+		if settles != 1 || events != 1 {
+			t.Fatalf("%d settle ledger txns, %d sent->settled events (want 1 and 1); results %v", settles, events, results)
+		}
+		if posted, pending := e.balances(t, acct); posted != 400_00 || pending != 0 {
+			t.Fatalf("posted %d pending %d", posted, pending)
 		}
 	})
 
