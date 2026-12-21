@@ -337,11 +337,14 @@ sbom: ## CycloneDX SBOM of the SERVICE image in sbom-<service>.cdx.json (git-ign
 # a container, and the Docker socket is passed in so it can start Postgres
 # (and Ryuk, its clean-up container). On Linux (CI) the same command runs on
 # the runner's network, so local runs and CI take the same path.
+# PROVE_IDLE_IN_TX=5s (opt-in, off by default) sets
+# idle_in_transaction_session_timeout on the ledger's database login, so
+# Postgres ends a transaction its client abandoned.
 # PROVE_ON_HOST=1 runs the harness directly on this machine instead (with
 # the Go version go.mod names on PATH: the harness builds ./cmd/ledger).
 PROVE_SEED   ?= 20261220
 PROVE_REPORT ?= bin/prove-report.json
-PROVE_ARGS    = --embedded --seed $(PROVE_SEED) --controls --commit "$$(git rev-parse HEAD)" --report $(PROVE_REPORT)
+PROVE_ARGS    = --embedded --seed $(PROVE_SEED) --controls --commit "$$(git rev-parse HEAD)" --report $(PROVE_REPORT) $(if $(PROVE_IDLE_IN_TX),--idle-in-tx-timeout $(PROVE_IDLE_IN_TX))
 
 .PHONY: prove
 prove: ## Proof harness: invariants I1-I6, scenarios 1-5 and 9, and the negative controls (Docker)
