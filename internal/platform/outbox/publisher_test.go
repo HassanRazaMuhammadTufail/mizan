@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"math/rand"
 	"os"
 	"sync"
@@ -14,7 +13,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/moby/moby/api/types/container"
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
@@ -26,14 +24,12 @@ import (
 
 	eventsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/kafkatest"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/outbox"
 )
 
 const (
-	pgImage = "postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a"
-	// Same Kafka version as compose (P4.1), in the GraalVM native build,
-	// which starts in seconds and needs a fraction of the JVM's memory.
-	kafkaImage = "apache/kafka-native:4.1.1@sha256:b8faca36f5385f90e46861ea0b2f532ebed86e9b2868b717c75a67f6fda0c7ce"
+	pgImage    = "postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a"
 	pw         = "test-only-password"
 	partitions = 4
 )
@@ -88,85 +84,14 @@ func startInfra() error {
 	}
 	cleanups = append(cleanups, infra.super.Close)
 
-	// Kafka occasionally exits during start-up on a busy runner; a start is
-	// tried up to three times, and a failure carries the end of Kafka's log.
-	var kc testcontainers.Container
-	for attempt := 1; ; attempt++ {
-		kc, err = startKafka(ctx)
-		if err == nil {
-			break
-		}
-		if kc != nil {
-			err = fmt.Errorf("%w; kafka log: %s", err, containerLogTail(ctx, kc))
-			_ = testcontainers.TerminateContainer(kc)
-		}
-		if attempt == 3 {
-			return fmt.Errorf("start kafka: %w", err)
-		}
-	}
-	cleanups = append(cleanups, func() { _ = testcontainers.TerminateContainer(kc) })
-	ep, err := kc.PortEndpoint(ctx, "9093/tcp", "")
+	// Kafka: the shared test broker, whose start is retried (kafkatest).
+	kc, brokers, err := kafkatest.Start(ctx, nil)
 	if err != nil {
 		return err
 	}
-	infra.brokers = []string{ep}
+	cleanups = append(cleanups, func() { _ = testcontainers.TerminateContainer(kc) })
+	infra.brokers = brokers
 	return nil
-}
-
-// startKafka runs the single-node test broker. Kafka must advertise the
-// address the test reaches it at, which is known only once the port is
-// mapped: the entrypoint waits for it.
-func startKafka(ctx context.Context) (testcontainers.Container, error) {
-	return testcontainers.Run(ctx, kafkaImage,
-		testcontainers.WithExposedPorts("9093/tcp"),
-		testcontainers.WithEnv(map[string]string{
-			"KAFKA_NODE_ID":                                  "1",
-			"KAFKA_PROCESS_ROLES":                            "broker,controller",
-			"KAFKA_LISTENERS":                                "PLAINTEXT://0.0.0.0:9093,BROKER://0.0.0.0:9092,CONTROLLER://0.0.0.0:9094",
-			"KAFKA_LISTENER_SECURITY_PROTOCOL_MAP":           "BROKER:PLAINTEXT,PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT",
-			"KAFKA_INTER_BROKER_LISTENER_NAME":               "BROKER",
-			"KAFKA_CONTROLLER_LISTENER_NAMES":                "CONTROLLER",
-			"KAFKA_CONTROLLER_QUORUM_VOTERS":                 "1@localhost:9094",
-			"KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR":         "1",
-			"KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR": "1",
-			"KAFKA_TRANSACTION_STATE_LOG_MIN_ISR":            "1",
-			"KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS":         "0",
-			"KAFKA_AUTO_CREATE_TOPICS_ENABLE":                "false",
-			"KAFKA_OPTS":                                     "-Xmx256m",
-		}),
-		testcontainers.WithHostConfigModifier(func(hc *container.HostConfig) { hc.Memory = 640 << 20 }),
-		testcontainers.WithEntrypoint("bash", "-c",
-			`while [ ! -f /tmp/advertised ]; do sleep 0.1; done; export KAFKA_ADVERTISED_LISTENERS="$(cat /tmp/advertised)"; exec /etc/kafka/docker/run`),
-		testcontainers.WithLifecycleHooks(testcontainers.ContainerLifecycleHooks{
-			PostStarts: []testcontainers.ContainerHook{func(ctx context.Context, c testcontainers.Container) error {
-				if err := wait.ForMappedPort("9093/tcp").WaitUntilReady(ctx, c); err != nil {
-					return err
-				}
-				ep, err := c.PortEndpoint(ctx, "9093/tcp", "PLAINTEXT")
-				if err != nil {
-					return err
-				}
-				if err := c.CopyToContainer(ctx, []byte(ep+",BROKER://localhost:9092"), "/tmp/advertised", 0o644); err != nil {
-					return err
-				}
-				return wait.ForLog("Kafka Server started").WithStartupTimeout(2*time.Minute).WaitUntilReady(ctx, c)
-			}},
-		}),
-	)
-}
-
-// containerLogTail returns the last 2 KB of a container's log, for errors.
-func containerLogTail(ctx context.Context, c testcontainers.Container) string {
-	rc, err := c.Logs(ctx)
-	if err != nil {
-		return "(no log: " + err.Error() + ")"
-	}
-	defer func() { _ = rc.Close() }()
-	b, _ := io.ReadAll(io.LimitReader(rc, 1<<20))
-	if len(b) > 2048 {
-		b = b[len(b)-2048:]
-	}
-	return string(b)
 }
 
 func dsn(user, pass string) string {
