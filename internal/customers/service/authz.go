@@ -55,6 +55,10 @@ const (
 //	ListScreeningCases       -         x       -      -    -
 //	ResolveScreeningMatch    -         x       -      -    -
 //	ApproveScreeningDismissal -        x       -      -    -
+//	RequestCustomerChange    -         x       -      -    -
+//	ApproveCustomerChange    -         x       -      -    -
+//	RejectCustomerChange     -         x       -      -    -
+//	ListCustomerChanges      -         x       -      -    -
 //	grpc.health.v1.Health/*  any client with a verified certificate
 //	gRPC reflection          the same (only with GRPC_REFLECTION=true)
 //
@@ -74,6 +78,13 @@ func CustomersPolicy() Policy {
 		customersv1.CustomerService_ListScreeningCases_FullMethodName:        {Console},
 		customersv1.CustomerService_ResolveScreeningMatch_FullMethodName:     {Console},
 		customersv1.CustomerService_ApproveScreeningDismissal_FullMethodName: {Console},
+
+		// Maker-checker changes (P2.7) are staff decisions too, by people
+		// (the handlers refuse a system: actor).
+		customersv1.CustomerService_RequestCustomerChange_FullMethodName: {Console},
+		customersv1.CustomerService_ApproveCustomerChange_FullMethodName: {Console},
+		customersv1.CustomerService_RejectCustomerChange_FullMethodName:  {Console},
+		customersv1.CustomerService_ListCustomerChanges_FullMethodName:   {Console},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

@@ -44,6 +44,10 @@ const (
 	CustomerService_ListScreeningCases_FullMethodName        = "/mizan.customers.v1.CustomerService/ListScreeningCases"
 	CustomerService_ResolveScreeningMatch_FullMethodName     = "/mizan.customers.v1.CustomerService/ResolveScreeningMatch"
 	CustomerService_ApproveScreeningDismissal_FullMethodName = "/mizan.customers.v1.CustomerService/ApproveScreeningDismissal"
+	CustomerService_RequestCustomerChange_FullMethodName     = "/mizan.customers.v1.CustomerService/RequestCustomerChange"
+	CustomerService_ApproveCustomerChange_FullMethodName     = "/mizan.customers.v1.CustomerService/ApproveCustomerChange"
+	CustomerService_RejectCustomerChange_FullMethodName      = "/mizan.customers.v1.CustomerService/RejectCustomerChange"
+	CustomerService_ListCustomerChanges_FullMethodName       = "/mizan.customers.v1.CustomerService/ListCustomerChanges"
 )
 
 // CustomerServiceClient is the client API for CustomerService service.
@@ -76,8 +80,9 @@ type CustomerServiceClient interface {
 	SubmitKyc(ctx context.Context, in *SubmitKycRequest, opts ...grpc.CallOption) (*SubmitKycResponse, error)
 	// GetKycStatus returns the customer's current KYC state and latest record.
 	GetKycStatus(ctx context.Context, in *GetKycStatusRequest, opts ...grpc.CallOption) (*GetKycStatusResponse, error)
-	// GetCustomerLimits returns the limits that apply to the customer now,
-	// from their tier.
+	// GetCustomerLimits returns the limits that apply to the customer now:
+	// their tier's, each replaced by a per-customer override where an approved
+	// change request set one (Limit.overridden).
 	GetCustomerLimits(ctx context.Context, in *GetCustomerLimitsRequest, opts ...grpc.CallOption) (*GetCustomerLimitsResponse, error)
 	// ListScreeningCases returns sanctions screening cases a person has to
 	// decide or that are being closed, oldest first. Staff only.
@@ -94,6 +99,31 @@ type CustomerServiceClient interface {
 	// different person from the one who dismissed it (SAME_MAKER_AND_CHECKER).
 	// Staff only.
 	ApproveScreeningDismissal(ctx context.Context, in *ApproveScreeningDismissalRequest, opts ...grpc.CallOption) (*ApproveScreeningDismissalResponse, error)
+	// RequestCustomerChange records one person's (the maker's) request for a
+	// sensitive change to a customer: a limit override, a tier change, lifting
+	// a confirmed sanctions freeze, clearing enhanced due diligence, or new
+	// contact details. Nothing changes until a different person approves it
+	// (ApproveCustomerChange) before expires_at. One request per customer and
+	// kind may be pending (CHANGE_ALREADY_PENDING). For a freeze lift the
+	// ledger's request to unfreeze the account is made here, as the maker; if
+	// the ledger is down the request is recorded and repeating it (same key)
+	// finishes the ledger step. Idempotent per (calling service,
+	// idempotency_key). Staff only, a person only.
+	RequestCustomerChange(ctx context.Context, in *RequestCustomerChangeRequest, opts ...grpc.CallOption) (*RequestCustomerChangeResponse, error)
+	// ApproveCustomerChange is the checker's approval: it applies the change.
+	// The approver must not be the maker (SAME_MAKER_AND_CHECKER), and an
+	// expired request cannot be approved (CHANGE_REQUEST_EXPIRED). For a freeze
+	// lift the same person also approves the ledger's request, so the ledger's
+	// own maker-checker is satisfied by the same two people. Approving an
+	// approved request returns it and changes nothing. Staff only, a person only.
+	ApproveCustomerChange(ctx context.Context, in *ApproveCustomerChangeRequest, opts ...grpc.CallOption) (*ApproveCustomerChangeResponse, error)
+	// RejectCustomerChange is the checker's refusal; nothing changes. The maker
+	// cannot reject their own request (it lapses at expires_at instead).
+	// Rejecting a rejected request returns it. Staff only, a person only.
+	RejectCustomerChange(ctx context.Context, in *RejectCustomerChangeRequest, opts ...grpc.CallOption) (*RejectCustomerChangeResponse, error)
+	// ListCustomerChanges returns change requests, oldest first: pending ones by
+	// default, or one customer's, or those in one state. Staff only.
+	ListCustomerChanges(ctx context.Context, in *ListCustomerChangesRequest, opts ...grpc.CallOption) (*ListCustomerChangesResponse, error)
 }
 
 type customerServiceClient struct {
@@ -194,6 +224,46 @@ func (c *customerServiceClient) ApproveScreeningDismissal(ctx context.Context, i
 	return out, nil
 }
 
+func (c *customerServiceClient) RequestCustomerChange(ctx context.Context, in *RequestCustomerChangeRequest, opts ...grpc.CallOption) (*RequestCustomerChangeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RequestCustomerChangeResponse)
+	err := c.cc.Invoke(ctx, CustomerService_RequestCustomerChange_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *customerServiceClient) ApproveCustomerChange(ctx context.Context, in *ApproveCustomerChangeRequest, opts ...grpc.CallOption) (*ApproveCustomerChangeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApproveCustomerChangeResponse)
+	err := c.cc.Invoke(ctx, CustomerService_ApproveCustomerChange_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *customerServiceClient) RejectCustomerChange(ctx context.Context, in *RejectCustomerChangeRequest, opts ...grpc.CallOption) (*RejectCustomerChangeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RejectCustomerChangeResponse)
+	err := c.cc.Invoke(ctx, CustomerService_RejectCustomerChange_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *customerServiceClient) ListCustomerChanges(ctx context.Context, in *ListCustomerChangesRequest, opts ...grpc.CallOption) (*ListCustomerChangesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListCustomerChangesResponse)
+	err := c.cc.Invoke(ctx, CustomerService_ListCustomerChanges_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CustomerServiceServer is the server API for CustomerService service.
 // All implementations must embed UnimplementedCustomerServiceServer
 // for forward compatibility.
@@ -224,8 +294,9 @@ type CustomerServiceServer interface {
 	SubmitKyc(context.Context, *SubmitKycRequest) (*SubmitKycResponse, error)
 	// GetKycStatus returns the customer's current KYC state and latest record.
 	GetKycStatus(context.Context, *GetKycStatusRequest) (*GetKycStatusResponse, error)
-	// GetCustomerLimits returns the limits that apply to the customer now,
-	// from their tier.
+	// GetCustomerLimits returns the limits that apply to the customer now:
+	// their tier's, each replaced by a per-customer override where an approved
+	// change request set one (Limit.overridden).
 	GetCustomerLimits(context.Context, *GetCustomerLimitsRequest) (*GetCustomerLimitsResponse, error)
 	// ListScreeningCases returns sanctions screening cases a person has to
 	// decide or that are being closed, oldest first. Staff only.
@@ -242,6 +313,31 @@ type CustomerServiceServer interface {
 	// different person from the one who dismissed it (SAME_MAKER_AND_CHECKER).
 	// Staff only.
 	ApproveScreeningDismissal(context.Context, *ApproveScreeningDismissalRequest) (*ApproveScreeningDismissalResponse, error)
+	// RequestCustomerChange records one person's (the maker's) request for a
+	// sensitive change to a customer: a limit override, a tier change, lifting
+	// a confirmed sanctions freeze, clearing enhanced due diligence, or new
+	// contact details. Nothing changes until a different person approves it
+	// (ApproveCustomerChange) before expires_at. One request per customer and
+	// kind may be pending (CHANGE_ALREADY_PENDING). For a freeze lift the
+	// ledger's request to unfreeze the account is made here, as the maker; if
+	// the ledger is down the request is recorded and repeating it (same key)
+	// finishes the ledger step. Idempotent per (calling service,
+	// idempotency_key). Staff only, a person only.
+	RequestCustomerChange(context.Context, *RequestCustomerChangeRequest) (*RequestCustomerChangeResponse, error)
+	// ApproveCustomerChange is the checker's approval: it applies the change.
+	// The approver must not be the maker (SAME_MAKER_AND_CHECKER), and an
+	// expired request cannot be approved (CHANGE_REQUEST_EXPIRED). For a freeze
+	// lift the same person also approves the ledger's request, so the ledger's
+	// own maker-checker is satisfied by the same two people. Approving an
+	// approved request returns it and changes nothing. Staff only, a person only.
+	ApproveCustomerChange(context.Context, *ApproveCustomerChangeRequest) (*ApproveCustomerChangeResponse, error)
+	// RejectCustomerChange is the checker's refusal; nothing changes. The maker
+	// cannot reject their own request (it lapses at expires_at instead).
+	// Rejecting a rejected request returns it. Staff only, a person only.
+	RejectCustomerChange(context.Context, *RejectCustomerChangeRequest) (*RejectCustomerChangeResponse, error)
+	// ListCustomerChanges returns change requests, oldest first: pending ones by
+	// default, or one customer's, or those in one state. Staff only.
+	ListCustomerChanges(context.Context, *ListCustomerChangesRequest) (*ListCustomerChangesResponse, error)
 	mustEmbedUnimplementedCustomerServiceServer()
 }
 
@@ -278,6 +374,18 @@ func (UnimplementedCustomerServiceServer) ResolveScreeningMatch(context.Context,
 }
 func (UnimplementedCustomerServiceServer) ApproveScreeningDismissal(context.Context, *ApproveScreeningDismissalRequest) (*ApproveScreeningDismissalResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApproveScreeningDismissal not implemented")
+}
+func (UnimplementedCustomerServiceServer) RequestCustomerChange(context.Context, *RequestCustomerChangeRequest) (*RequestCustomerChangeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RequestCustomerChange not implemented")
+}
+func (UnimplementedCustomerServiceServer) ApproveCustomerChange(context.Context, *ApproveCustomerChangeRequest) (*ApproveCustomerChangeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApproveCustomerChange not implemented")
+}
+func (UnimplementedCustomerServiceServer) RejectCustomerChange(context.Context, *RejectCustomerChangeRequest) (*RejectCustomerChangeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RejectCustomerChange not implemented")
+}
+func (UnimplementedCustomerServiceServer) ListCustomerChanges(context.Context, *ListCustomerChangesRequest) (*ListCustomerChangesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListCustomerChanges not implemented")
 }
 func (UnimplementedCustomerServiceServer) mustEmbedUnimplementedCustomerServiceServer() {}
 func (UnimplementedCustomerServiceServer) testEmbeddedByValue()                         {}
@@ -462,6 +570,78 @@ func _CustomerService_ApproveScreeningDismissal_Handler(srv interface{}, ctx con
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CustomerService_RequestCustomerChange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RequestCustomerChangeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CustomerServiceServer).RequestCustomerChange(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CustomerService_RequestCustomerChange_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CustomerServiceServer).RequestCustomerChange(ctx, req.(*RequestCustomerChangeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CustomerService_ApproveCustomerChange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApproveCustomerChangeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CustomerServiceServer).ApproveCustomerChange(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CustomerService_ApproveCustomerChange_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CustomerServiceServer).ApproveCustomerChange(ctx, req.(*ApproveCustomerChangeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CustomerService_RejectCustomerChange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RejectCustomerChangeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CustomerServiceServer).RejectCustomerChange(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CustomerService_RejectCustomerChange_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CustomerServiceServer).RejectCustomerChange(ctx, req.(*RejectCustomerChangeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _CustomerService_ListCustomerChanges_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListCustomerChangesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CustomerServiceServer).ListCustomerChanges(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CustomerService_ListCustomerChanges_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CustomerServiceServer).ListCustomerChanges(ctx, req.(*ListCustomerChangesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CustomerService_ServiceDesc is the grpc.ServiceDesc for CustomerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -504,6 +684,22 @@ var CustomerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ApproveScreeningDismissal",
 			Handler:    _CustomerService_ApproveScreeningDismissal_Handler,
+		},
+		{
+			MethodName: "RequestCustomerChange",
+			Handler:    _CustomerService_RequestCustomerChange_Handler,
+		},
+		{
+			MethodName: "ApproveCustomerChange",
+			Handler:    _CustomerService_ApproveCustomerChange_Handler,
+		},
+		{
+			MethodName: "RejectCustomerChange",
+			Handler:    _CustomerService_RejectCustomerChange_Handler,
+		},
+		{
+			MethodName: "ListCustomerChanges",
+			Handler:    _CustomerService_ListCustomerChanges_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

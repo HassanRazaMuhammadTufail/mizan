@@ -99,7 +99,7 @@ func newKycEnv(t *testing.T) *kycEnv {
 		t.Fatal(err)
 	}
 	log := logging.New(e.logs, "customers", slog.LevelDebug)
-	e.svc, err = New(Deps{Store: st, Kyc: st, Screening: st, Lists: testLists(t), Ledger: e.ledger, Verifier: e.mock, Sealer: ciph, Hasher: keys,
+	e.svc, err = New(Deps{Store: st, Kyc: st, Screening: st, Changes: st, Lists: testLists(t), Ledger: e.ledger, Verifier: e.mock, Sealer: ciph, Hasher: keys,
 		Identity: MetadataIdentity{}, Logger: log})
 	if err != nil {
 		t.Fatal(err)

@@ -59,6 +59,7 @@ type Service struct {
 	store    Store
 	kyc      KycStore
 	screen   ScreeningStore
+	changes  ChangeStore
 	lists    *Lists
 	ledger   Ledger
 	verifier IDVerifier
@@ -69,6 +70,8 @@ type Service struct {
 	log      *slog.Logger
 	now      func() time.Time
 	newID    func() (uuid.UUID, error)
+
+	changeTTL time.Duration
 }
 
 // Deps are what New needs.
@@ -77,6 +80,11 @@ type Deps struct {
 	Kyc   KycStore // KYC, accounts and limits; *store.Store
 	// Screening records screening results and decisions; *store.Store.
 	Screening ScreeningStore
+	// Changes records maker-checker change requests; *store.Store.
+	Changes ChangeStore
+	// ChangeTTL is how long a change request waits for a checker before it
+	// expires. Default DefaultChangeTTL; at most MaxChangeTTL.
+	ChangeTTL time.Duration
 	// Lists are the loaded sanctions and PEP lists (LoadLists). Required:
 	// a customer service that cannot screen must not start.
 	Lists    *Lists
@@ -94,9 +102,15 @@ type Deps struct {
 
 // New returns the customers service.
 func New(d Deps) (*Service, error) {
-	if d.Store == nil || d.Kyc == nil || d.Screening == nil || d.Lists == nil || d.Ledger == nil || d.Verifier == nil ||
+	if d.Store == nil || d.Kyc == nil || d.Screening == nil || d.Changes == nil || d.Lists == nil || d.Ledger == nil || d.Verifier == nil ||
 		d.Sealer == nil || d.Hasher == nil || d.Identity == nil {
-		return nil, errors.New("customers service: store, kyc store, screening store, lists, ledger, verifier, sealer, hasher and identity are required")
+		return nil, errors.New("customers service: store, kyc store, screening store, change store, lists, ledger, verifier, sealer, hasher and identity are required")
+	}
+	if d.ChangeTTL == 0 {
+		d.ChangeTTL = DefaultChangeTTL
+	}
+	if d.ChangeTTL < time.Second || d.ChangeTTL > MaxChangeTTL {
+		return nil, errors.New("customers service: ChangeTTL must be between 1s and 30 days")
 	}
 	if d.SystemService == "" {
 		d.SystemService = "customers"
@@ -107,7 +121,7 @@ func New(d Deps) (*Service, error) {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	return &Service{store: d.Store, kyc: d.Kyc, screen: d.Screening, lists: d.Lists, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
+	return &Service{store: d.Store, kyc: d.Kyc, screen: d.Screening, changes: d.Changes, changeTTL: d.ChangeTTL, lists: d.Lists, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
 		sealer: d.Sealer, hasher: d.Hasher, identity: d.Identity,
 		log: d.Logger, now: time.Now, newID: uuid.NewV7}, nil
 }

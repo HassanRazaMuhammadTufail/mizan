@@ -318,7 +318,8 @@ func (s *Service) GetKycStatus(ctx context.Context, req *customersv1.GetKycStatu
 }
 
 // GetCustomerLimits implements customersv1.CustomerServiceServer: the limits
-// of the customer's tier. They apply whatever the customer's status; whether
+// of the customer's tier, each replaced by the customer's override where an
+// approved change request set one. They apply whatever the customer's status; whether
 // a suspended customer may pay at all is the caller's check
 // (GetKycStatus.customer_status).
 func (s *Service) GetCustomerLimits(ctx context.Context, req *customersv1.GetCustomerLimitsRequest) (*customersv1.GetCustomerLimitsResponse, error) {
@@ -337,13 +338,14 @@ func (s *Service) GetCustomerLimits(ctx context.Context, req *customersv1.GetCus
 	if err != nil {
 		return nil, s.storeError("get customer", err)
 	}
-	ls, err := s.kyc.TierLimits(ctx, id, c.Tier)
+	ls, err := s.changes.CustomerLimits(ctx, id, cid, c.Tier)
 	if err != nil {
-		return nil, s.storeError("tier limits", err)
+		return nil, s.storeError("customer limits", err)
 	}
 	resp := &customersv1.GetCustomerLimitsResponse{Tier: c.Tier}
 	for _, l := range ls {
-		resp.Limits = append(resp.Limits, &customersv1.Limit{Kind: limitKind(l.Kind), Currency: l.Currency, AmountMinor: l.AmountMinor})
+		resp.Limits = append(resp.Limits, &customersv1.Limit{Kind: limitKind(l.Kind), Currency: l.Currency, AmountMinor: l.AmountMinor,
+			Overridden: l.Overridden, TierAmountMinor: l.TierAmount})
 	}
 	return resp, nil
 }

@@ -53,8 +53,9 @@ service CustomerService {
   // GetKycStatus returns the customer's current KYC state and latest record.
   rpc GetKycStatus(GetKycStatusRequest) returns (GetKycStatusResponse);
 
-  // GetCustomerLimits returns the limits that apply to the customer now,
-  // from their tier.
+  // GetCustomerLimits returns the limits that apply to the customer now:
+  // their tier's, each replaced by a per-customer override where an approved
+  // change request set one (Limit.overridden).
   rpc GetCustomerLimits(GetCustomerLimitsRequest) returns (GetCustomerLimitsResponse);
 
   // ListScreeningCases returns sanctions screening cases a person has to
@@ -74,6 +75,35 @@ service CustomerService {
   // different person from the one who dismissed it (SAME_MAKER_AND_CHECKER).
   // Staff only.
   rpc ApproveScreeningDismissal(ApproveScreeningDismissalRequest) returns (ApproveScreeningDismissalResponse);
+
+  // RequestCustomerChange records one person's (the maker's) request for a
+  // sensitive change to a customer: a limit override, a tier change, lifting
+  // a confirmed sanctions freeze, clearing enhanced due diligence, or new
+  // contact details. Nothing changes until a different person approves it
+  // (ApproveCustomerChange) before expires_at. One request per customer and
+  // kind may be pending (CHANGE_ALREADY_PENDING). For a freeze lift the
+  // ledger's request to unfreeze the account is made here, as the maker; if
+  // the ledger is down the request is recorded and repeating it (same key)
+  // finishes the ledger step. Idempotent per (calling service,
+  // idempotency_key). Staff only, a person only.
+  rpc RequestCustomerChange(RequestCustomerChangeRequest) returns (RequestCustomerChangeResponse);
+
+  // ApproveCustomerChange is the checker's approval: it applies the change.
+  // The approver must not be the maker (SAME_MAKER_AND_CHECKER), and an
+  // expired request cannot be approved (CHANGE_REQUEST_EXPIRED). For a freeze
+  // lift the same person also approves the ledger's request, so the ledger's
+  // own maker-checker is satisfied by the same two people. Approving an
+  // approved request returns it and changes nothing. Staff only, a person only.
+  rpc ApproveCustomerChange(ApproveCustomerChangeRequest) returns (ApproveCustomerChangeResponse);
+
+  // RejectCustomerChange is the checker's refusal; nothing changes. The maker
+  // cannot reject their own request (it lapses at expires_at instead).
+  // Rejecting a rejected request returns it. Staff only, a person only.
+  rpc RejectCustomerChange(RejectCustomerChangeRequest) returns (RejectCustomerChangeResponse);
+
+  // ListCustomerChanges returns change requests, oldest first: pending ones by
+  // default, or one customer's, or those in one state. Staff only.
+  rpc ListCustomerChanges(ListCustomerChangesRequest) returns (ListCustomerChangesResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -158,6 +188,35 @@ enum ScreeningDecision {
   SCREENING_DECISION_DISMISS = 2;
 }
 
+// ChangeKind is what a change request changes.
+enum ChangeKind {
+  CHANGE_KIND_UNSPECIFIED = 0;
+  // Set or remove a per-customer limit that replaces the tier's.
+  CHANGE_KIND_LIMIT_OVERRIDE = 1;
+  // Move an active customer to another tier.
+  CHANGE_KIND_TIER_CHANGE = 2;
+  // Lift a confirmed sanctions freeze: the case is closed, the customer
+  // restored and their ledger account made active.
+  CHANGE_KIND_FREEZE_LIFT = 3;
+  // Clear the enhanced due diligence flag.
+  CHANGE_KIND_EDD_CLEAR = 4;
+  // Replace the mobile number, the email address, or both.
+  CHANGE_KIND_CONTACT_CHANGE = 5;
+}
+
+// ChangeState is where a change request is.
+enum ChangeState {
+  CHANGE_STATE_UNSPECIFIED = 0;
+  // Waiting for a second person. Nothing has changed yet.
+  CHANGE_STATE_PENDING = 1;
+  // Approved by a second person and applied. Final.
+  CHANGE_STATE_APPROVED = 2;
+  // Refused by a second person. Final.
+  CHANGE_STATE_REJECTED = 3;
+  // Nobody decided before expires_at. Final.
+  CHANGE_STATE_EXPIRED = 4;
+}
+
 // LimitKind is what a limit bounds.
 enum LimitKind {
   LIMIT_KIND_UNSPECIFIED = 0;
@@ -229,6 +288,21 @@ enum ErrorReason {
   // UNAVAILABLE. Sanctions screening could not run (the lists are not
   // loaded). Nothing was recorded; retry.
   ERROR_REASON_SCREENING_UNAVAILABLE = 17;
+  // NOT_FOUND. No such change request.
+  ERROR_REASON_CHANGE_REQUEST_NOT_FOUND = 18;
+  // FAILED_PRECONDITION. The change request is not in a state that allows
+  // this (it is already decided, or a ledger step is not done yet).
+  ERROR_REASON_CHANGE_REQUEST_STATE_NOT_ALLOWED = 19;
+  // FAILED_PRECONDITION. The change request expired before it was decided.
+  // Nothing changed; the maker makes a new request.
+  ERROR_REASON_CHANGE_REQUEST_EXPIRED = 20;
+  // FAILED_PRECONDITION. A request of this kind is already pending for the
+  // customer.
+  ERROR_REASON_CHANGE_ALREADY_PENDING = 21;
+  // FAILED_PRECONDITION. The customer's state does not allow this change (for
+  // example closed, not active for a tier change, no confirmed screening case
+  // for a freeze lift, no enhanced due diligence flag to clear).
+  ERROR_REASON_CHANGE_NOT_ALLOWED = 22;
 }
 
 // ---------------------------------------------------------------------------
@@ -339,8 +413,83 @@ message Limit {
   LimitKind kind = 1;
   // ISO 4217 code, for example "AED".
   string currency = 2;
-  // Amount in minor units (fils for AED).
+  // Amount in minor units (fils for AED). The amount that applies now: the
+  // customer's override if overridden, else the tier's.
   int64 amount_minor = 3;
+  // True if a per-customer override replaces the tier's limit. Only in
+  // GetCustomerLimitsResponse.
+  bool overridden = 4;
+  // The tier's limit, whether or not it is overridden. Only in
+  // GetCustomerLimitsResponse.
+  int64 tier_amount_minor = 5;
+}
+
+// LimitOverride sets or removes one per-customer limit.
+message LimitOverride {
+  LimitKind kind = 1;
+  // ISO 4217 code; a tier must have this limit in this currency.
+  string currency = 2;
+  // The new limit in minor units, 0 or more. Ignored when remove is true.
+  int64 amount_minor = 3;
+  // Remove the override: the tier's limit applies again.
+  bool remove = 4;
+}
+
+// TierChange moves the customer to another tier.
+message TierChange {
+  // A tier code, for example "premium".
+  string new_tier = 1;
+}
+
+// FreezeLift lifts the customer's confirmed sanctions freeze. The case is the
+// customer's live confirmed case; it is shown in CustomerChange.
+message FreezeLift {}
+
+// EddClear clears the enhanced due diligence flag.
+message EddClear {}
+
+// ContactChange replaces the mobile number, the email address, or both. In a
+// request they are the new values in full; in a CustomerChange they are
+// masked as in Customer.
+message ContactChange {
+  // E.164, for example "+971501234567". Empty leaves it unchanged.
+  string mobile = 1;
+  // Empty leaves it unchanged.
+  string email = 2;
+}
+
+// CustomerChange is a maker-checker change request.
+message CustomerChange {
+  string id = 1;
+  string customer_id = 2;
+  ChangeKind kind = 3;
+  ChangeState state = 4;
+  // What is asked for; set according to kind.
+  oneof change {
+    LimitOverride limit_override = 5;
+    TierChange tier_change = 6;
+    FreezeLift freeze_lift = 7;
+    EddClear edd_clear = 8;
+    ContactChange contact_change = 9;
+  }
+  // Why, as a code.
+  string reason_code = 10;
+  // `user:<id>` of the maker, and when.
+  string requested_by = 11;
+  google.protobuf.Timestamp requested_at = 12;
+  // After this the request can no longer be approved.
+  google.protobuf.Timestamp expires_at = 13;
+  // `user:<id>` of the checker who approved or rejected it, and when.
+  string decided_by = 14;
+  google.protobuf.Timestamp decided_at = 15;
+  // For REJECTED: the checker's reason code.
+  string decision_reason = 16;
+  // For a freeze lift: the confirmed screening case it lifts.
+  string screening_case_id = 17;
+  // For a pending freeze lift: true once the ledger's request to unfreeze the
+  // account is recorded and waits for the approver. False while it is not
+  // yet made (the maker repeats the request) or when no account is frozen.
+  bool ledger_change_requested = 18;
 }
 
 // ---------------------------------------------------------------------------
@@ -459,4 +608,59 @@ message ApproveScreeningDismissalRequest {
 
 message ApproveScreeningDismissalResponse {
   ScreeningCase screening_case = 1;
+}
+
+message RequestCustomerChangeRequest {
+  // The caller's key for this request.
+  string idempotency_key = 1;
+  string customer_id = 2;
+  // The change; exactly one.
+  oneof change {
+    LimitOverride limit_override = 3;
+    TierChange tier_change = 4;
+    FreezeLift freeze_lift = 5;
+    EddClear edd_clear = 6;
+    ContactChange contact_change = 7;
+  }
+  // Why, as a code: 1 to 64 of a-z 0-9 _ starting with a letter. Never free
+  // text.
+  string reason_code = 8;
+}
+
+message RequestCustomerChangeResponse {
+  CustomerChange change = 1;
+  // True if an earlier request with the same key made this change request.
+  bool replayed = 2;
+}
+
+message ApproveCustomerChangeRequest {
+  string change_id = 1;
+}
+
+message ApproveCustomerChangeResponse {
+  CustomerChange change = 1;
+}
+
+message RejectCustomerChangeRequest {
+  string change_id = 1;
+  // Why, as a code, like RequestCustomerChangeRequest.reason_code.
+  string reason_code = 2;
+}
+
+message RejectCustomerChangeResponse {
+  CustomerChange change = 1;
+}
+
+message ListCustomerChangesRequest {
+  // Only this customer's requests, in every state unless state is set.
+  string customer_id = 1;
+  // Only requests in this state. Unspecified, with no customer, lists the
+  // pending ones.
+  ChangeState state = 2;
+  // 1 to 100; default 50.
+  int32 page_size = 3;
+}
+
+message ListCustomerChangesResponse {
+  repeated CustomerChange changes = 1;
 }

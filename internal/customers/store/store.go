@@ -93,7 +93,7 @@ func mapErr(err error) error {
 			return ErrIdempotencyKeyExists
 		case "customers_emirates_id_index_key":
 			return ErrDuplicateEmiratesID
-		case "kyc_idempotency_per_service":
+		case "kyc_idempotency_per_service", "change_idempotency_per_service":
 			return ErrIdempotencyKeyExists
 		}
 	}
