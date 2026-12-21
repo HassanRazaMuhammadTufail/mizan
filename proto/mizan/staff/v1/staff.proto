@@ -1,0 +1,228 @@
+// The staff API's gRPC contract, version 1 (docs/design/staff-api.md).
+//
+// The staff API is the backend of the operations console (P6.3). Kong
+// routes the staff plane (staff.localhost) here; nothing else calls it. Every
+// call carries the person's Keycloak access token in the `authorization`
+// metadata header (`Bearer <token>`). The staff API verifies that token
+// itself (signature, issuer, audience, expiry, lifetime) and decides from
+// the token's realm roles whether the person may call the RPC; it never
+// takes a person or a role from any other header. It then calls the
+// customers, payments and ledger services over mutual TLS as itself, with
+// `x-mizan-actor: user:<the token's subject>`.
+//
+// Responses carry the backends' own messages unchanged: personal data is
+// masked there (customers) or absent (payments, ledger). This contract has
+// no RPC that returns personal data in full.
+//
+// Errors are gRPC statuses. The staff API's own refusals are
+// UNAUTHENTICATED (no, or a bad, token) and PERMISSION_DENIED (the person's
+// roles do not allow the RPC) with a generic message. A backend's refusal is
+// passed on with its code, message and google.rpc.ErrorInfo (for example
+// `customers.mizan` / SAME_MAKER_AND_CHECKER), except that a backend's
+// UNAUTHENTICATED or UNKNOWN becomes INTERNAL: it means the staff API itself
+// is misconfigured, not that the person did something wrong.
+syntax = "proto3";
+
+package mizan.staff.v1;
+
+import "mizan/customers/v1/customers.proto";
+import "mizan/ledger/v1/ledger.proto";
+import "mizan/payments/v1/payments.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/staff/v1;staffv1";
+
+// StaffService is what a member of staff can see and do. Which roles may
+// call each RPC is in docs/design/staff-api.md ("Role table"); a role the
+// table does not list for an RPC is refused.
+service StaffService {
+  // GetCustomer returns a customer with personal data masked.
+  rpc GetCustomer(GetCustomerRequest) returns (GetCustomerResponse);
+
+  // GetKycStatus returns the customer's KYC state, latest record and ledger
+  // accounts (IBANs masked).
+  rpc GetKycStatus(GetKycStatusRequest) returns (GetKycStatusResponse);
+
+  // GetCustomerLimits returns the limits that apply to the customer now.
+  rpc GetCustomerLimits(GetCustomerLimitsRequest) returns (GetCustomerLimitsResponse);
+
+  // ListScreeningCases is the sanctions case queue.
+  rpc ListScreeningCases(ListScreeningCasesRequest) returns (ListScreeningCasesResponse);
+
+  // ResolveScreeningMatch confirms (freezes the customer and their accounts)
+  // or dismisses a sanctions case.
+  rpc ResolveScreeningMatch(ResolveScreeningMatchRequest) returns (ResolveScreeningMatchResponse);
+
+  // ApproveScreeningDismissal is a second person's approval of a dismissal.
+  rpc ApproveScreeningDismissal(ApproveScreeningDismissalRequest) returns (ApproveScreeningDismissalResponse);
+
+  // RequestCustomerChange is the maker's request for a sensitive change,
+  // including lifting a sanctions freeze. Nothing changes until a different
+  // person approves it.
+  rpc RequestCustomerChange(RequestCustomerChangeRequest) returns (RequestCustomerChangeResponse);
+
+  // ApproveCustomerChange is the checker's approval; it applies the change.
+  rpc ApproveCustomerChange(ApproveCustomerChangeRequest) returns (ApproveCustomerChangeResponse);
+
+  // RejectCustomerChange is the checker's refusal.
+  rpc RejectCustomerChange(RejectCustomerChangeRequest) returns (RejectCustomerChangeResponse);
+
+  // ListCustomerChanges is the maker-checker approvals queue.
+  rpc ListCustomerChanges(ListCustomerChangesRequest) returns (ListCustomerChangesResponse);
+
+  // GetPayment returns one payment.
+  rpc GetPayment(GetPaymentRequest) returns (GetPaymentResponse);
+
+  // ListPayments returns a customer's payments, newest first.
+  rpc ListPayments(ListPaymentsRequest) returns (ListPaymentsResponse);
+
+  // GetAccount returns a ledger account with its balances and status.
+  rpc GetAccount(GetAccountRequest) returns (GetAccountResponse);
+
+  // ListEntries returns a ledger account's entries, newest first.
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);
+}
+
+message GetCustomerRequest {
+  string customer_id = 1;
+}
+
+message GetCustomerResponse {
+  mizan.customers.v1.Customer customer = 1;
+}
+
+message GetKycStatusRequest {
+  string customer_id = 1;
+}
+
+message GetKycStatusResponse {
+  mizan.customers.v1.KycState state = 1;
+  mizan.customers.v1.KycRecord latest = 2;
+  mizan.customers.v1.CustomerStatus customer_status = 3;
+  repeated mizan.customers.v1.CustomerAccount accounts = 4;
+}
+
+message GetCustomerLimitsRequest {
+  string customer_id = 1;
+}
+
+message GetCustomerLimitsResponse {
+  string tier = 1;
+  repeated mizan.customers.v1.Limit limits = 2;
+}
+
+message ListScreeningCasesRequest {
+  // As in mizan.customers.v1.ListScreeningCasesRequest.
+  mizan.customers.v1.ScreeningCaseState state = 1;
+  string customer_id = 2;
+  int32 page_size = 3;
+}
+
+message ListScreeningCasesResponse {
+  repeated mizan.customers.v1.ScreeningCase cases = 1;
+}
+
+message ResolveScreeningMatchRequest {
+  string case_id = 1;
+  mizan.customers.v1.ScreeningDecision decision = 2;
+}
+
+message ResolveScreeningMatchResponse {
+  mizan.customers.v1.ScreeningCase screening_case = 1;
+}
+
+message ApproveScreeningDismissalRequest {
+  string case_id = 1;
+}
+
+message ApproveScreeningDismissalResponse {
+  mizan.customers.v1.ScreeningCase screening_case = 1;
+}
+
+message RequestCustomerChangeRequest {
+  // The caller's key for this request, as in
+  // mizan.customers.v1.RequestCustomerChangeRequest. The customers service
+  // scopes keys by calling service, and every person calls through the staff
+  // API, so a key another person used is refused (IDEMPOTENCY_KEY_REUSED):
+  // the console should use fresh UUIDs.
+  string idempotency_key = 1;
+  string customer_id = 2;
+  // The change; exactly one.
+  oneof change {
+    mizan.customers.v1.LimitOverride limit_override = 3;
+    mizan.customers.v1.TierChange tier_change = 4;
+    mizan.customers.v1.FreezeLift freeze_lift = 5;
+    mizan.customers.v1.EddClear edd_clear = 6;
+    mizan.customers.v1.ContactChange contact_change = 7;
+  }
+  string reason_code = 8;
+}
+
+message RequestCustomerChangeResponse {
+  mizan.customers.v1.CustomerChange change = 1;
+  bool replayed = 2;
+}
+
+message ApproveCustomerChangeRequest {
+  string change_id = 1;
+}
+
+message ApproveCustomerChangeResponse {
+  mizan.customers.v1.CustomerChange change = 1;
+}
+
+message RejectCustomerChangeRequest {
+  string change_id = 1;
+  string reason_code = 2;
+}
+
+message RejectCustomerChangeResponse {
+  mizan.customers.v1.CustomerChange change = 1;
+}
+
+message ListCustomerChangesRequest {
+  string customer_id = 1;
+  mizan.customers.v1.ChangeState state = 2;
+  int32 page_size = 3;
+}
+
+message ListCustomerChangesResponse {
+  repeated mizan.customers.v1.CustomerChange changes = 1;
+}
+
+message GetPaymentRequest {
+  string payment_id = 1;
+}
+
+message GetPaymentResponse {
+  mizan.payments.v1.Payment payment = 1;
+}
+
+message ListPaymentsRequest {
+  string customer_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListPaymentsResponse {
+  repeated mizan.payments.v1.Payment payments = 1;
+  string next_page_token = 2;
+}
+
+message GetAccountRequest {
+  string account_id = 1;
+}
+
+message GetAccountResponse {
+  mizan.ledger.v1.Account account = 1;
+}
+
+message ListEntriesRequest {
+  string account_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListEntriesResponse {
+  repeated mizan.ledger.v1.ListEntriesResponse.Item items = 1;
+  string next_page_token = 2;
+}
