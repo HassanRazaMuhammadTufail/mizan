@@ -59,6 +59,13 @@ func verifyEOD(st *State) error {
 	if !r.Complete || !strings.HasPrefix(r.Date, st.BusinessDate) {
 		return fmt.Errorf("eod for %s is not complete (report date %s)", st.BusinessDate, r.Date)
 	}
+	// compose configures eod's reconcile step (#141): it must have run, not
+	// reported NOT BUILT.
+	for _, s := range r.NotBuilt {
+		if s == "reconcile" {
+			return fmt.Errorf("eod for %s did not reconcile: the step reports NOT BUILT", st.BusinessDate)
+		}
+	}
 	return nil
 }
 

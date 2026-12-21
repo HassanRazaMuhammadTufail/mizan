@@ -121,10 +121,14 @@ make recon-run ARGS='show -date 2026-12-21'
 - product runs over `deploy/product/book.json`, which is empty.
 - eod reads the ledger's day and holds as `mizan_eod_ledger_reader`. It waits
   for the ledger to close the day and for the seal. Its product step reports
-  NOT BUILT (#158), and so does its reconcile step: eod's reconciler needs
-  `RAIL_STATEMENT_ACCOUNTS`, one IBAN at a time, and outbound payments name
-  each customer's own IBAN as debtor, so no fixed list covers them. Run the
-  recon job after eod instead (it reads the participant-wide camt.053).
+  NOT BUILT (#158). Its reconcile step runs (#141): with the `recon`
+  certificate and recon's database, it reads the rail's participant-wide
+  camt.053 (no `RAIL_STATEMENT_ACCOUNTS`, so every customer IBAN is covered),
+  payments over gRPC and the ledger, then moves the breaks to suspense. The
+  ledger account ids come from `.secrets/recon.env` (`make service-env`).
+  `make smoke` then runs the recon job for the same day as well; a re-run
+  that finds the same thing writes nothing, and its JSON report is what the
+  smoke checks.
 - recon reads payments over gRPC (`ListPaymentsForReconciliation`, the only
   payments RPC the `recon` caller may use; it holds no payments database
   login), and the ledger and the rail, all with the `recon` certificate.
@@ -207,8 +211,9 @@ demo (`scripts/ledger-demo.sh`, docs/runbooks/ledger.md).
    publisher until PR #182: said so), and analyst1 reading the AML alert
    through Kong and the staff API.
 5. The ledger closes D (on the short demo day; eod cannot close it itself,
-   #158), then the eod and recon jobs: eod's report (its product and
-   reconcile steps say NOT BUILT) and recon's, where the outbound payment is
+   #158), then the eod and recon jobs: eod's report (it reconciles the day
+   and moves breaks to suspense; its product step says NOT BUILT) and
+   recon's (a re-run of the same day), where the outbound payment is
    matched against the rail's camt.053 and the funding posting is the one
    expected break.
 6. Through Kong on the customer plane, with customer tokens signed by the
@@ -248,8 +253,6 @@ Not wired here, because the code is not on develop yet:
   product job; make smoke can then close D itself instead of waiting.
 - #170, #172, #176 (tracing): an `obs` profile with the collector, and
   `OTEL_EXPORTER_OTLP_ENDPOINT` on each service.
-- eod's reconcile step reading the participant-wide statement (no PR yet):
-  then configure it in compose and drop the separate recon job from smoke.
 
 ## When something fails
 

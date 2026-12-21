@@ -119,8 +119,18 @@ func TestReconConfigPresent(t *testing.T) {
 	r := c.Recon
 	if r.ReconURL != "postgres://r" || r.PaymentsAddr != "payments:9090" || r.PaymentsServer != "payments" || r.LedgerTLS.Cert != "/rc" || r.LedgerTLS.CA != "/a" ||
 		r.RailServer != "simulators" || r.Currency != "AED" || len(r.Accounts) != 2 || r.Accounts[0] != ibanOK ||
-		r.SettlementAccountID != settleID || r.SuspenseAccountID != suspendID {
+		r.SettlementAccountID != settleID || r.SuspenseAccountID != suspendID || r.StatementCurrency != "AED" {
 		t.Errorf("%+v", r)
+	}
+
+	// No account list: the rail's participant-wide camt.053, as `recon run`
+	// reads it, which covers every customer IBAN (#141).
+	kv0 := withRecon(baseRun())
+	delete(kv0, "RAIL_STATEMENT_ACCOUNTS")
+	kv0["RAIL_STATEMENT_CURRENCY"] = "USD"
+	c, err = loadConfig(env(kv0), noFile, true)
+	if err != nil || c.Recon == nil || len(c.Recon.Accounts) != 0 || c.Recon.StatementCurrency != "USD" {
+		t.Errorf("participant-wide: %+v %v", c.Recon, err)
 	}
 
 	// The _FILE form of the database URL also turns it on.
@@ -135,7 +145,7 @@ func TestReconConfigPresent(t *testing.T) {
 	// Half configured is an error naming what is missing, not a quieter run.
 	_, err = loadConfig(env(map[string]string{"RECON_DATABASE_URL": "postgres://r", "EOD_DATABASE_URL": "postgres://e",
 		"LEDGER_DATABASE_URL": "postgres://l", "LEDGER_ADDR": "ledger:9090", "TLS_CERT_FILE": "/c", "TLS_KEY_FILE": "/k", "TLS_CA_FILE": "/a"}), noFile, true)
-	for _, n := range []string{"PAYMENTS_ADDR", "RECON_TLS_CERT_FILE", "RAIL_URL", "RAIL_STATEMENT_ACCOUNTS",
+	for _, n := range []string{"PAYMENTS_ADDR", "RECON_TLS_CERT_FILE", "RAIL_URL",
 		"RAIL_SETTLEMENT_ACCOUNT_ID", "SUSPENSE_ACCOUNT_ID"} {
 		if err == nil || !strings.Contains(err.Error(), n) {
 			t.Errorf("error %v does not name %s", err, n)
@@ -143,11 +153,12 @@ func TestReconConfigPresent(t *testing.T) {
 	}
 
 	for name, change := range map[string]map[string]string{
-		"bad iban":       {"RAIL_STATEMENT_ACCOUNTS": "AE07033123456789012345X"},
-		"bad suspense":   {"SUSPENSE_ACCOUNT_ID": "suspense:recon:AED"},
-		"same account":   {"SUSPENSE_ACCOUNT_ID": settleID},
-		"bad currency":   {"SUSPENSE_CURRENCY": "aed"},
-		"bad settlement": {"RAIL_SETTLEMENT_ACCOUNT_ID": "x"},
+		"bad iban":               {"RAIL_STATEMENT_ACCOUNTS": "AE07033123456789012345X"},
+		"bad suspense":           {"SUSPENSE_ACCOUNT_ID": "suspense:recon:AED"},
+		"same account":           {"SUSPENSE_ACCOUNT_ID": settleID},
+		"bad currency":           {"SUSPENSE_CURRENCY": "aed"},
+		"bad statement currency": {"RAIL_STATEMENT_CURRENCY": "dirham"},
+		"bad settlement":         {"RAIL_SETTLEMENT_ACCOUNT_ID": "x"},
 	} {
 		kv := withRecon(baseRun())
 		for k, v := range change {

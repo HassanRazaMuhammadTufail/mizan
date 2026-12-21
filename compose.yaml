@@ -449,12 +449,13 @@ services:
   # by `make eod-login`) and generates month-end statements over gRPC with
   # the "statements" certificate, into ./bin/statements.
   #
-  # Its reconcile step is not configured here (it reports NOT BUILT,
-  # "reconciliation not configured"): eod's reconciler reads the rail one
-  # IBAN at a time (RAIL_STATEMENT_ACCOUNTS, required), and outbound payments
-  # now name each customer's own IBAN as the debtor (#128), so no fixed list
-  # covers them. The recon job below reads the participant-wide camt.053
-  # instead; run it after eod (make smoke does).
+  # Its reconcile step reconciles the closed day as the recon job does
+  # (#141): recon's database, payments over gRPC and the ledger and the rail
+  # with the "recon" certificate, reading the rail's participant-wide
+  # camt.053 (no RAIL_STATEMENT_ACCOUNTS), then moves the breaks to suspense.
+  # RAIL_SETTLEMENT_ACCOUNT_ID and SUSPENSE_ACCOUNT_ID come from
+  # .secrets/recon.env (`make service-env`). The recon job below can re-run a
+  # day; a re-run that finds the same thing writes nothing.
   eod:
     profiles: [jobs]
     image: mizan/eod:${MIZAN_TAG:-dev}
@@ -467,6 +468,9 @@ services:
     security_opt:
       - no-new-privileges:true
     mem_limit: 64m
+    env_file:
+      - path: .secrets/recon.env
+        required: false
     environment:
       MIZAN_SERVICE: eod
       EOD_DATABASE_URL_FILE: /run/secrets/eod_database_url
@@ -476,12 +480,23 @@ services:
       TLS_CERT_FILE: /certs/statements.crt
       TLS_KEY_FILE: /certs/statements.key
       TLS_CA_FILE: /certs/ca.crt
+      RECON_DATABASE_URL_FILE: /run/secrets/recon_database_url
+      PAYMENTS_ADDR: payments:9090
+      RECON_TLS_CERT_FILE: /certs/recon.crt
+      RECON_TLS_KEY_FILE: /certs/recon.key
+      RAIL_URL: https://rail:8443
+      RAIL_TLS_CERT_FILE: /certs/recon.crt
+      RAIL_TLS_KEY_FILE: /certs/recon.key
+      RAIL_TLS_CA_FILE: /certs/ca.crt
     secrets:
       - eod_database_url
       - eod_ledger_database_url
+      - recon_database_url
     volumes:
       - ./.certs/statements.crt:/certs/statements.crt:ro
       - ./.certs/statements.key:/certs/statements.key:ro
+      - ./.certs/recon.crt:/certs/recon.crt:ro
+      - ./.certs/recon.key:/certs/recon.key:ro
       - ./.certs/ca.crt:/certs/ca.crt:ro
       - ./bin/statements:/out
 

@@ -38,7 +38,10 @@
 //	RAIL_URL, RAIL_SERVER_NAME (default "simulators"), RAIL_TLS_CERT_FILE,
 //	RAIL_TLS_KEY_FILE, RAIL_TLS_CA_FILE
 //	                            the rail and Mizan's participant certificate
-//	RAIL_STATEMENT_ACCOUNTS     comma-separated IBANs whose camt.053 to read
+//	RAIL_STATEMENT_ACCOUNTS     optional, comma-separated IBANs whose camt.053 to
+//	                            read one by one; unset, the rail's participant-wide
+//	                            camt.053, which covers every account (as recon run)
+//	RAIL_STATEMENT_CURRENCY     currency of the participant-wide statement, default AED
 //	RAIL_SETTLEMENT_ACCOUNT_ID  the ledger id of settlement:aani:AED
 //	SUSPENSE_ACCOUNT_ID         the ledger id of suspense:recon:AED (ledger migration 00005)
 //	SUSPENSE_CURRENCY           default AED

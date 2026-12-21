@@ -407,7 +407,7 @@ func demoFinish(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	say("The end-of-day job's report for %s (its product and reconcile steps report NOT BUILT, as they are):", st.BusinessDate)
+	say("The end-of-day job's report for %s (it reconciles the day; its product step reports NOT BUILT, as it is):", st.BusinessDate)
 	if err := verifyEOD(st); err != nil {
 		return err
 	}
