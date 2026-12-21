@@ -83,6 +83,28 @@ test("toUiError reads the backend's ErrorInfo reason", () => {
   });
 });
 
+test("toUiError reads the reason from the message when Kong dropped the details", () => {
+  const e = new ConnectError("SAME_MAKER_AND_CHECKER: the approver made the request", Code.PermissionDenied);
+  assert.deepEqual(toUiError(e), {
+    code: "permission_denied",
+    reason: "SAME_MAKER_AND_CHECKER",
+    text: "You made this request, so a different person must approve it.",
+    detail: "the approver made the request",
+    signIn: false,
+  });
+  assert.equal(toUiError(new ConnectError("STR_NOT_FOUND", Code.NotFound)).reason, "STR_NOT_FOUND");
+  assert.equal(toUiError(new ConnectError("STR_NOT_FOUND", Code.NotFound)).detail, "");
+  // Details win; the message prefix is still stripped from the detail when it says the same.
+  const both = new ConnectError("ALERT_STATUS: closed", Code.FailedPrecondition, undefined, [
+    { desc: ErrorInfoSchema, value: { reason: "ALERT_STATUS", domain: "aml.mizan" } },
+  ]);
+  assert.deepEqual([toUiError(both).reason, toUiError(both).detail], ["ALERT_STATUS", "closed"]);
+  // Not a reason: lower case, markup, no ": " after the code.
+  for (const m of ["permission denied", "<b>X</b>: y", "ALERT_STATUS:closed", "Alert_status: x"]) {
+    assert.equal(toUiError(new ConnectError(m, Code.FailedPrecondition)).reason, null, m);
+  }
+});
+
 test("toUiError: staff API refusal, session end, odd reasons, non-Connect errors", () => {
   assert.equal(toUiError(new ConnectError("permission denied", Code.PermissionDenied)).text, "Your role does not allow this.");
   assert.equal(toUiError(new ConnectError("x", Code.Unauthenticated)).signIn, true);

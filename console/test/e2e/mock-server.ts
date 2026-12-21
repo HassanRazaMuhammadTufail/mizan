@@ -6,7 +6,8 @@
 //   - a gRPC-Web StaffService (via @connectrpc/connect-node) that enforces
 //     the staff API's role table and the customers service's maker-checker
 //     rules, so refusals come back exactly as they would from the real chain
-//     (code, message, google.rpc.ErrorInfo).
+//     (code, and the reason at the start of the message, with no details:
+//     Kong's grpc-web plugin drops grpc-status-details-bin).
 //
 // Run: npm run e2e (compiled by scripts/compile-tests.mjs first)
 
@@ -18,7 +19,6 @@ import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError, type HandlerContext } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
-import { ErrorInfoSchema } from "../../src/gen/google/rpc/error_details_pb.ts";
 import {
   AlertEventKind,
   AlertEventSchema,
@@ -329,13 +329,16 @@ function caller(ctx: HandlerContext, rpc: string): { user: string; sub: string; 
   return { user: t.user, sub: u.sub, roles: u.roles };
 }
 
-function refused(code: Code, reason: string, message: string, domain = "customers.mizan"): ConnectError {
-  return new ConnectError(message, code, undefined, [{ desc: ErrorInfoSchema, value: { reason, domain } }]);
+// As Kong's gRPC-Web route delivers a refusal: no grpc-status-details-bin
+// (the grpc-web plugin drops it), the reason leading the message as the
+// staff API writes it, "<REASON>: <message>" (docs/design/staff-api.md).
+function refused(code: Code, reason: string, message: string): ConnectError {
+  return new ConnectError(`${reason}: ${message}`, code);
 }
 
 // ---------------------------------------------------------------- AML (the AML service's rules, as in internal/aml)
 
-const amlRefused = (code: Code, reason: string, message: string) => refused(code, reason, message, "aml.mizan");
+const amlRefused = refused;
 const LIVE = new Set([StrState.DRAFTED, StrState.APPROVED, StrState.EXPORTED]);
 
 function findAlert(id: string): Alert {

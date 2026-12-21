@@ -176,11 +176,40 @@ The staff API presents its own certificate, CN `staffapi`, to every backend.
 Backend errors: a refusal (`INVALID_ARGUMENT`, `NOT_FOUND`,
 `FAILED_PRECONDITION`, `PERMISSION_DENIED`, `ALREADY_EXISTS`...) is passed on
 with its message and `google.rpc.ErrorInfo`, so the console can branch on the
-reason (for example `SAME_MAKER_AND_CHECKER`). `UNAUTHENTICATED`, `UNKNOWN`,
+reason (for example `SAME_MAKER_AND_CHECKER`; through Kong the reason
+arrives in the message, below). `UNAUTHENTICATED`, `UNKNOWN`,
 `INTERNAL` and `DATA_LOSS` become `INTERNAL "internal error"`: they mean the
 staff API is misconfigured, not that the person erred. `UNAVAILABLE`,
 `DEADLINE_EXCEEDED` and `CANCELED` keep their code with a generic message
 (no host names).
+
+### Errors: the reason in `grpc-message`
+
+Every error the staff API returns that carries a `google.rpc.ErrorInfo`
+(passed on from a backend, or its own, such as `STR_NOT_FOUND`) also carries
+the reason at the start of the status message, in one fixed form:
+
+```
+grpc-message: <REASON>: <message>      (or just <REASON> if the message is empty)
+```
+
+`<REASON>` is the ErrorInfo `reason`, matching `^[A-Z][A-Z0-9_]{0,63}$`,
+followed by a colon and one space. A reason that does not match is not
+copied; a message that already starts with `<REASON>: ` is left alone. The
+details stay on the status for gRPC callers. One interceptor
+(`reasonInMessage` in `internal/staffapi/server.go`, outermost in the chain)
+does it for every RPC; the audit line still sees the error as the handler
+returned it.
+
+Why: Kong 3.9's `grpc-web` plugin drops `grpc-status-details-bin` from the
+trailer frame it writes, so a browser never sees the details. The console
+(`toUiError` in `console/src/api/client.ts`) reads the reason from the
+details when they are there and otherwise from the message, and shows the
+message without the prefix. This replaced a Lua `body_filter` on Kong's
+gRPC-Web route that rebuilt the trailer frame.
+
+Nothing new reaches the browser: the reason is a code (ErrorInfo metadata is
+never copied), and the message is the one that was already sent.
 
 Idempotency keys of `RequestCustomerChange` are scoped by calling service in
 the customers service, and every person now calls as `staffapi`. Customers

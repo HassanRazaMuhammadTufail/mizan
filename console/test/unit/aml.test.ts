@@ -5,7 +5,6 @@ import { create } from "@bufbuild/protobuf";
 import { timestampFromDate } from "@bufbuild/protobuf/wkt";
 import { Code, ConnectError } from "@connectrpc/connect";
 import { NARRATIVE_MAX, StaffDrafts, TYPOLOGY_RE, narrativeProblem, sha256Hex, strFileName, toAgentDraft } from "../../src/api/aml.ts";
-import { ErrorInfoSchema } from "../../src/gen/google/rpc/error_details_pb.ts";
 import { TriageAction, TriageDraftSchema, TriageOutcome, TriagePointSchema, TriageRisk } from "../../src/gen/mizan/aml/v1/aml_pb.ts";
 
 test("narratives follow the AML service's rules", () => {
@@ -68,8 +67,8 @@ test("a refused triage carries its code and nothing else", () => {
   assert.deepEqual([d.recommendation, d.risk, d.points, d.references], ["", "", [], []]);
 });
 
-const refusal = (code: Code, reason: string) =>
-  new ConnectError("refused", code, undefined, [{ desc: ErrorInfoSchema, value: { reason, domain: "aml.mizan" } }]);
+// As Kong's gRPC-Web route delivers it: no details, the reason leading the message.
+const refusal = (code: Code, reason: string) => new ConnectError(`${reason}: refused`, code);
 
 test("StaffDrafts: a draft, no draft yet, and a failure that is not hidden", async () => {
   const answer = (f: () => unknown) => new StaffDrafts({ getTriageDraft: async () => f() as never });
