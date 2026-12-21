@@ -385,6 +385,9 @@ const (
 	// FAILED_PRECONDITION. The service has no reporting entity id configured,
 	// so it cannot export.
 	ErrorReason_ERROR_REASON_REPORTING_NOT_CONFIGURED ErrorReason = 14
+	// NOT_FOUND. The alert exists but has no triage draft yet. (Numbered
+	// apart from the STR workflow's reasons, 8 to 14.)
+	ErrorReason_ERROR_REASON_TRIAGE_DRAFT_NOT_FOUND ErrorReason = 20
 )
 
 // Enum value maps for ErrorReason.
@@ -405,6 +408,7 @@ var (
 		12: "ERROR_REASON_ALERT_HAS_LIVE_STR",
 		13: "ERROR_REASON_EVIDENCE_NOT_REPORTABLE",
 		14: "ERROR_REASON_REPORTING_NOT_CONFIGURED",
+		20: "ERROR_REASON_TRIAGE_DRAFT_NOT_FOUND",
 	}
 	ErrorReason_value = map[string]int32{
 		"ERROR_REASON_UNSPECIFIED":              0,
@@ -422,6 +426,7 @@ var (
 		"ERROR_REASON_ALERT_HAS_LIVE_STR":       12,
 		"ERROR_REASON_EVIDENCE_NOT_REPORTABLE":  13,
 		"ERROR_REASON_REPORTING_NOT_CONFIGURED": 14,
+		"ERROR_REASON_TRIAGE_DRAFT_NOT_FOUND":   20,
 	}
 )
 
@@ -450,6 +455,170 @@ func (x ErrorReason) Number() protoreflect.EnumNumber {
 // Deprecated: Use ErrorReason.Descriptor instead.
 func (ErrorReason) EnumDescriptor() ([]byte, []int) {
 	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{5}
+}
+
+// TriageOutcome says whether the worker produced a draft.
+type TriageOutcome int32
+
+const (
+	TriageOutcome_TRIAGE_OUTCOME_UNSPECIFIED TriageOutcome = 0
+	// The model's answer passed validation; the fields below are set.
+	TriageOutcome_TRIAGE_OUTCOME_DRAFTED TriageOutcome = 1
+	// No usable draft: the answer failed validation, the prompt failed the
+	// PII guard, or the provider rejected the request. refusal_code says
+	// which; the refused text is not kept.
+	TriageOutcome_TRIAGE_OUTCOME_REFUSED TriageOutcome = 2
+)
+
+// Enum value maps for TriageOutcome.
+var (
+	TriageOutcome_name = map[int32]string{
+		0: "TRIAGE_OUTCOME_UNSPECIFIED",
+		1: "TRIAGE_OUTCOME_DRAFTED",
+		2: "TRIAGE_OUTCOME_REFUSED",
+	}
+	TriageOutcome_value = map[string]int32{
+		"TRIAGE_OUTCOME_UNSPECIFIED": 0,
+		"TRIAGE_OUTCOME_DRAFTED":     1,
+		"TRIAGE_OUTCOME_REFUSED":     2,
+	}
+)
+
+func (x TriageOutcome) Enum() *TriageOutcome {
+	p := new(TriageOutcome)
+	*p = x
+	return p
+}
+
+func (x TriageOutcome) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TriageOutcome) Descriptor() protoreflect.EnumDescriptor {
+	return file_mizan_aml_v1_aml_proto_enumTypes[6].Descriptor()
+}
+
+func (TriageOutcome) Type() protoreflect.EnumType {
+	return &file_mizan_aml_v1_aml_proto_enumTypes[6]
+}
+
+func (x TriageOutcome) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TriageOutcome.Descriptor instead.
+func (TriageOutcome) EnumDescriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{6}
+}
+
+// TriageRisk is the model's risk rating.
+type TriageRisk int32
+
+const (
+	TriageRisk_TRIAGE_RISK_UNSPECIFIED TriageRisk = 0
+	TriageRisk_TRIAGE_RISK_LOW         TriageRisk = 1
+	TriageRisk_TRIAGE_RISK_MEDIUM      TriageRisk = 2
+	TriageRisk_TRIAGE_RISK_HIGH        TriageRisk = 3
+)
+
+// Enum value maps for TriageRisk.
+var (
+	TriageRisk_name = map[int32]string{
+		0: "TRIAGE_RISK_UNSPECIFIED",
+		1: "TRIAGE_RISK_LOW",
+		2: "TRIAGE_RISK_MEDIUM",
+		3: "TRIAGE_RISK_HIGH",
+	}
+	TriageRisk_value = map[string]int32{
+		"TRIAGE_RISK_UNSPECIFIED": 0,
+		"TRIAGE_RISK_LOW":         1,
+		"TRIAGE_RISK_MEDIUM":      2,
+		"TRIAGE_RISK_HIGH":        3,
+	}
+)
+
+func (x TriageRisk) Enum() *TriageRisk {
+	p := new(TriageRisk)
+	*p = x
+	return p
+}
+
+func (x TriageRisk) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TriageRisk) Descriptor() protoreflect.EnumDescriptor {
+	return file_mizan_aml_v1_aml_proto_enumTypes[7].Descriptor()
+}
+
+func (TriageRisk) Type() protoreflect.EnumType {
+	return &file_mizan_aml_v1_aml_proto_enumTypes[7]
+}
+
+func (x TriageRisk) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TriageRisk.Descriptor instead.
+func (TriageRisk) EnumDescriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{7}
+}
+
+// TriageAction is what the draft recommends the analyst consider. Nothing
+// is done automatically.
+type TriageAction int32
+
+const (
+	TriageAction_TRIAGE_ACTION_UNSPECIFIED          TriageAction = 0
+	TriageAction_TRIAGE_ACTION_CLOSE_FALSE_POSITIVE TriageAction = 1
+	TriageAction_TRIAGE_ACTION_CLOSE_LOW_RISK       TriageAction = 2
+	TriageAction_TRIAGE_ACTION_NEEDS_REVIEW         TriageAction = 3
+	TriageAction_TRIAGE_ACTION_ESCALATE             TriageAction = 4
+)
+
+// Enum value maps for TriageAction.
+var (
+	TriageAction_name = map[int32]string{
+		0: "TRIAGE_ACTION_UNSPECIFIED",
+		1: "TRIAGE_ACTION_CLOSE_FALSE_POSITIVE",
+		2: "TRIAGE_ACTION_CLOSE_LOW_RISK",
+		3: "TRIAGE_ACTION_NEEDS_REVIEW",
+		4: "TRIAGE_ACTION_ESCALATE",
+	}
+	TriageAction_value = map[string]int32{
+		"TRIAGE_ACTION_UNSPECIFIED":          0,
+		"TRIAGE_ACTION_CLOSE_FALSE_POSITIVE": 1,
+		"TRIAGE_ACTION_CLOSE_LOW_RISK":       2,
+		"TRIAGE_ACTION_NEEDS_REVIEW":         3,
+		"TRIAGE_ACTION_ESCALATE":             4,
+	}
+)
+
+func (x TriageAction) Enum() *TriageAction {
+	p := new(TriageAction)
+	*p = x
+	return p
+}
+
+func (x TriageAction) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (TriageAction) Descriptor() protoreflect.EnumDescriptor {
+	return file_mizan_aml_v1_aml_proto_enumTypes[8].Descriptor()
+}
+
+func (TriageAction) Type() protoreflect.EnumType {
+	return &file_mizan_aml_v1_aml_proto_enumTypes[8]
+}
+
+func (x TriageAction) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use TriageAction.Descriptor instead.
+func (TriageAction) EnumDescriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{8}
 }
 
 // Alert is one pattern instance: a rule, the customers involved and a time
@@ -2184,6 +2353,358 @@ func (x *ExportStrResponse) GetXmlSha256() string {
 	return ""
 }
 
+// TriagePoint is one rationale point and the evidence it cites.
+type TriagePoint struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The model's text, validated: plain, at most 280 characters, naming
+	// parties only by the references in TriageDraft.references.
+	Point string `protobuf:"bytes,1,opt,name=point,proto3" json:"point,omitempty"`
+	// AML event ids ("<payment>:in" or "<payment>:out") from the alert's
+	// evidence.
+	EvidenceEventIds []string `protobuf:"bytes,2,rep,name=evidence_event_ids,json=evidenceEventIds,proto3" json:"evidence_event_ids,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *TriagePoint) Reset() {
+	*x = TriagePoint{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TriagePoint) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TriagePoint) ProtoMessage() {}
+
+func (x *TriagePoint) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TriagePoint.ProtoReflect.Descriptor instead.
+func (*TriagePoint) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *TriagePoint) GetPoint() string {
+	if x != nil {
+		return x.Point
+	}
+	return ""
+}
+
+func (x *TriagePoint) GetEvidenceEventIds() []string {
+	if x != nil {
+		return x.EvidenceEventIds
+	}
+	return nil
+}
+
+// TriageDraft is an advisory triage of one version of an alert.
+type TriageDraft struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	AlertId string                 `protobuf:"bytes,1,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"`
+	// The alert version the draft was made from.
+	AlertVersion      int32         `protobuf:"varint,2,opt,name=alert_version,json=alertVersion,proto3" json:"alert_version,omitempty"`
+	Outcome           TriageOutcome `protobuf:"varint,3,opt,name=outcome,proto3,enum=mizan.aml.v1.TriageOutcome" json:"outcome,omitempty"`
+	RiskLevel         TriageRisk    `protobuf:"varint,4,opt,name=risk_level,json=riskLevel,proto3,enum=mizan.aml.v1.TriageRisk" json:"risk_level,omitempty"`
+	RecommendedAction TriageAction  `protobuf:"varint,5,opt,name=recommended_action,json=recommendedAction,proto3,enum=mizan.aml.v1.TriageAction" json:"recommended_action,omitempty"`
+	// 0 to 1, as the model stated it.
+	Confidence float64        `protobuf:"fixed64,6,opt,name=confidence,proto3" json:"confidence,omitempty"`
+	Rationale  []*TriagePoint `protobuf:"bytes,7,rep,name=rationale,proto3" json:"rationale,omitempty"`
+	// The opaque references the prompt used (E1, C1, X1, P1) and the ids
+	// they stand for, to read the points.
+	References map[string]string `protobuf:"bytes,8,rep,name=references,proto3" json:"references,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	// Set when REFUSED, for example "unknown_evidence" or "invalid_action".
+	RefusalCode string `protobuf:"bytes,9,opt,name=refusal_code,json=refusalCode,proto3" json:"refusal_code,omitempty"`
+	// Provider and model, for example "deepseek/deepseek-flash".
+	Model         string `protobuf:"bytes,10,opt,name=model,proto3" json:"model,omitempty"`
+	PromptVersion string `protobuf:"bytes,11,opt,name=prompt_version,json=promptVersion,proto3" json:"prompt_version,omitempty"`
+	// Hex SHA-256 of the prompt and of the raw answer, for audit.
+	PromptSha256     string                 `protobuf:"bytes,12,opt,name=prompt_sha256,json=promptSha256,proto3" json:"prompt_sha256,omitempty"`
+	ResponseSha256   string                 `protobuf:"bytes,13,opt,name=response_sha256,json=responseSha256,proto3" json:"response_sha256,omitempty"`
+	LatencyMs        int32                  `protobuf:"varint,14,opt,name=latency_ms,json=latencyMs,proto3" json:"latency_ms,omitempty"`
+	Attempts         int32                  `protobuf:"varint,15,opt,name=attempts,proto3" json:"attempts,omitempty"`
+	PromptTokens     int32                  `protobuf:"varint,16,opt,name=prompt_tokens,json=promptTokens,proto3" json:"prompt_tokens,omitempty"`
+	CompletionTokens int32                  `protobuf:"varint,17,opt,name=completion_tokens,json=completionTokens,proto3" json:"completion_tokens,omitempty"`
+	CreatedAt        *timestamppb.Timestamp `protobuf:"bytes,18,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	unknownFields    protoimpl.UnknownFields
+	sizeCache        protoimpl.SizeCache
+}
+
+func (x *TriageDraft) Reset() {
+	*x = TriageDraft{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *TriageDraft) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*TriageDraft) ProtoMessage() {}
+
+func (x *TriageDraft) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use TriageDraft.ProtoReflect.Descriptor instead.
+func (*TriageDraft) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{29}
+}
+
+func (x *TriageDraft) GetAlertId() string {
+	if x != nil {
+		return x.AlertId
+	}
+	return ""
+}
+
+func (x *TriageDraft) GetAlertVersion() int32 {
+	if x != nil {
+		return x.AlertVersion
+	}
+	return 0
+}
+
+func (x *TriageDraft) GetOutcome() TriageOutcome {
+	if x != nil {
+		return x.Outcome
+	}
+	return TriageOutcome_TRIAGE_OUTCOME_UNSPECIFIED
+}
+
+func (x *TriageDraft) GetRiskLevel() TriageRisk {
+	if x != nil {
+		return x.RiskLevel
+	}
+	return TriageRisk_TRIAGE_RISK_UNSPECIFIED
+}
+
+func (x *TriageDraft) GetRecommendedAction() TriageAction {
+	if x != nil {
+		return x.RecommendedAction
+	}
+	return TriageAction_TRIAGE_ACTION_UNSPECIFIED
+}
+
+func (x *TriageDraft) GetConfidence() float64 {
+	if x != nil {
+		return x.Confidence
+	}
+	return 0
+}
+
+func (x *TriageDraft) GetRationale() []*TriagePoint {
+	if x != nil {
+		return x.Rationale
+	}
+	return nil
+}
+
+func (x *TriageDraft) GetReferences() map[string]string {
+	if x != nil {
+		return x.References
+	}
+	return nil
+}
+
+func (x *TriageDraft) GetRefusalCode() string {
+	if x != nil {
+		return x.RefusalCode
+	}
+	return ""
+}
+
+func (x *TriageDraft) GetModel() string {
+	if x != nil {
+		return x.Model
+	}
+	return ""
+}
+
+func (x *TriageDraft) GetPromptVersion() string {
+	if x != nil {
+		return x.PromptVersion
+	}
+	return ""
+}
+
+func (x *TriageDraft) GetPromptSha256() string {
+	if x != nil {
+		return x.PromptSha256
+	}
+	return ""
+}
+
+func (x *TriageDraft) GetResponseSha256() string {
+	if x != nil {
+		return x.ResponseSha256
+	}
+	return ""
+}
+
+func (x *TriageDraft) GetLatencyMs() int32 {
+	if x != nil {
+		return x.LatencyMs
+	}
+	return 0
+}
+
+func (x *TriageDraft) GetAttempts() int32 {
+	if x != nil {
+		return x.Attempts
+	}
+	return 0
+}
+
+func (x *TriageDraft) GetPromptTokens() int32 {
+	if x != nil {
+		return x.PromptTokens
+	}
+	return 0
+}
+
+func (x *TriageDraft) GetCompletionTokens() int32 {
+	if x != nil {
+		return x.CompletionTokens
+	}
+	return 0
+}
+
+func (x *TriageDraft) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+type GetTriageDraftRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AlertId       string                 `protobuf:"bytes,1,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTriageDraftRequest) Reset() {
+	*x = GetTriageDraftRequest{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTriageDraftRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTriageDraftRequest) ProtoMessage() {}
+
+func (x *GetTriageDraftRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTriageDraftRequest.ProtoReflect.Descriptor instead.
+func (*GetTriageDraftRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *GetTriageDraftRequest) GetAlertId() string {
+	if x != nil {
+		return x.AlertId
+	}
+	return ""
+}
+
+type GetTriageDraftResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Draft *TriageDraft           `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	// The alert's current version.
+	AlertVersion int32 `protobuf:"varint,2,opt,name=alert_version,json=alertVersion,proto3" json:"alert_version,omitempty"`
+	// The alert has changed since the draft was made (a newer draft may be
+	// on its way).
+	Stale         bool `protobuf:"varint,3,opt,name=stale,proto3" json:"stale,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTriageDraftResponse) Reset() {
+	*x = GetTriageDraftResponse{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTriageDraftResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTriageDraftResponse) ProtoMessage() {}
+
+func (x *GetTriageDraftResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTriageDraftResponse.ProtoReflect.Descriptor instead.
+func (*GetTriageDraftResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *GetTriageDraftResponse) GetDraft() *TriageDraft {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+func (x *GetTriageDraftResponse) GetAlertVersion() int32 {
+	if x != nil {
+		return x.AlertVersion
+	}
+	return 0
+}
+
+func (x *GetTriageDraftResponse) GetStale() bool {
+	if x != nil {
+		return x.Stale
+	}
+	return false
+}
+
 var File_mizan_aml_v1_aml_proto protoreflect.FileDescriptor
 
 const file_mizan_aml_v1_aml_proto_rawDesc = "" +
@@ -2325,7 +2846,46 @@ const file_mizan_aml_v1_aml_proto_rawDesc = "" +
 	"\x03str\x18\x01 \x01(\v2\x15.mizan.aml.v1.StrCaseR\x03str\x12\x10\n" +
 	"\x03xml\x18\x02 \x01(\fR\x03xml\x12\x1d\n" +
 	"\n" +
-	"xml_sha256\x18\x03 \x01(\tR\txmlSha256*\x9d\x01\n" +
+	"xml_sha256\x18\x03 \x01(\tR\txmlSha256\"Q\n" +
+	"\vTriagePoint\x12\x14\n" +
+	"\x05point\x18\x01 \x01(\tR\x05point\x12,\n" +
+	"\x12evidence_event_ids\x18\x02 \x03(\tR\x10evidenceEventIds\"\xe1\x06\n" +
+	"\vTriageDraft\x12\x19\n" +
+	"\balert_id\x18\x01 \x01(\tR\aalertId\x12#\n" +
+	"\ralert_version\x18\x02 \x01(\x05R\falertVersion\x125\n" +
+	"\aoutcome\x18\x03 \x01(\x0e2\x1b.mizan.aml.v1.TriageOutcomeR\aoutcome\x127\n" +
+	"\n" +
+	"risk_level\x18\x04 \x01(\x0e2\x18.mizan.aml.v1.TriageRiskR\triskLevel\x12I\n" +
+	"\x12recommended_action\x18\x05 \x01(\x0e2\x1a.mizan.aml.v1.TriageActionR\x11recommendedAction\x12\x1e\n" +
+	"\n" +
+	"confidence\x18\x06 \x01(\x01R\n" +
+	"confidence\x127\n" +
+	"\trationale\x18\a \x03(\v2\x19.mizan.aml.v1.TriagePointR\trationale\x12I\n" +
+	"\n" +
+	"references\x18\b \x03(\v2).mizan.aml.v1.TriageDraft.ReferencesEntryR\n" +
+	"references\x12!\n" +
+	"\frefusal_code\x18\t \x01(\tR\vrefusalCode\x12\x14\n" +
+	"\x05model\x18\n" +
+	" \x01(\tR\x05model\x12%\n" +
+	"\x0eprompt_version\x18\v \x01(\tR\rpromptVersion\x12#\n" +
+	"\rprompt_sha256\x18\f \x01(\tR\fpromptSha256\x12'\n" +
+	"\x0fresponse_sha256\x18\r \x01(\tR\x0eresponseSha256\x12\x1d\n" +
+	"\n" +
+	"latency_ms\x18\x0e \x01(\x05R\tlatencyMs\x12\x1a\n" +
+	"\battempts\x18\x0f \x01(\x05R\battempts\x12#\n" +
+	"\rprompt_tokens\x18\x10 \x01(\x05R\fpromptTokens\x12+\n" +
+	"\x11completion_tokens\x18\x11 \x01(\x05R\x10completionTokens\x129\n" +
+	"\n" +
+	"created_at\x18\x12 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x1a=\n" +
+	"\x0fReferencesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"2\n" +
+	"\x15GetTriageDraftRequest\x12\x19\n" +
+	"\balert_id\x18\x01 \x01(\tR\aalertId\"\x84\x01\n" +
+	"\x16GetTriageDraftResponse\x12/\n" +
+	"\x05draft\x18\x01 \x01(\v2\x19.mizan.aml.v1.TriageDraftR\x05draft\x12#\n" +
+	"\ralert_version\x18\x02 \x01(\x05R\falertVersion\x12\x14\n" +
+	"\x05stale\x18\x03 \x01(\bR\x05stale*\x9d\x01\n" +
 	"\bStrState\x12\x19\n" +
 	"\x15STR_STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11STR_STATE_DRAFTED\x10\x01\x12\x16\n" +
@@ -2359,7 +2919,7 @@ const file_mizan_aml_v1_aml_proto_rawDesc = "" +
 	"\x19ALERT_EVENT_KIND_ASSIGNED\x10\x03\x12\x1b\n" +
 	"\x17ALERT_EVENT_KIND_CLOSED\x10\x04\x12\x1e\n" +
 	"\x1aALERT_EVENT_KIND_ESCALATED\x10\x05\x12\x1d\n" +
-	"\x19ALERT_EVENT_KIND_REOPENED\x10\x06*\x91\x04\n" +
+	"\x19ALERT_EVENT_KIND_REOPENED\x10\x06*\xba\x04\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cERROR_REASON_INVALID_REQUEST\x10\x01\x12!\n" +
@@ -2376,7 +2936,24 @@ const file_mizan_aml_v1_aml_proto_rawDesc = "" +
 	"#ERROR_REASON_NOT_COMPLIANCE_OFFICER\x10\v\x12#\n" +
 	"\x1fERROR_REASON_ALERT_HAS_LIVE_STR\x10\f\x12(\n" +
 	"$ERROR_REASON_EVIDENCE_NOT_REPORTABLE\x10\r\x12)\n" +
-	"%ERROR_REASON_REPORTING_NOT_CONFIGURED\x10\x0e2\xc3\a\n" +
+	"%ERROR_REASON_REPORTING_NOT_CONFIGURED\x10\x0e\x12'\n" +
+	"#ERROR_REASON_TRIAGE_DRAFT_NOT_FOUND\x10\x14*g\n" +
+	"\rTriageOutcome\x12\x1e\n" +
+	"\x1aTRIAGE_OUTCOME_UNSPECIFIED\x10\x00\x12\x1a\n" +
+	"\x16TRIAGE_OUTCOME_DRAFTED\x10\x01\x12\x1a\n" +
+	"\x16TRIAGE_OUTCOME_REFUSED\x10\x02*l\n" +
+	"\n" +
+	"TriageRisk\x12\x1b\n" +
+	"\x17TRIAGE_RISK_UNSPECIFIED\x10\x00\x12\x13\n" +
+	"\x0fTRIAGE_RISK_LOW\x10\x01\x12\x16\n" +
+	"\x12TRIAGE_RISK_MEDIUM\x10\x02\x12\x14\n" +
+	"\x10TRIAGE_RISK_HIGH\x10\x03*\xb3\x01\n" +
+	"\fTriageAction\x12\x1d\n" +
+	"\x19TRIAGE_ACTION_UNSPECIFIED\x10\x00\x12&\n" +
+	"\"TRIAGE_ACTION_CLOSE_FALSE_POSITIVE\x10\x01\x12 \n" +
+	"\x1cTRIAGE_ACTION_CLOSE_LOW_RISK\x10\x02\x12\x1e\n" +
+	"\x1aTRIAGE_ACTION_NEEDS_REVIEW\x10\x03\x12\x1a\n" +
+	"\x16TRIAGE_ACTION_ESCALATE\x10\x042\xa0\b\n" +
 	"\n" +
 	"AmlService\x12O\n" +
 	"\n" +
@@ -2393,7 +2970,8 @@ const file_mizan_aml_v1_aml_proto_rawDesc = "" +
 	"ApproveStr\x12\x1f.mizan.aml.v1.ApproveStrRequest\x1a .mizan.aml.v1.ApproveStrResponse\x12L\n" +
 	"\tRejectStr\x12\x1e.mizan.aml.v1.RejectStrRequest\x1a\x1f.mizan.aml.v1.RejectStrResponse\x12R\n" +
 	"\vWithdrawStr\x12 .mizan.aml.v1.WithdrawStrRequest\x1a!.mizan.aml.v1.WithdrawStrResponse\x12L\n" +
-	"\tExportStr\x12\x1e.mizan.aml.v1.ExportStrRequest\x1a\x1f.mizan.aml.v1.ExportStrResponseBBZ@github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/aml/v1;amlv1b\x06proto3"
+	"\tExportStr\x12\x1e.mizan.aml.v1.ExportStrRequest\x1a\x1f.mizan.aml.v1.ExportStrResponse\x12[\n" +
+	"\x0eGetTriageDraft\x12#.mizan.aml.v1.GetTriageDraftRequest\x1a$.mizan.aml.v1.GetTriageDraftResponseBBZ@github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/aml/v1;amlv1b\x06proto3"
 
 var (
 	file_mizan_aml_v1_aml_proto_rawDescOnce sync.Once
@@ -2407,112 +2985,129 @@ func file_mizan_aml_v1_aml_proto_rawDescGZIP() []byte {
 	return file_mizan_aml_v1_aml_proto_rawDescData
 }
 
-var file_mizan_aml_v1_aml_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_mizan_aml_v1_aml_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
+var file_mizan_aml_v1_aml_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
+var file_mizan_aml_v1_aml_proto_msgTypes = make([]protoimpl.MessageInfo, 33)
 var file_mizan_aml_v1_aml_proto_goTypes = []any{
-	(StrState)(0),                 // 0: mizan.aml.v1.StrState
-	(StrEndReason)(0),             // 1: mizan.aml.v1.StrEndReason
-	(AlertStatus)(0),              // 2: mizan.aml.v1.AlertStatus
-	(CloseReason)(0),              // 3: mizan.aml.v1.CloseReason
-	(AlertEventKind)(0),           // 4: mizan.aml.v1.AlertEventKind
-	(ErrorReason)(0),              // 5: mizan.aml.v1.ErrorReason
-	(*Alert)(nil),                 // 6: mizan.aml.v1.Alert
-	(*AlertEvent)(nil),            // 7: mizan.aml.v1.AlertEvent
-	(*ListAlertsRequest)(nil),     // 8: mizan.aml.v1.ListAlertsRequest
-	(*ListAlertsResponse)(nil),    // 9: mizan.aml.v1.ListAlertsResponse
-	(*GetAlertRequest)(nil),       // 10: mizan.aml.v1.GetAlertRequest
-	(*GetAlertResponse)(nil),      // 11: mizan.aml.v1.GetAlertResponse
-	(*AssignAlertRequest)(nil),    // 12: mizan.aml.v1.AssignAlertRequest
-	(*AssignAlertResponse)(nil),   // 13: mizan.aml.v1.AssignAlertResponse
-	(*CloseAlertRequest)(nil),     // 14: mizan.aml.v1.CloseAlertRequest
-	(*CloseAlertResponse)(nil),    // 15: mizan.aml.v1.CloseAlertResponse
-	(*EscalateAlertRequest)(nil),  // 16: mizan.aml.v1.EscalateAlertRequest
-	(*EscalateAlertResponse)(nil), // 17: mizan.aml.v1.EscalateAlertResponse
-	(*StrCase)(nil),               // 18: mizan.aml.v1.StrCase
-	(*StrExport)(nil),             // 19: mizan.aml.v1.StrExport
-	(*DraftStrRequest)(nil),       // 20: mizan.aml.v1.DraftStrRequest
-	(*DraftStrResponse)(nil),      // 21: mizan.aml.v1.DraftStrResponse
-	(*GetStrRequest)(nil),         // 22: mizan.aml.v1.GetStrRequest
-	(*GetStrResponse)(nil),        // 23: mizan.aml.v1.GetStrResponse
-	(*ListStrsRequest)(nil),       // 24: mizan.aml.v1.ListStrsRequest
-	(*ListStrsResponse)(nil),      // 25: mizan.aml.v1.ListStrsResponse
-	(*ApproveStrRequest)(nil),     // 26: mizan.aml.v1.ApproveStrRequest
-	(*ApproveStrResponse)(nil),    // 27: mizan.aml.v1.ApproveStrResponse
-	(*RejectStrRequest)(nil),      // 28: mizan.aml.v1.RejectStrRequest
-	(*RejectStrResponse)(nil),     // 29: mizan.aml.v1.RejectStrResponse
-	(*WithdrawStrRequest)(nil),    // 30: mizan.aml.v1.WithdrawStrRequest
-	(*WithdrawStrResponse)(nil),   // 31: mizan.aml.v1.WithdrawStrResponse
-	(*ExportStrRequest)(nil),      // 32: mizan.aml.v1.ExportStrRequest
-	(*ExportStrResponse)(nil),     // 33: mizan.aml.v1.ExportStrResponse
-	(*timestamppb.Timestamp)(nil), // 34: google.protobuf.Timestamp
+	(StrState)(0),                  // 0: mizan.aml.v1.StrState
+	(StrEndReason)(0),              // 1: mizan.aml.v1.StrEndReason
+	(AlertStatus)(0),               // 2: mizan.aml.v1.AlertStatus
+	(CloseReason)(0),               // 3: mizan.aml.v1.CloseReason
+	(AlertEventKind)(0),            // 4: mizan.aml.v1.AlertEventKind
+	(ErrorReason)(0),               // 5: mizan.aml.v1.ErrorReason
+	(TriageOutcome)(0),             // 6: mizan.aml.v1.TriageOutcome
+	(TriageRisk)(0),                // 7: mizan.aml.v1.TriageRisk
+	(TriageAction)(0),              // 8: mizan.aml.v1.TriageAction
+	(*Alert)(nil),                  // 9: mizan.aml.v1.Alert
+	(*AlertEvent)(nil),             // 10: mizan.aml.v1.AlertEvent
+	(*ListAlertsRequest)(nil),      // 11: mizan.aml.v1.ListAlertsRequest
+	(*ListAlertsResponse)(nil),     // 12: mizan.aml.v1.ListAlertsResponse
+	(*GetAlertRequest)(nil),        // 13: mizan.aml.v1.GetAlertRequest
+	(*GetAlertResponse)(nil),       // 14: mizan.aml.v1.GetAlertResponse
+	(*AssignAlertRequest)(nil),     // 15: mizan.aml.v1.AssignAlertRequest
+	(*AssignAlertResponse)(nil),    // 16: mizan.aml.v1.AssignAlertResponse
+	(*CloseAlertRequest)(nil),      // 17: mizan.aml.v1.CloseAlertRequest
+	(*CloseAlertResponse)(nil),     // 18: mizan.aml.v1.CloseAlertResponse
+	(*EscalateAlertRequest)(nil),   // 19: mizan.aml.v1.EscalateAlertRequest
+	(*EscalateAlertResponse)(nil),  // 20: mizan.aml.v1.EscalateAlertResponse
+	(*StrCase)(nil),                // 21: mizan.aml.v1.StrCase
+	(*StrExport)(nil),              // 22: mizan.aml.v1.StrExport
+	(*DraftStrRequest)(nil),        // 23: mizan.aml.v1.DraftStrRequest
+	(*DraftStrResponse)(nil),       // 24: mizan.aml.v1.DraftStrResponse
+	(*GetStrRequest)(nil),          // 25: mizan.aml.v1.GetStrRequest
+	(*GetStrResponse)(nil),         // 26: mizan.aml.v1.GetStrResponse
+	(*ListStrsRequest)(nil),        // 27: mizan.aml.v1.ListStrsRequest
+	(*ListStrsResponse)(nil),       // 28: mizan.aml.v1.ListStrsResponse
+	(*ApproveStrRequest)(nil),      // 29: mizan.aml.v1.ApproveStrRequest
+	(*ApproveStrResponse)(nil),     // 30: mizan.aml.v1.ApproveStrResponse
+	(*RejectStrRequest)(nil),       // 31: mizan.aml.v1.RejectStrRequest
+	(*RejectStrResponse)(nil),      // 32: mizan.aml.v1.RejectStrResponse
+	(*WithdrawStrRequest)(nil),     // 33: mizan.aml.v1.WithdrawStrRequest
+	(*WithdrawStrResponse)(nil),    // 34: mizan.aml.v1.WithdrawStrResponse
+	(*ExportStrRequest)(nil),       // 35: mizan.aml.v1.ExportStrRequest
+	(*ExportStrResponse)(nil),      // 36: mizan.aml.v1.ExportStrResponse
+	(*TriagePoint)(nil),            // 37: mizan.aml.v1.TriagePoint
+	(*TriageDraft)(nil),            // 38: mizan.aml.v1.TriageDraft
+	(*GetTriageDraftRequest)(nil),  // 39: mizan.aml.v1.GetTriageDraftRequest
+	(*GetTriageDraftResponse)(nil), // 40: mizan.aml.v1.GetTriageDraftResponse
+	nil,                            // 41: mizan.aml.v1.TriageDraft.ReferencesEntry
+	(*timestamppb.Timestamp)(nil),  // 42: google.protobuf.Timestamp
 }
 var file_mizan_aml_v1_aml_proto_depIdxs = []int32{
-	34, // 0: mizan.aml.v1.Alert.window_start:type_name -> google.protobuf.Timestamp
-	34, // 1: mizan.aml.v1.Alert.window_end:type_name -> google.protobuf.Timestamp
+	42, // 0: mizan.aml.v1.Alert.window_start:type_name -> google.protobuf.Timestamp
+	42, // 1: mizan.aml.v1.Alert.window_end:type_name -> google.protobuf.Timestamp
 	2,  // 2: mizan.aml.v1.Alert.status:type_name -> mizan.aml.v1.AlertStatus
 	3,  // 3: mizan.aml.v1.Alert.close_reason:type_name -> mizan.aml.v1.CloseReason
-	34, // 4: mizan.aml.v1.Alert.created_at:type_name -> google.protobuf.Timestamp
-	34, // 5: mizan.aml.v1.Alert.updated_at:type_name -> google.protobuf.Timestamp
+	42, // 4: mizan.aml.v1.Alert.created_at:type_name -> google.protobuf.Timestamp
+	42, // 5: mizan.aml.v1.Alert.updated_at:type_name -> google.protobuf.Timestamp
 	4,  // 6: mizan.aml.v1.AlertEvent.kind:type_name -> mizan.aml.v1.AlertEventKind
 	2,  // 7: mizan.aml.v1.AlertEvent.from_status:type_name -> mizan.aml.v1.AlertStatus
 	2,  // 8: mizan.aml.v1.AlertEvent.to_status:type_name -> mizan.aml.v1.AlertStatus
 	3,  // 9: mizan.aml.v1.AlertEvent.close_reason:type_name -> mizan.aml.v1.CloseReason
-	34, // 10: mizan.aml.v1.AlertEvent.at:type_name -> google.protobuf.Timestamp
+	42, // 10: mizan.aml.v1.AlertEvent.at:type_name -> google.protobuf.Timestamp
 	2,  // 11: mizan.aml.v1.ListAlertsRequest.statuses:type_name -> mizan.aml.v1.AlertStatus
-	6,  // 12: mizan.aml.v1.ListAlertsResponse.alerts:type_name -> mizan.aml.v1.Alert
-	6,  // 13: mizan.aml.v1.GetAlertResponse.alert:type_name -> mizan.aml.v1.Alert
-	7,  // 14: mizan.aml.v1.GetAlertResponse.history:type_name -> mizan.aml.v1.AlertEvent
-	6,  // 15: mizan.aml.v1.AssignAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	9,  // 12: mizan.aml.v1.ListAlertsResponse.alerts:type_name -> mizan.aml.v1.Alert
+	9,  // 13: mizan.aml.v1.GetAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	10, // 14: mizan.aml.v1.GetAlertResponse.history:type_name -> mizan.aml.v1.AlertEvent
+	9,  // 15: mizan.aml.v1.AssignAlertResponse.alert:type_name -> mizan.aml.v1.Alert
 	3,  // 16: mizan.aml.v1.CloseAlertRequest.reason:type_name -> mizan.aml.v1.CloseReason
-	6,  // 17: mizan.aml.v1.CloseAlertResponse.alert:type_name -> mizan.aml.v1.Alert
-	6,  // 18: mizan.aml.v1.EscalateAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	9,  // 17: mizan.aml.v1.CloseAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	9,  // 18: mizan.aml.v1.EscalateAlertResponse.alert:type_name -> mizan.aml.v1.Alert
 	0,  // 19: mizan.aml.v1.StrCase.state:type_name -> mizan.aml.v1.StrState
-	34, // 20: mizan.aml.v1.StrCase.drafted_at:type_name -> google.protobuf.Timestamp
-	34, // 21: mizan.aml.v1.StrCase.approved_at:type_name -> google.protobuf.Timestamp
-	34, // 22: mizan.aml.v1.StrCase.decided_at:type_name -> google.protobuf.Timestamp
+	42, // 20: mizan.aml.v1.StrCase.drafted_at:type_name -> google.protobuf.Timestamp
+	42, // 21: mizan.aml.v1.StrCase.approved_at:type_name -> google.protobuf.Timestamp
+	42, // 22: mizan.aml.v1.StrCase.decided_at:type_name -> google.protobuf.Timestamp
 	1,  // 23: mizan.aml.v1.StrCase.end_reason:type_name -> mizan.aml.v1.StrEndReason
-	34, // 24: mizan.aml.v1.StrCase.exported_at:type_name -> google.protobuf.Timestamp
-	34, // 25: mizan.aml.v1.StrExport.exported_at:type_name -> google.protobuf.Timestamp
-	18, // 26: mizan.aml.v1.DraftStrResponse.str:type_name -> mizan.aml.v1.StrCase
-	18, // 27: mizan.aml.v1.GetStrResponse.str:type_name -> mizan.aml.v1.StrCase
-	19, // 28: mizan.aml.v1.GetStrResponse.exports:type_name -> mizan.aml.v1.StrExport
+	42, // 24: mizan.aml.v1.StrCase.exported_at:type_name -> google.protobuf.Timestamp
+	42, // 25: mizan.aml.v1.StrExport.exported_at:type_name -> google.protobuf.Timestamp
+	21, // 26: mizan.aml.v1.DraftStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	21, // 27: mizan.aml.v1.GetStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	22, // 28: mizan.aml.v1.GetStrResponse.exports:type_name -> mizan.aml.v1.StrExport
 	0,  // 29: mizan.aml.v1.ListStrsRequest.states:type_name -> mizan.aml.v1.StrState
-	18, // 30: mizan.aml.v1.ListStrsResponse.strs:type_name -> mizan.aml.v1.StrCase
-	18, // 31: mizan.aml.v1.ApproveStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	21, // 30: mizan.aml.v1.ListStrsResponse.strs:type_name -> mizan.aml.v1.StrCase
+	21, // 31: mizan.aml.v1.ApproveStrResponse.str:type_name -> mizan.aml.v1.StrCase
 	1,  // 32: mizan.aml.v1.RejectStrRequest.reason:type_name -> mizan.aml.v1.StrEndReason
-	18, // 33: mizan.aml.v1.RejectStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	21, // 33: mizan.aml.v1.RejectStrResponse.str:type_name -> mizan.aml.v1.StrCase
 	1,  // 34: mizan.aml.v1.WithdrawStrRequest.reason:type_name -> mizan.aml.v1.StrEndReason
-	18, // 35: mizan.aml.v1.WithdrawStrResponse.str:type_name -> mizan.aml.v1.StrCase
-	18, // 36: mizan.aml.v1.ExportStrResponse.str:type_name -> mizan.aml.v1.StrCase
-	8,  // 37: mizan.aml.v1.AmlService.ListAlerts:input_type -> mizan.aml.v1.ListAlertsRequest
-	10, // 38: mizan.aml.v1.AmlService.GetAlert:input_type -> mizan.aml.v1.GetAlertRequest
-	12, // 39: mizan.aml.v1.AmlService.AssignAlert:input_type -> mizan.aml.v1.AssignAlertRequest
-	14, // 40: mizan.aml.v1.AmlService.CloseAlert:input_type -> mizan.aml.v1.CloseAlertRequest
-	16, // 41: mizan.aml.v1.AmlService.EscalateAlert:input_type -> mizan.aml.v1.EscalateAlertRequest
-	20, // 42: mizan.aml.v1.AmlService.DraftStr:input_type -> mizan.aml.v1.DraftStrRequest
-	22, // 43: mizan.aml.v1.AmlService.GetStr:input_type -> mizan.aml.v1.GetStrRequest
-	24, // 44: mizan.aml.v1.AmlService.ListStrs:input_type -> mizan.aml.v1.ListStrsRequest
-	26, // 45: mizan.aml.v1.AmlService.ApproveStr:input_type -> mizan.aml.v1.ApproveStrRequest
-	28, // 46: mizan.aml.v1.AmlService.RejectStr:input_type -> mizan.aml.v1.RejectStrRequest
-	30, // 47: mizan.aml.v1.AmlService.WithdrawStr:input_type -> mizan.aml.v1.WithdrawStrRequest
-	32, // 48: mizan.aml.v1.AmlService.ExportStr:input_type -> mizan.aml.v1.ExportStrRequest
-	9,  // 49: mizan.aml.v1.AmlService.ListAlerts:output_type -> mizan.aml.v1.ListAlertsResponse
-	11, // 50: mizan.aml.v1.AmlService.GetAlert:output_type -> mizan.aml.v1.GetAlertResponse
-	13, // 51: mizan.aml.v1.AmlService.AssignAlert:output_type -> mizan.aml.v1.AssignAlertResponse
-	15, // 52: mizan.aml.v1.AmlService.CloseAlert:output_type -> mizan.aml.v1.CloseAlertResponse
-	17, // 53: mizan.aml.v1.AmlService.EscalateAlert:output_type -> mizan.aml.v1.EscalateAlertResponse
-	21, // 54: mizan.aml.v1.AmlService.DraftStr:output_type -> mizan.aml.v1.DraftStrResponse
-	23, // 55: mizan.aml.v1.AmlService.GetStr:output_type -> mizan.aml.v1.GetStrResponse
-	25, // 56: mizan.aml.v1.AmlService.ListStrs:output_type -> mizan.aml.v1.ListStrsResponse
-	27, // 57: mizan.aml.v1.AmlService.ApproveStr:output_type -> mizan.aml.v1.ApproveStrResponse
-	29, // 58: mizan.aml.v1.AmlService.RejectStr:output_type -> mizan.aml.v1.RejectStrResponse
-	31, // 59: mizan.aml.v1.AmlService.WithdrawStr:output_type -> mizan.aml.v1.WithdrawStrResponse
-	33, // 60: mizan.aml.v1.AmlService.ExportStr:output_type -> mizan.aml.v1.ExportStrResponse
-	49, // [49:61] is the sub-list for method output_type
-	37, // [37:49] is the sub-list for method input_type
-	37, // [37:37] is the sub-list for extension type_name
-	37, // [37:37] is the sub-list for extension extendee
-	0,  // [0:37] is the sub-list for field type_name
+	21, // 35: mizan.aml.v1.WithdrawStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	21, // 36: mizan.aml.v1.ExportStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	6,  // 37: mizan.aml.v1.TriageDraft.outcome:type_name -> mizan.aml.v1.TriageOutcome
+	7,  // 38: mizan.aml.v1.TriageDraft.risk_level:type_name -> mizan.aml.v1.TriageRisk
+	8,  // 39: mizan.aml.v1.TriageDraft.recommended_action:type_name -> mizan.aml.v1.TriageAction
+	37, // 40: mizan.aml.v1.TriageDraft.rationale:type_name -> mizan.aml.v1.TriagePoint
+	41, // 41: mizan.aml.v1.TriageDraft.references:type_name -> mizan.aml.v1.TriageDraft.ReferencesEntry
+	42, // 42: mizan.aml.v1.TriageDraft.created_at:type_name -> google.protobuf.Timestamp
+	38, // 43: mizan.aml.v1.GetTriageDraftResponse.draft:type_name -> mizan.aml.v1.TriageDraft
+	11, // 44: mizan.aml.v1.AmlService.ListAlerts:input_type -> mizan.aml.v1.ListAlertsRequest
+	13, // 45: mizan.aml.v1.AmlService.GetAlert:input_type -> mizan.aml.v1.GetAlertRequest
+	15, // 46: mizan.aml.v1.AmlService.AssignAlert:input_type -> mizan.aml.v1.AssignAlertRequest
+	17, // 47: mizan.aml.v1.AmlService.CloseAlert:input_type -> mizan.aml.v1.CloseAlertRequest
+	19, // 48: mizan.aml.v1.AmlService.EscalateAlert:input_type -> mizan.aml.v1.EscalateAlertRequest
+	23, // 49: mizan.aml.v1.AmlService.DraftStr:input_type -> mizan.aml.v1.DraftStrRequest
+	25, // 50: mizan.aml.v1.AmlService.GetStr:input_type -> mizan.aml.v1.GetStrRequest
+	27, // 51: mizan.aml.v1.AmlService.ListStrs:input_type -> mizan.aml.v1.ListStrsRequest
+	29, // 52: mizan.aml.v1.AmlService.ApproveStr:input_type -> mizan.aml.v1.ApproveStrRequest
+	31, // 53: mizan.aml.v1.AmlService.RejectStr:input_type -> mizan.aml.v1.RejectStrRequest
+	33, // 54: mizan.aml.v1.AmlService.WithdrawStr:input_type -> mizan.aml.v1.WithdrawStrRequest
+	35, // 55: mizan.aml.v1.AmlService.ExportStr:input_type -> mizan.aml.v1.ExportStrRequest
+	39, // 56: mizan.aml.v1.AmlService.GetTriageDraft:input_type -> mizan.aml.v1.GetTriageDraftRequest
+	12, // 57: mizan.aml.v1.AmlService.ListAlerts:output_type -> mizan.aml.v1.ListAlertsResponse
+	14, // 58: mizan.aml.v1.AmlService.GetAlert:output_type -> mizan.aml.v1.GetAlertResponse
+	16, // 59: mizan.aml.v1.AmlService.AssignAlert:output_type -> mizan.aml.v1.AssignAlertResponse
+	18, // 60: mizan.aml.v1.AmlService.CloseAlert:output_type -> mizan.aml.v1.CloseAlertResponse
+	20, // 61: mizan.aml.v1.AmlService.EscalateAlert:output_type -> mizan.aml.v1.EscalateAlertResponse
+	24, // 62: mizan.aml.v1.AmlService.DraftStr:output_type -> mizan.aml.v1.DraftStrResponse
+	26, // 63: mizan.aml.v1.AmlService.GetStr:output_type -> mizan.aml.v1.GetStrResponse
+	28, // 64: mizan.aml.v1.AmlService.ListStrs:output_type -> mizan.aml.v1.ListStrsResponse
+	30, // 65: mizan.aml.v1.AmlService.ApproveStr:output_type -> mizan.aml.v1.ApproveStrResponse
+	32, // 66: mizan.aml.v1.AmlService.RejectStr:output_type -> mizan.aml.v1.RejectStrResponse
+	34, // 67: mizan.aml.v1.AmlService.WithdrawStr:output_type -> mizan.aml.v1.WithdrawStrResponse
+	36, // 68: mizan.aml.v1.AmlService.ExportStr:output_type -> mizan.aml.v1.ExportStrResponse
+	40, // 69: mizan.aml.v1.AmlService.GetTriageDraft:output_type -> mizan.aml.v1.GetTriageDraftResponse
+	57, // [57:70] is the sub-list for method output_type
+	44, // [44:57] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_mizan_aml_v1_aml_proto_init() }
@@ -2525,8 +3120,8 @@ func file_mizan_aml_v1_aml_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mizan_aml_v1_aml_proto_rawDesc), len(file_mizan_aml_v1_aml_proto_rawDesc)),
-			NumEnums:      6,
-			NumMessages:   28,
+			NumEnums:      9,
+			NumMessages:   33,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

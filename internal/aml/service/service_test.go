@@ -85,3 +85,27 @@ func TestEnumsRoundTrip(t *testing.T) {
 		t.Error("an unspecified close reason is not a reason")
 	}
 }
+
+func TestTriageEnumsCovered(t *testing.T) {
+	for _, o := range []store.TriageOutcome{store.TriageDrafted, store.TriageRefused} {
+		if triageOutcomes[o] == amlv1.TriageOutcome_TRIAGE_OUTCOME_UNSPECIFIED {
+			t.Errorf("outcome %s", o)
+		}
+	}
+	for _, r := range []store.TriageRisk{"low", "medium", "high"} {
+		if triageRisks[r] == amlv1.TriageRisk_TRIAGE_RISK_UNSPECIFIED {
+			t.Errorf("risk %s", r)
+		}
+	}
+	for _, a := range []store.TriageAction{"close_false_positive", "close_low_risk", "needs_review", "escalate"} {
+		if triageActions[a] == amlv1.TriageAction_TRIAGE_ACTION_UNSPECIFIED {
+			t.Errorf("action %s", a)
+		}
+	}
+	d := triageToProto(store.TriageDraft{AlertID: "velocity:c1:p1:in", AlertVersion: 2, Outcome: store.TriageRefused,
+		RefusalCode: "unknown_evidence", PromptSHA256: make([]byte, 32)})
+	if d.GetOutcome() != amlv1.TriageOutcome_TRIAGE_OUTCOME_REFUSED || d.GetRiskLevel() != amlv1.TriageRisk_TRIAGE_RISK_UNSPECIFIED ||
+		len(d.GetPromptSha256()) != 64 || d.GetResponseSha256() != "" {
+		t.Fatalf("%v", d)
+	}
+}
