@@ -51,9 +51,10 @@ repository's test runs only, not a scoping assessment.
 Not scanned: the harness's own standard error, the ledger process's log
 file, Postgres's server log, and anything outside the run (there is no
 backup in the harness). The card journey through the cards service
-(`p7-5-card-journey`) reports NOT BUILT until card processing (P7.4) is on
-develop; once it is, the scan covers its database too, since it scans every
-database in the cluster.
+(`p7-5-card-journey`) runs before this scan, so the scan covers the cards
+database (its vault and its message and authorisation records) too, since
+it scans every database in the cluster. The journey also scans the cards
+service's own log.
 
 ## What a real scope reduction would still need
 

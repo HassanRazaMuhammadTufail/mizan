@@ -10,9 +10,9 @@ import (
 	"google.golang.org/grpc/metadata"
 )
 
-// The phase 2 and 3 gate scenarios (ADR-008, "Evidence before a phase is
-// called built"; plan tasks P2.9 and P3.11). Each drives the customers and
-// payments services (Services) through their APIs, checks what it is about
+// The phase 2, 3, 4, 7 and 8 gate scenarios (ADR-008, "Evidence before a
+// phase is called built"; plan tasks P2.9, P3.11, P4.6, P7.5 and P8.4). Each
+// drives the services it is about (Services) through their APIs, checks what it is about
 // from outside (gRPC answers, the rail's own records, and plain SELECTs as
 // each database's auditor role), and then re-checks the ledger-wide
 // invariants I1, I2, I5 and I6 as the ledger auditor. Where a check can be
@@ -107,13 +107,13 @@ func gateScenarios() []gateScenario {
 		// Phases 4, 7 and 8 (gate_p4.go, gate_p7.go, gate_p8.go). p8-4 runs
 		// last: it moves the ledger's business date for good.
 		{"p4-6-publisher-kill", 4, "outbox publisher's leader killed under load: every event delivered, inbox applies each once, in order", scenarioPublisherKill},
-		{"p7-5-card-journey", 7, "card journey cardnet -> cards -> ledger with cardnet's faults; duplicate 0100 detector", scenarioCardJourney},
+		{"p7-5-card-journey", 7, "card journey cardnet -> cards -> ledger: auth, partial captures, reversal, refund, chargeback, and cardnet's faults", scenarioCardJourney},
 		{"p7-5-no-pan", 7, "token vault, and no card number in any table, log or simulator record", scenarioNoPAN},
 		{"p8-4-eod-crash-rerun", 8, "end of day for two dates, orchestrator killed after each step in turn: everything once", scenarioEODCrashRerun},
 	}
 }
 
-// RunGate runs the phase 2 and 3 scenarios, re-checking the ledger-wide
+// RunGate runs the gate scenarios (phases 2, 3, 4, 7 and 8), re-checking the ledger-wide
 // invariants after each.
 func RunGate(ctx context.Context, sv *Services, progress func(string)) *GateReport {
 	rep := &GateReport{Verdict: Pass, Transport: "customers and payments in process over gRPC, mutual TLS with CustomersPolicy and PaymentsPolicy " +
