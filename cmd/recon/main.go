@@ -5,6 +5,12 @@
 //	recon run -date YYYY-MM-DD
 //	recon show -date YYYY-MM-DD
 //	recon explain|resolve|reopen -id <break id> -actor user:<id> -reason TEXT
+//	recon suspense propose -break <break id> -actor user:<id>
+//	recon suspense approve|reject -id <item id> -actor user:<id> -reason TEXT
+//	recon suspense clear -break <break id> -actor user:<id>
+//	recon suspense sync -date YYYY-MM-DD
+//	recon suspense list [-all]
+//	recon suspense ageing [-as-of YYYY-MM-DD] [-flag-after DAYS]
 //
 // run reads the rail's camt.053 statements, the payments records and the
 // ledger's settlement account for the date, stores the report (unless the
@@ -12,6 +18,14 @@
 // result: run exits 0 with breaks, non-zero only if it could not reconcile.
 // show prints the latest report and the date's breaks with their status.
 // explain, resolve and reopen move one break and write the audit log.
+//
+// suspense moves breaks' money differences to the suspense account under
+// maker-checker (docs/design/reconciliation.md, "Breaks to suspense"):
+// propose (the reconciler proposes by itself in sync), approve or reject by a
+// different staff user (approve posts to the ledger), clear (reverse the
+// posting of a resolved or cleared break; sync does it too), sync (what
+// eod's reconcile step runs after a date), list and ageing (live items by
+// age; older than -flag-after days, default 7, are flagged).
 //
 // Configuration (environment):
 //
@@ -29,7 +43,12 @@
 //	                              Mizan holds there, and needs only the rail's read-only
 //	                              statement certificate (the "recon" one).
 //	RAIL_STATEMENT_CURRENCY       currency of the participant-wide statement, default AED
-//	RAIL_SETTLEMENT_ACCOUNT_ID    the ledger id of settlement:aani:AED (run only)
+//	RAIL_SETTLEMENT_ACCOUNT_ID    the ledger id of settlement:aani:AED (run, suspense)
+//	SUSPENSE_ACCOUNT_ID           the ledger id of the suspense account (suspense)
+//	SUSPENSE_CURRENCY             the currency of both accounts, default AED (suspense)
+//
+// suspense approve, clear and sync also need the LEDGER_* and TLS_* settings
+// (the "recon" certificate, allowed Post and Reverse with recon_suspense).
 package main
 
 import (
@@ -134,6 +153,8 @@ func run(ctx context.Context, args []string, lookup lookupFunc, readFile func(st
 		return show(ctx, args[1:], lookup, readFile, stdout)
 	case "explain", "resolve", "reopen":
 		return setStatus(ctx, args[0], args[1:], lookup, readFile, stdout)
+	case "suspense":
+		return suspenseCmd(ctx, args[1:], lookup, readFile, stdout)
 	}
 	return fmt.Errorf("unknown command %q", args[0])
 }

@@ -54,3 +54,18 @@ func TestMigrationShape(t *testing.T) {
 		}
 	}
 }
+
+// TestSuspenseMigrationShape checks the suspense migration's owner guard,
+// its maker-checker constraint and its Down section.
+func TestSuspenseMigrationShape(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join(repoRoot(t), "migrations/recon/00002_suspense.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"-- +goose Up", "current_user <> 'mizan_recon_owner'", "decided_by <> proposed_by",
+		"-- +goose Down", "DROP TABLE recon.suspense_items"} {
+		if !strings.Contains(string(b), want) {
+			t.Errorf("migration lacks %q", want)
+		}
+	}
+}

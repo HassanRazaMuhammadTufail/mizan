@@ -93,11 +93,88 @@ Roles mirror eod: `mizan_recon_owner`, `_app`, `_auditor`, `_migrate`,
 `last_version` and the status columns; it never deletes. Save takes a
 per-date advisory lock, so two runs of one date serialise.
 
+## Breaks to suspense (P8.2, #61)
+
+A break with a money difference leaves the ledger's settlement account
+disagreeing with the rail. Until staff find the cause, the difference is
+moved to the suspense account, under maker-checker, so the settlement
+account equals the rail's position again. `internal/recon/suspense.go`,
+`migrations/recon/00002_suspense.sql`, `cmd/recon suspense ...`.
+
+**What is posted.** For every break type the amount is the break's own
+*rail net less ledger net* (Mizan's sign: money in is positive), in the
+break's currency:
+
+| Break | Rail | Ledger | Amount | Posting (code `recon_suspense`) | Why |
+|---|---|---|---|---|---|
+| `amount_mismatch` | +500.00 | +50.00 | +450.00 | Dr settlement / Cr suspense | the ledger credited less than the rail settled |
+| `missing_payment` | +33.00 | 0 | +33.00 | Dr settlement / Cr suspense | money arrived that no payment explains |
+| `missing_posting` | +80.00 | 0 | +80.00 | Dr settlement / Cr suspense | money arrived (or left) and was not posted |
+| `missing_on_rail` | 0 | −60.00 | +60.00 | Dr settlement / Cr suspense | the ledger moved money the rail did not |
+| `ledger_without_payment` | 0 | +12.00 | −12.00 | Cr settlement / Dr suspense | a posting on the account the rail never saw |
+
+A negative amount reverses the sides. One rule for all five keeps the
+invariant simple: after a date's items are posted, the settlement account's
+balance moves by exactly the rail's net. An `amount_mismatch` whose nets agree
+(only the payment's amount or currency differs) moves no money and gets no
+item. A break in another currency than the suspense account's is left to
+staff (no item).
+
+**Lifecycle.** `recon.suspense_items`, one live item per break:
+
+| From | To | Who | Ledger |
+|---|---|---|---|
+| – | `proposed` | the reconciler (`system:recon`, in `Sync`) or staff | – |
+| `proposed` | `approved` | staff, not the proposer, with a reason | `Post`, key `recon-suspense:<date>:<break id>:<seq>` |
+| `approved` | `posted` | (the approval, or `Sync` after a crash) | the transaction id is stored |
+| `proposed` | `rejected` | staff, not the proposer, with a reason | – |
+| `proposed` | `withdrawn` | the break was resolved or cleared first | – |
+| `posted` | `cleared` | the break was resolved (staff) or cleared (a re-run) | `Reverse`, key `recon-suspense-clear:<date>:<break id>:<seq>` |
+
+- **Maker-checker** is checked three times: in Go (`ErrSelfApproval`), by a
+  CHECK (`decided_by <> proposed_by`, `decided_by` must be `user:`), and by
+  the trigger (MR003), which also holds the edges, makes what an item is
+  immutable, keeps fields once set, and requires the amount, currency and
+  date to be the break's own. The app cannot delete.
+- **Idempotent.** The ledger answers a repeated key with the original
+  transaction, so an approval retried, two processes posting the same item,
+  or a crash between the ledger call and recon's update, post once. `seq`
+  counts the break's proposals: a proposal after a rejection, or after the
+  break was cleared and reopened, has a new key and never replays an old
+  posting.
+- **Clearing.** When a break is resolved (`recon resolve`, then `recon
+  suspense clear -break`, or the next `Sync`) or cleared by a re-run (a late
+  payment record changes its type), its live item is closed: a proposal is
+  withdrawn, an approved item is posted then reversed, a posted item is
+  reversed. A cleared break's successor (for example `missing_payment` →
+  `missing_posting`) is proposed afresh and needs its own approval.
+- **Sync** (`Suspense.Sync`, `recon suspense sync -date D`): propose the
+  date's open/explained breaks that have a difference, no live item and no
+  rejected one; post approved items not yet posted (any date); close live
+  items of resolved or cleared breaks (any date). With
+  `Reconciler.Suspense` set, eod's reconcile step runs it after each
+  reconciliation and appends `suspense: n proposed, n posted, n withdrawn,
+  n cleared` to its outcome.
+- **The next day's match.** A suspense posting is on the settlement account
+  but is not a rail movement: `Match` leaves `recon_suspense` postings out of
+  the items and the ledger totals and reports them as `suspense` totals, so
+  they never become `ledger_without_payment` breaks.
+- **Ageing** (`Suspense.Ageing`, `recon suspense ageing -as-of D
+  -flag-after N`): live items (proposed, approved, posted) with their age in
+  days since the break's business date, bucketed `0-1`, `2-7`, `8-30`,
+  `31-90`, `90+`, with per-currency net and gross per bucket; items older
+  than N days (default 7) are flagged `overdue`.
+- **Audit**: `suspense.proposed`, `.approved`, `.rejected`, `.posted`,
+  `.withdrawn`, `.cleared`, subject `<date>/<item id>`, with the break id,
+  amount, actor, reason and ledger transaction ids. No personal data.
+
 ## Running it
 
 - `cmd/recon run -date D` (prints the report JSON), `show -date D`,
   `explain|resolve|reopen -id <break> -actor user:<id> -reason TEXT`.
   Configuration is in the command's package comment.
+- `cmd/recon suspense propose|approve|reject|clear|sync|list|ageing`, see
+  "Breaks to suspense"; approve, clear and sync call the ledger as `recon`.
 - `recon.Reconciler` implements `eod.Reconciler`. A date the ledger has not
   closed is `NotYet` (polled); a date it never opened, or an unusable
   statement, is permanent; breaks are a result, not a failure: the step is
@@ -169,6 +246,49 @@ per-date advisory lock, so two runs of one date serialise.
 5. **Compose and `make migrate`**: the recon database, its migrate login and
    secrets, like eod's.
 
+6. **Ledger code and policy for suspense** (P8.2). A migration
+   `migrations/ledger/00005_recon_suspense.sql`:
+
+   ```sql
+   -- +goose Up
+   -- +goose StatementBegin
+   DO $$
+   BEGIN
+     IF current_user <> 'mizan_ledger_owner' THEN
+       RAISE EXCEPTION 'ledger migrations must run as mizan_ledger_owner, not %', current_user;
+     END IF;
+   END $$;
+   -- +goose StatementEnd
+   INSERT INTO ledger.txn_codes VALUES
+    ('recon_suspense', 'Reconciliation break moved to suspense by maker-checker, or its reversal when the break is resolved', '{recon}', '{posted}', '{settlement,suspense}');
+   -- +goose Down
+   DELETE FROM ledger.txn_codes WHERE code = 'recon_suspense';
+   ```
+
+   and two more policy rows for `recon` (with the three reads above), plus
+   the table in the comment:
+
+   ```go
+   ledgerv1.LedgerService_Post_FullMethodName:    {payments, cards, product, recon, prove},
+   ledgerv1.LedgerService_Reverse_FullMethodName: {payments, cards, recon, prove},
+   ```
+
+   The database keeps recon to `recon_suspense` on settlement and suspense
+   accounts only. The integration test applies exactly this row
+   (`pendingSuspenseCode`, `ON CONFLICT DO NOTHING`) and these policy rows.
+7. **eod wiring for suspense** (`cmd/eod/main.go`): with item 4, also set
+   `Reconciler.Suspense = &recon.Suspense{Pool: <recon pool>, Ledger:
+   <ledger client as recon>, SettlementAccountID, SuspenseAccountID,
+   Currency: "AED"}` from `SUSPENSE_ACCOUNT_ID`. No new eod step: the
+   reconcile step's outcome carries the suspense line, and a ledger failure
+   in Sync fails the step for a retry (Run is idempotent). A separate
+   `suspense` step after `reconcile` would need a new step name and plan
+   edge in `internal/eod/steps.go`; not needed now.
+8. **Bank set-up**: open the suspense account the items post to (the seeded
+   `suspense:AED` is shared with payments' held inbound payments and
+   chargebacks; a dedicated `suspense:recon:AED`, liability, class suspense,
+   keeps recon's items apart) and configure its id.
+
 ## Decisions for review
 
 1. **Join ledger to payments by `external_ref` (the payment id)**, not by
@@ -200,3 +320,30 @@ per-date advisory lock, so two runs of one date serialise.
 9. **Tests write payments rows past the payments triggers**
    (`session_replication_role = replica`, superuser, test only); the CHECK
    constraints still hold. The ledger postings and rail transfers are real.
+10. **One rule for every break type** (rail net less ledger net), including
+    `missing_on_rail` and `ledger_without_payment`: the purpose is that the
+    settlement account equals the rail; which side is wrong is what staff
+    find out. An `amount_mismatch` with equal nets moves nothing.
+11. **The reconciler is a maker.** `Sync` proposes as `system:recon`; any
+    staff user may then check it. Staff may also propose (after a
+    rejection); then a second staff user must check. A fully human maker
+    would mean nothing is proposed without a person.
+12. **Clearing is not maker-checked.** It only reverses an approved
+    posting, and its trigger (a staff resolution, itself audited, or the
+    reconciler finding the break gone) is the control. A resolution by one
+    person therefore moves money back; if that is not acceptable, clearing
+    can go through the same propose/approve gate.
+13. **The amount is the break's first values.** A break whose nets change
+    without its type changing keeps its row (decision 8), so its item keeps
+    the first difference; staff resolve it and re-propose if needed.
+14. **Cross-day timing pairs** (decision 2): a `missing_posting` on D whose
+    posting lands on D+1 shows as `missing_on_rail` on D+1. Either approve
+    both items (they net to zero in suspense) or resolve both (both
+    reversed); approving one and resolving the other double counts. Staff
+    guidance, not code, until pairing across days exists.
+15. **Postings are dated the ledger's open day** (D+1, since D is closed):
+    the settlement account matches the rail at the end of D+1's run, and
+    `Match` leaves those postings out of D+1's items.
+16. **Ageing counts days since the break's business date**, not since the
+    posting, and includes proposals not yet approved: an unapproved
+    difference is as unexplained as a posted one.
