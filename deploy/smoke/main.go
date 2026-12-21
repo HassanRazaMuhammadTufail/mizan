@@ -42,10 +42,9 @@
 //     the card row; there is no issuance API yet), loaded into the card
 //     network, then authorised (75.00, a ledger hold) and captured through
 //     cardnet -> cards -> ledger.
-//  6. AML: the payment.settled events of those payments go to
-//     payments.events.v1 as the "payments" certificate, exactly as the
-//     outbox would publish them (payments has no outbox publisher yet); the
-//     AML service's consumer stores them and its rules raise a structuring
+//  6. AML: payments' outbox publisher sends the payment.settled events of
+//     those payments to payments.events.v1; the AML service's consumer
+//     stores them and its rules raise a structuring
 //     alert on Beta, read back as the staff API would.
 //  7. The ledger's balances: Alpha 575.00, Beta 45,250.00, Gamma 13,000.00,
 //     Delta 12,000.00.

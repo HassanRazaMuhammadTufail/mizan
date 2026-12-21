@@ -184,15 +184,10 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	// 6. AML over Kafka.
-	parties := map[string]*customer{}
-	for _, cu := range cs {
-		parties[cu.account] = cu
-	}
+	// 6. AML over Kafka: payments' outbox publisher sends each
+	// payment.settled to Kafka and AML consumes them; nothing here publishes
+	// on its behalf.
 	pays := append(transfers, outbound)
-	if err := publishSettled(ctx, pays, parties); err != nil {
-		return err
-	}
 	if err := amlAlert(ctx, staffAPIAlerts, "as staffapi, user:smoke-analyst", pays, beta); err != nil {
 		return err
 	}
