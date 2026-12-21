@@ -45,9 +45,10 @@ import (
 )
 
 // serviceCertNames are the extra certificates StartEmbedded issues for the
-// phase 2 and 3 scenarios: the two services' own, their callers', and the
-// rail's.
-var serviceCertNames = []string{"customers", "onboarding", "console", "api", "simulators"}
+// gate scenarios: the services' own, their callers', and the simulators'
+// (rail and card network). eod, product and statements call the ledger in
+// the phase 8 scenario; cards is the issuer name cardnet requires (phase 7).
+var serviceCertNames = []string{"customers", "onboarding", "console", "api", "simulators", "eod", "product", "statements", "cards"}
 
 // Rail participants in the phase 3 scenarios.
 const (
@@ -94,6 +95,10 @@ type Services struct {
 	// the customer id (issue #123).
 	subjects  sync.Map // uuid.UUID -> string
 	holdBound time.Duration
+
+	// emb is the embedded ledger and its Postgres, for the phase 4, 7 and 8
+	// scenarios, which add their own databases and processes to it.
+	emb *Embedded
 }
 
 // crashingLedger is the payments service's ledger client, which can lose
@@ -125,7 +130,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 		cust: map[string]customersv1.CustomerServiceClient{}, pay: map[string]paymentsv1.PaymentServiceClient{},
 		LedgerAuditor: e.Target.Auditor, rejectID: map[uuid.UUID]string{},
 		prefix:    "g" + strings.ReplaceAll(uuid.NewString()[:8], "-", ""),
-		holdBound: e.Target.HoldExpiryEvery + 2*time.Second,
+		holdBound: e.Target.HoldExpiryEvery + 2*time.Second, emb: e,
 	}
 	log := e.log
 	ledgerCC := func(name string) (*grpc.ClientConn, error) { return e.dialTLS(e.ledgerAddr, name) }
