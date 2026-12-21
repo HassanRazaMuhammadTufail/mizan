@@ -17,9 +17,8 @@
 --   mizan_recon_app_login  the login cmd/recon connects with locally: a plain
 --                          member of mizan_recon_app, owning nothing.
 --
--- Reading payments is not granted here: reconciliation reads the payments
--- database as a login that is a member of mizan_payments_reader (masked
--- columns only), created per environment like any other payments login.
+-- Reconciliation has no access to the payments database: it reads payments
+-- through the payments API (ListPaymentsForReconciliation, policy {recon}).
 --
 -- Passwords are never set here.
 

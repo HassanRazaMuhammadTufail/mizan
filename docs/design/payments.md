@@ -162,8 +162,10 @@ key, then moves to `settled`.
   below (migration 00005).
 - **P3.9 reconciliation.** Joins camt.053 entries to `payments.uetr`, amount
   and currency; breaks are settled payments missing from the statement,
-  statement entries with no payment, and amount mismatches. Its own statement
-  and break tables come in that task's migration.
+  statement entries with no payment, and amount mismatches. Its statement
+  and break tables are in its own database (docs/design/reconciliation.md).
+  It reads payments only through `ListPaymentsForReconciliation` (below),
+  never the payments database.
 - **Phase 4 outbox (ADR-003).** A new migration adds `payments.outbox`;
   `TransitionPayment` then writes the event in the same transaction.
   `payment_events` is history, not the outbox: it is never published or
@@ -195,6 +197,17 @@ RPC that does not exist (see "Needed from customers").
 | CreateInternalTransfer | x | - | x |
 | GetPayment | x | x | x |
 | ListPayments | x | x | x |
+
+`ListPaymentsForReconciliation` (issue #141 item 3) is callable by `recon`
+alone, and checked again in the handler. It is the one read across customers
+outside staff tools, so it returns a reduced `ReconPayment`: ids, kind, state,
+amount, currency, UETR, end-to-end id, return linkage, ledger ids and the
+created and first-settled times; no counterparty (not even masked), customer,
+account, payee, reason or remittance text. It is asked for by UETRs and
+payment ids (at most 500 each) and returns those payments, the payments they
+return and their returns, keyset-paged by id (`ListPaymentsForReconciliation`
+query in `internal/payments/store/queries/payments.sql`). Why keys and not a
+business date: docs/design/reconciliation.md, "Needed elsewhere" 3.
 
 Deny by default (`internal/payments/service/authz.go`, a test fails if an RPC
 has no row). `api` is the customer-facing API backend behind Kong (new name,

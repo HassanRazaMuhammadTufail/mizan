@@ -18,7 +18,7 @@ func noFile(string) ([]byte, error) { return nil, errors.New("no file") }
 const validIBAN = "AE070331234567890123456"
 
 func full() map[string]string {
-	return map[string]string{"RECON_DATABASE_URL": "postgres://r", "PAYMENTS_DATABASE_URL": "postgres://p",
+	return map[string]string{"RECON_DATABASE_URL": "postgres://r", "PAYMENTS_ADDR": "payments:9090",
 		"LEDGER_ADDR": "ledger:9090", "TLS_CERT_FILE": "/c", "TLS_KEY_FILE": "/k", "TLS_CA_FILE": "/a",
 		"RAIL_URL": "https://rail:8443", "RAIL_TLS_CERT_FILE": "/rc", "RAIL_TLS_KEY_FILE": "/rk", "RAIL_TLS_CA_FILE": "/ra",
 		"RAIL_STATEMENT_ACCOUNTS": " " + validIBAN + " ,", "RAIL_SETTLEMENT_ACCOUNT_ID": "0b5f8f1e-6f0e-4b8e-9f4a-2c1d3e4f5a6b"}
@@ -29,14 +29,15 @@ func TestConfig(t *testing.T) {
 	if err == nil {
 		t.Fatal("loaded with nothing set")
 	}
-	for _, n := range []string{"RECON_DATABASE_URL", "PAYMENTS_DATABASE_URL", "LEDGER_ADDR", "RAIL_URL",
+	for _, n := range []string{"RECON_DATABASE_URL", "PAYMENTS_ADDR", "LEDGER_ADDR", "RAIL_URL",
 		"RAIL_SETTLEMENT_ACCOUNT_ID", "RAIL_TLS_CERT_FILE", "TLS_CERT_FILE"} {
 		if !strings.Contains(err.Error(), n) {
 			t.Errorf("error %q does not name %s", err, n)
 		}
 	}
 	c, err := loadConfig(env(full()), noFile, true)
-	if err != nil || len(c.Accounts) != 1 || c.Accounts[0] != validIBAN || c.LedgerServer != "ledger" || c.RailServer != "simulators" {
+	if err != nil || len(c.Accounts) != 1 || c.Accounts[0] != validIBAN || c.LedgerServer != "ledger" || c.RailServer != "simulators" ||
+		c.PaymentsAddr != "payments:9090" || c.PaymentsServer != "payments" {
 		t.Fatalf("%+v %v", c, err)
 	}
 	// Without accounts recon reads the participant-wide statement (AED).
@@ -44,6 +45,15 @@ func TestConfig(t *testing.T) {
 	delete(wide, "RAIL_STATEMENT_ACCOUNTS")
 	if c, err := loadConfig(env(wide), noFile, true); err != nil || len(c.Accounts) != 0 || c.StatementCurrency != "AED" {
 		t.Fatalf("participant-wide config %+v %v", c, err)
+	}
+	// The payments database is no longer read: a leftover DSN is refused,
+	// named, and never echoed.
+	for _, k := range []string{"PAYMENTS_DATABASE_URL", "PAYMENTS_DATABASE_URL_FILE"} {
+		old := full()
+		old[k] = "postgres://secret@payments"
+		if _, err := loadConfig(env(old), noFile, true); err == nil || !strings.Contains(err.Error(), k) || strings.Contains(err.Error(), "secret") {
+			t.Fatalf("%s set: %v", k, err)
+		}
 	}
 	bad := full()
 	bad["RAIL_STATEMENT_ACCOUNTS"] = "AE070331234567890123457"

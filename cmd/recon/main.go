@@ -12,8 +12,8 @@
 //	recon suspense list [-all]
 //	recon suspense ageing [-as-of YYYY-MM-DD] [-flag-after DAYS]
 //
-// run reads the rail's camt.053 statements, the payments records and the
-// ledger's settlement account for the date, stores the report (unless the
+// run reads the rail's camt.053 statements, the payments records (over the
+// payments API) and the ledger's settlement account for the date, stores the report (unless the
 // latest one for the date is identical) and prints it as JSON. Breaks are a
 // result: run exits 0 with breaks, non-zero only if it could not reconcile.
 // show prints the latest report and the date's breaks with their status.
@@ -30,9 +30,13 @@
 // Configuration (environment):
 //
 //	RECON_DATABASE_URL(_FILE)     recon's database, a member of mizan_recon_app (required)
-//	PAYMENTS_DATABASE_URL(_FILE)  payments as a member of mizan_payments_reader (run only)
 //	LEDGER_ADDR, LEDGER_SERVER_NAME (default "ledger"), TLS_CERT_FILE, TLS_KEY_FILE,
 //	TLS_CA_FILE                   the ledger and this job's certificate, named "recon" (run only)
+//	PAYMENTS_ADDR, PAYMENTS_SERVER_NAME (default "payments")
+//	                              the payments API, called with the same "recon" certificate
+//	                              (ListPaymentsForReconciliation only; run only). Recon has
+//	                              no payments database login: PAYMENTS_DATABASE_URL(_FILE),
+//	                              which older versions read, is refused if set.
 //	RAIL_URL, RAIL_SERVER_NAME (default "simulators"), RAIL_TLS_CERT_FILE,
 //	RAIL_TLS_KEY_FILE, RAIL_TLS_CA_FILE
 //	                              the rail and the certificate to read it with (run only):
@@ -71,6 +75,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
+	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
@@ -82,14 +87,15 @@ import (
 type lookupFunc func(string) (string, bool)
 
 type runConfig struct {
-	ReconURL, PaymentsURL    string
-	LedgerAddr, LedgerServer string
-	LedgerTLS                mtls.Files
-	RailURL, RailServer      string
-	RailTLS                  mtls.Files
-	Accounts                 []string
-	StatementCurrency        string
-	SettlementAccountID      string
+	ReconURL                     string
+	LedgerAddr, LedgerServer     string
+	PaymentsAddr, PaymentsServer string
+	LedgerTLS                    mtls.Files
+	RailURL, RailServer          string
+	RailTLS                      mtls.Files
+	Accounts                     []string
+	StatementCurrency            string
+	SettlementAccountID          string
 }
 
 func loadConfig(lookup lookupFunc, readFile func(string) ([]byte, error), forRun bool) (runConfig, error) {
@@ -98,7 +104,8 @@ func loadConfig(lookup lookupFunc, readFile func(string) ([]byte, error), forRun
 	if !forRun {
 		return c, l.Err()
 	}
-	c.PaymentsURL = l.Secret("PAYMENTS_DATABASE_URL")
+	c.PaymentsAddr = l.Required("PAYMENTS_ADDR")
+	c.PaymentsServer = l.Optional("PAYMENTS_SERVER_NAME", "payments")
 	c.LedgerAddr = l.Required("LEDGER_ADDR")
 	c.LedgerServer = l.Optional("LEDGER_SERVER_NAME", "ledger")
 	c.LedgerTLS = mtls.LoadFiles(l)
@@ -111,6 +118,11 @@ func loadConfig(lookup lookupFunc, readFile func(string) ([]byte, error), forRun
 	var errs []error
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
+	}
+	for _, k := range []string{"PAYMENTS_DATABASE_URL", "PAYMENTS_DATABASE_URL_FILE"} {
+		if _, set := lookup(k); set {
+			errs = append(errs, errors.New(k+": recon no longer reads the payments database; unset it and set PAYMENTS_ADDR"))
+		}
 	}
 	for _, a := range strings.Split(accts, ",") {
 		if a = strings.TrimSpace(a); a == "" {
@@ -259,11 +271,6 @@ func runDate(ctx context.Context, args []string, lookup lookupFunc, readFile fun
 		return err
 	}
 	defer reconPool.Close()
-	payPool, err := db.Open(ctx, db.Config{DSN: cfg.PaymentsURL, MaxConns: 2})
-	if err != nil {
-		return err
-	}
-	defer payPool.Close()
 	ltc, err := mtls.ClientConfig(cfg.LedgerTLS, cfg.LedgerServer)
 	if err != nil {
 		return err
@@ -273,6 +280,15 @@ func runDate(ctx context.Context, args []string, lookup lookupFunc, readFile fun
 		return err
 	}
 	defer func() { _ = conn.Close() }()
+	ptc, err := mtls.ClientConfig(cfg.LedgerTLS, cfg.PaymentsServer)
+	if err != nil {
+		return err
+	}
+	payConn, err := grpc.NewClient(cfg.PaymentsAddr, grpc.WithTransportCredentials(credentials.NewTLS(ptc)))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = payConn.Close() }()
 	rtc, err := mtls.ClientConfig(cfg.RailTLS, cfg.RailServer)
 	if err != nil {
 		return err
@@ -281,7 +297,7 @@ func runDate(ctx context.Context, args []string, lookup lookupFunc, readFile fun
 	r := &recon.Reconciler{
 		Rail:                recon.RailStatements{BaseURL: cfg.RailURL, Client: rc, Accounts: cfg.Accounts, Currency: cfg.StatementCurrency},
 		Ledger:              recon.GRPCLedger{Client: ledgerv1.NewLedgerServiceClient(conn), SettlementAccountID: cfg.SettlementAccountID},
-		Payments:            recon.PGPayments{Pool: payPool},
+		Payments:            recon.GRPCPayments{Client: paymentsv1.NewPaymentServiceClient(payConn)},
 		Store:               recon.PGStore{Pool: reconPool},
 		SettlementAccountID: cfg.SettlementAccountID,
 		Logger:              logging.New(os.Stderr, recon.Service, slog.LevelInfo),

@@ -14,7 +14,7 @@ For a closed business date D, three sources are read and joined by UETR:
 | Source | Read how | What is used |
 |---|---|---|
 | The rail's camt.053 for D | `GET /v1/camt053?account=<IBAN>&date=D`, mutual TLS as Mizan's participant, one statement per configured account | each entry's UETR, amount, currency, credit/debit; the statement must be for the account and day asked, every entry must carry a UETR, and opening + entries must equal closing, or the run fails |
-| Payments records | the payments database as a member of `mizan_payments_reader` (masked columns only) | id, kind, state, UETR, amount, currency, the original of a return |
+| Payments records | the payments API, `ListPaymentsForReconciliation` (policy `{recon}`, mutual TLS with the `recon` certificate), asked for the UETRs on the statements and the `external_ref`s of the postings | id, kind, state, UETR, amount, currency, the original of a return |
 | The ledger | `GetBusinessDay` (D must be closed), `GetAccount` (the configured account must be an asset settlement account), `ListEntries` on it | each transaction dated D: its id, code, `external_ref` (payments sets the payment id) and net effect on the account |
 
 Signs are Mizan's: money in is positive. A rail credit to a Mizan account is
@@ -234,19 +234,47 @@ reconciliation.
      `RAIL_STATEMENT_ACCOUNTS` is unset (the default; currency
      `RAIL_STATEMENT_CURRENCY`, default AED). Setting accounts keeps the
      per-account mode as a fallback; it still has the blind spot above.
-3. **Payments**: a read RPC to replace the database read, policy `{recon}`:
-
-   ```proto
-   rpc ListPaymentsForReconciliation(ListPaymentsForReconciliationRequest) returns (ListPaymentsForReconciliationResponse);
-   message ListPaymentsForReconciliationRequest { repeated string uetrs = 1; repeated string payment_ids = 2; }
-   message ReconPayment { string id = 1; string kind = 2; string state = 3; string uetr = 4;
-     string currency = 5; int64 amount_minor = 6; string original_payment_id = 7; }
-   message ListPaymentsForReconciliationResponse { repeated ReconPayment payments = 1; }
-   ```
-
-   Same semantics as `PGPayments.Lookup` (the payments, their originals, their
-   returns). Until then a recon login that is a member of
-   `mizan_payments_reader` is created per environment.
+3. **Payments**: **done** (issue #141 item 3). Reconciliation reads payments
+   through `PaymentService.ListPaymentsForReconciliation`, whose policy row
+   is `{recon}` alone (not `prove`, `api`, `console`/staffapi or anyone
+   else; `internal/mtlsmatrix` pins it):
+   - Request: `uetrs` and `payment_ids` (each at most 500; ids that are not
+     UUIDs are skipped, as a ledger `external_ref` may be anything), a page
+     size (default 200, at most 500) and a page token. Response: the payments
+     with those UETRs or ids, the payments those return and the returns of
+     those payments (the same set `PGPayments.Lookup` read), in id order,
+     keyset-paged on the id, so pages neither skip nor repeat a payment.
+   - `ReconPayment` is only what matching and a staff follow-up need: id,
+     kind, state, amount, currency, UETR, end-to-end id, the original of a
+     return, the ledger hold, transaction, void and suspense ids, created
+     and first-settled times. No name, IBAN (not even masked: matching joins
+     on the UETR, never the counterparty), BIC, customer, account, payee,
+     reason or remittance text. A test reflects over the message to keep it
+     so.
+   - `recon.GRPCPayments` sends the keys in chunks of 500, reads each to its
+     last page and keeps a payment once.
+   - Decision: **keys, not a business date.** The brief for item 3 asked for
+     a request by business date. Payments does not know the ledger's
+     business date: a payment carries wall-clock `created_at` and event
+     times, and the ledger dates a posting with its open day, which differs
+     across the cut-off (eod closes after midnight; Dubai is UTC+4) and in
+     every test that pins the business date. A wall-clock window would turn
+     those into false `missing_payment` breaks, and would miss the original
+     of a return made days later, which the match needs to find the UETR.
+     Recording the ledger's effective date on each payment would fix that
+     but needs a payments migration and ledger contract change; until then
+     the keys reconciliation already holds for the date (the statement's
+     UETRs, the postings' references) define "the date's payments" exactly,
+     and the report is byte-identical to the database read's.
+   - Reconciliation has no payments database access any more:
+     `cmd/recon` reads `PAYMENTS_ADDR` / `PAYMENTS_SERVER_NAME` (default
+     `payments`) and the same `recon` certificate as for the ledger, and
+     refuses to start if `PAYMENTS_DATABASE_URL(_FILE)` is still set.
+     `PGPayments` is gone. There was no recon login or grant in
+     `deploy/postgres/init` to drop (the per-environment
+     `mizan_payments_reader` login this note asked for is no longer needed;
+     do not create it); the integration test's `recon_payments_reader` login
+     is replaced by the payments service's own app login.
 4. **Done.** **eod wiring** (`cmd/eod/main.go`): build a `recon.Reconciler` (the same
    configuration as `cmd/recon run`) and set `eod.Config.Reconciler`; drop
    "reconciliation (P3.9) is not wired in" from its comment and
@@ -316,8 +344,9 @@ reconciliation.
 4. **Payment state is not compared** beyond the returned-inbound rule: a
    matched item whose payment is still `unknown` would be matched. Payments'
    recovery owns that state.
-5. **Recon reads the payments database directly** as `mizan_payments_reader`
-   (as eod reads the ledger) until the RPC above exists.
+5. **Recon reads payments through the payments API** (`ListPaymentsForReconciliation`,
+   "Needed elsewhere" 3); it had read the database as `mizan_payments_reader`
+   until that RPC existed.
 6. **Raw pgx, no sqlc** for recon's own store, like eod: a handful of
    queries; `sqlc.yaml` is unchanged.
 7. **Breaks are results.** The eod step succeeds with breaks; a failure means

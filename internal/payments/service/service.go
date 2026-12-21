@@ -60,6 +60,8 @@ type Store interface {
 	GetPayee(ctx context.Context, id db.Identity, payeeID uuid.UUID) (store.Payee, error)
 	ListCustomerPayments(ctx context.Context, id db.Identity, customerID uuid.UUID, accountIDs []uuid.UUID,
 		after store.PageCursor, limit int32) ([]store.Payment, error)
+	ListPaymentsForReconciliation(ctx context.Context, id db.Identity, uetrs []string, ids []uuid.UUID,
+		afterID uuid.UUID, limit int32) ([]store.ReconPayment, error)
 
 	// Inbound payments and returns (P3.6).
 	CreatePayment(ctx context.Context, id db.Identity, p store.NewPayment) (store.Payment, error)

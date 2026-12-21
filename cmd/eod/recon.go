@@ -15,6 +15,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
+	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/eod"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
@@ -27,14 +28,16 @@ import (
 // `recon run` and `recon suspense sync`, plus recon's own certificate for the
 // ledger (eod's TLS_* certificate is "statements", which may not post).
 type reconConfig struct {
-	ReconURL, PaymentsURL string
-	LedgerTLS             mtls.Files
-	RailURL, RailServer   string
-	RailTLS               mtls.Files
-	Accounts              []string
-	SettlementAccountID   string
-	SuspenseAccountID     string
-	Currency              string
+	ReconURL            string
+	PaymentsAddr        string // payments API, read as "recon"
+	PaymentsServer      string
+	LedgerTLS           mtls.Files
+	RailURL, RailServer string
+	RailTLS             mtls.Files
+	Accounts            []string
+	SettlementAccountID string
+	SuspenseAccountID   string
+	Currency            string
 }
 
 var currencyRE = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -59,8 +62,9 @@ func loadReconConfig(lookup lookupFunc, readFile func(string) ([]byte, error)) (
 	}
 	l := config.NewLoader(lookup, readFile)
 	c := &reconConfig{
-		ReconURL:    l.Secret("RECON_DATABASE_URL"),
-		PaymentsURL: l.Secret("PAYMENTS_DATABASE_URL"),
+		ReconURL:       l.Secret("RECON_DATABASE_URL"),
+		PaymentsAddr:   l.Required("PAYMENTS_ADDR"),
+		PaymentsServer: l.Optional("PAYMENTS_SERVER_NAME", "payments"),
 		LedgerTLS: mtls.Files{Cert: l.Required("RECON_TLS_CERT_FILE"), Key: l.Required("RECON_TLS_KEY_FILE"),
 			CA: l.Required("TLS_CA_FILE")},
 		RailURL:    l.Required("RAIL_URL"),
@@ -75,6 +79,13 @@ func loadReconConfig(lookup lookupFunc, readFile func(string) ([]byte, error)) (
 	var errs []error
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
+	}
+	// Reconciliation reads payments over the API, as `recon run` does; a
+	// leftover database URL is refused rather than silently unused.
+	for _, k := range []string{"PAYMENTS_DATABASE_URL", "PAYMENTS_DATABASE_URL_FILE"} {
+		if v, ok := lookup(k); ok && v != "" {
+			errs = append(errs, errors.New(k+": reconciliation no longer reads the payments database; unset it and set PAYMENTS_ADDR"))
+		}
 	}
 	for _, a := range strings.Split(accts, ",") {
 		if a = strings.TrimSpace(a); a == "" {
@@ -131,7 +142,7 @@ func newReconciler(p reconParts) *recon.Reconciler {
 	}
 }
 
-// openReconciler opens recon's and payments' databases, the ledger as
+// openReconciler opens recon's database, the ledger and payments as
 // "recon" and the rail, and returns the reconciler and a func that closes
 // them.
 func openReconciler(ctx context.Context, c *reconConfig, ledgerAddr, ledgerServer string, logger *slog.Logger) (*recon.Reconciler, func(), error) {
@@ -147,11 +158,6 @@ func openReconciler(ctx context.Context, c *reconConfig, ledgerAddr, ledgerServe
 		return fail(err)
 	}
 	closers = append(closers, reconPool.Close)
-	payPool, err := db.Open(ctx, db.Config{DSN: c.PaymentsURL, MaxConns: 2})
-	if err != nil {
-		return fail(err)
-	}
-	closers = append(closers, payPool.Close)
 	ltc, err := mtls.ClientConfig(c.LedgerTLS, ledgerServer)
 	if err != nil {
 		return fail(err)
@@ -161,6 +167,15 @@ func openReconciler(ctx context.Context, c *reconConfig, ledgerAddr, ledgerServe
 		return fail(err)
 	}
 	closers = append(closers, func() { _ = conn.Close() })
+	ptc, err := mtls.ClientConfig(c.LedgerTLS, c.PaymentsServer)
+	if err != nil {
+		return fail(err)
+	}
+	payConn, err := grpc.NewClient(c.PaymentsAddr, grpc.WithTransportCredentials(credentials.NewTLS(ptc)))
+	if err != nil {
+		return fail(err)
+	}
+	closers = append(closers, func() { _ = payConn.Close() })
 	rtc, err := mtls.ClientConfig(c.RailTLS, c.RailServer)
 	if err != nil {
 		return fail(err)
@@ -168,7 +183,7 @@ func openReconciler(ctx context.Context, c *reconConfig, ledgerAddr, ledgerServe
 	rc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: rtc}}
 	r := newReconciler(reconParts{
 		Rail:     recon.RailStatements{BaseURL: c.RailURL, Client: rc, Accounts: c.Accounts},
-		Payments: recon.PGPayments{Pool: payPool},
+		Payments: recon.GRPCPayments{Client: paymentsv1.NewPaymentServiceClient(payConn)},
 		Ledger:   ledgerv1.NewLedgerServiceClient(conn), Pool: reconPool,
 		SettlementAccountID: c.SettlementAccountID, SuspenseAccountID: c.SuspenseAccountID, Currency: c.Currency, Logger: logger,
 	})

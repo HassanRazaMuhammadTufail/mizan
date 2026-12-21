@@ -64,6 +64,31 @@ WHERE (customer_id = @customer_id OR creditor_account_id = ANY(@account_ids::uui
 ORDER BY created_at DESC, id DESC
 LIMIT @max_rows;
 
+-- name: ListPaymentsForReconciliation :many
+-- Reconciliation's read (docs/design/reconciliation.md): the payments with
+-- one of these UETRs or ids, the payments those return, and the returns of
+-- those payments, in id order after @after_id (keyset pages). Only what
+-- matching needs: no counterparty, customer, account or reference columns.
+-- settled_at is when the payment first became settled (payment_events);
+-- NULL if it never did or no event was recorded.
+WITH base AS (
+  SELECT b.id, b.original_payment_id FROM payments.payments b
+  WHERE b.uetr = ANY(@uetrs::text[]) OR b.id = ANY(@ids::uuid[])
+), linked AS (
+  SELECT base.id FROM base
+  UNION SELECT base.original_payment_id FROM base WHERE base.original_payment_id IS NOT NULL
+  UNION SELECT r.id FROM payments.payments r WHERE r.original_payment_id IN (SELECT base.id FROM base)
+)
+SELECT p.id, p.kind, p.state, p.amount_minor, p.currency, p.uetr, p.end_to_end_id,
+       p.original_payment_id, p.ledger_hold_id, p.ledger_txn_id, p.ledger_void_id,
+       p.ledger_suspense_txn_id, p.created_at,
+       (SELECT min(e.at) FROM payments.payment_events e
+        WHERE e.payment_id = p.id AND e.to_state = 'settled')::timestamptz AS settled_at
+FROM payments.payments p
+WHERE p.id IN (SELECT linked.id FROM linked) AND p.id > @after_id::uuid
+ORDER BY p.id
+LIMIT @max_rows;
+
 -- name: GetIdempotencyKeyForPayment :one
 -- The key a payment was created with, whichever service claimed it: for
 -- recovery, which finishes the key as that service.

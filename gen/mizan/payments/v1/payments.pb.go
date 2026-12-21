@@ -1871,6 +1871,288 @@ func (x *ListPaymentsResponse) GetNextPageToken() string {
 	return ""
 }
 
+type ListPaymentsForReconciliationRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// UETRs seen on the rail's statements (lower-case UUIDs). At most 500.
+	Uetrs []string `protobuf:"bytes,1,rep,name=uetrs,proto3" json:"uetrs,omitempty"`
+	// Payment ids seen as the ledger's external_ref. At most 500. Values that
+	// are not UUIDs are ignored: they cannot name a payment.
+	PaymentIds []string `protobuf:"bytes,2,rep,name=payment_ids,json=paymentIds,proto3" json:"payment_ids,omitempty"`
+	// Page size. Defaults to 200, at most 500.
+	PageSize int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the previous response, sent with the same uetrs
+	// and payment_ids. Empty for the first page.
+	PageToken     string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPaymentsForReconciliationRequest) Reset() {
+	*x = ListPaymentsForReconciliationRequest{}
+	mi := &file_mizan_payments_v1_payments_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPaymentsForReconciliationRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPaymentsForReconciliationRequest) ProtoMessage() {}
+
+func (x *ListPaymentsForReconciliationRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_payments_v1_payments_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPaymentsForReconciliationRequest.ProtoReflect.Descriptor instead.
+func (*ListPaymentsForReconciliationRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_payments_v1_payments_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *ListPaymentsForReconciliationRequest) GetUetrs() []string {
+	if x != nil {
+		return x.Uetrs
+	}
+	return nil
+}
+
+func (x *ListPaymentsForReconciliationRequest) GetPaymentIds() []string {
+	if x != nil {
+		return x.PaymentIds
+	}
+	return nil
+}
+
+func (x *ListPaymentsForReconciliationRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListPaymentsForReconciliationRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListPaymentsForReconciliationResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// In id order; every payment at most once across all pages.
+	Payments []*ReconPayment `protobuf:"bytes,1,rep,name=payments,proto3" json:"payments,omitempty"`
+	// Pass as page_token to get the next page. Empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListPaymentsForReconciliationResponse) Reset() {
+	*x = ListPaymentsForReconciliationResponse{}
+	mi := &file_mizan_payments_v1_payments_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListPaymentsForReconciliationResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListPaymentsForReconciliationResponse) ProtoMessage() {}
+
+func (x *ListPaymentsForReconciliationResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_payments_v1_payments_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListPaymentsForReconciliationResponse.ProtoReflect.Descriptor instead.
+func (*ListPaymentsForReconciliationResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_payments_v1_payments_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ListPaymentsForReconciliationResponse) GetPayments() []*ReconPayment {
+	if x != nil {
+		return x.Payments
+	}
+	return nil
+}
+
+func (x *ListPaymentsForReconciliationResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
+	}
+	return ""
+}
+
+// ReconPayment is what reconciliation may know of a payment. Adding a field
+// here is a privacy decision: it must not identify a person or carry
+// payer-written text.
+type ReconPayment struct {
+	state       protoimpl.MessageState `protogen:"open.v1"`
+	Id          string                 `protobuf:"bytes,1,opt,name=id,proto3" json:"id,omitempty"`
+	Kind        PaymentKind            `protobuf:"varint,2,opt,name=kind,proto3,enum=mizan.payments.v1.PaymentKind" json:"kind,omitempty"`
+	State       PaymentState           `protobuf:"varint,3,opt,name=state,proto3,enum=mizan.payments.v1.PaymentState" json:"state,omitempty"`
+	AmountMinor int64                  `protobuf:"varint,4,opt,name=amount_minor,json=amountMinor,proto3" json:"amount_minor,omitempty"`
+	Currency    string                 `protobuf:"bytes,5,opt,name=currency,proto3" json:"currency,omitempty"`
+	// Outbound and inbound.
+	Uetr       string `protobuf:"bytes,6,opt,name=uetr,proto3" json:"uetr,omitempty"`
+	EndToEndId string `protobuf:"bytes,7,opt,name=end_to_end_id,json=endToEndId,proto3" json:"end_to_end_id,omitempty"`
+	// Return: the payment it returns.
+	OriginalPaymentId           string                 `protobuf:"bytes,8,opt,name=original_payment_id,json=originalPaymentId,proto3" json:"original_payment_id,omitempty"`
+	LedgerHoldId                string                 `protobuf:"bytes,9,opt,name=ledger_hold_id,json=ledgerHoldId,proto3" json:"ledger_hold_id,omitempty"`
+	LedgerTransactionId         string                 `protobuf:"bytes,10,opt,name=ledger_transaction_id,json=ledgerTransactionId,proto3" json:"ledger_transaction_id,omitempty"`
+	LedgerVoidId                string                 `protobuf:"bytes,11,opt,name=ledger_void_id,json=ledgerVoidId,proto3" json:"ledger_void_id,omitempty"`
+	LedgerSuspenseTransactionId string                 `protobuf:"bytes,12,opt,name=ledger_suspense_transaction_id,json=ledgerSuspenseTransactionId,proto3" json:"ledger_suspense_transaction_id,omitempty"`
+	CreatedAt                   *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=created_at,json=createdAt,proto3" json:"created_at,omitempty"`
+	// When the payment first became SETTLED; unset if it never did.
+	SettledAt     *timestamppb.Timestamp `protobuf:"bytes,14,opt,name=settled_at,json=settledAt,proto3" json:"settled_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ReconPayment) Reset() {
+	*x = ReconPayment{}
+	mi := &file_mizan_payments_v1_payments_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ReconPayment) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ReconPayment) ProtoMessage() {}
+
+func (x *ReconPayment) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_payments_v1_payments_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ReconPayment.ProtoReflect.Descriptor instead.
+func (*ReconPayment) Descriptor() ([]byte, []int) {
+	return file_mizan_payments_v1_payments_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ReconPayment) GetId() string {
+	if x != nil {
+		return x.Id
+	}
+	return ""
+}
+
+func (x *ReconPayment) GetKind() PaymentKind {
+	if x != nil {
+		return x.Kind
+	}
+	return PaymentKind_PAYMENT_KIND_UNSPECIFIED
+}
+
+func (x *ReconPayment) GetState() PaymentState {
+	if x != nil {
+		return x.State
+	}
+	return PaymentState_PAYMENT_STATE_UNSPECIFIED
+}
+
+func (x *ReconPayment) GetAmountMinor() int64 {
+	if x != nil {
+		return x.AmountMinor
+	}
+	return 0
+}
+
+func (x *ReconPayment) GetCurrency() string {
+	if x != nil {
+		return x.Currency
+	}
+	return ""
+}
+
+func (x *ReconPayment) GetUetr() string {
+	if x != nil {
+		return x.Uetr
+	}
+	return ""
+}
+
+func (x *ReconPayment) GetEndToEndId() string {
+	if x != nil {
+		return x.EndToEndId
+	}
+	return ""
+}
+
+func (x *ReconPayment) GetOriginalPaymentId() string {
+	if x != nil {
+		return x.OriginalPaymentId
+	}
+	return ""
+}
+
+func (x *ReconPayment) GetLedgerHoldId() string {
+	if x != nil {
+		return x.LedgerHoldId
+	}
+	return ""
+}
+
+func (x *ReconPayment) GetLedgerTransactionId() string {
+	if x != nil {
+		return x.LedgerTransactionId
+	}
+	return ""
+}
+
+func (x *ReconPayment) GetLedgerVoidId() string {
+	if x != nil {
+		return x.LedgerVoidId
+	}
+	return ""
+}
+
+func (x *ReconPayment) GetLedgerSuspenseTransactionId() string {
+	if x != nil {
+		return x.LedgerSuspenseTransactionId
+	}
+	return ""
+}
+
+func (x *ReconPayment) GetCreatedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CreatedAt
+	}
+	return nil
+}
+
+func (x *ReconPayment) GetSettledAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.SettledAt
+	}
+	return nil
+}
+
 var File_mizan_payments_v1_payments_proto protoreflect.FileDescriptor
 
 const file_mizan_payments_v1_payments_proto_rawDesc = "" +
@@ -1991,7 +2273,36 @@ const file_mizan_payments_v1_payments_proto_rawDesc = "" +
 	"page_token\x18\x03 \x01(\tR\tpageToken\"v\n" +
 	"\x14ListPaymentsResponse\x126\n" +
 	"\bpayments\x18\x01 \x03(\v2\x1a.mizan.payments.v1.PaymentR\bpayments\x12&\n" +
-	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*\x94\x01\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\x99\x01\n" +
+	"$ListPaymentsForReconciliationRequest\x12\x14\n" +
+	"\x05uetrs\x18\x01 \x03(\tR\x05uetrs\x12\x1f\n" +
+	"\vpayment_ids\x18\x02 \x03(\tR\n" +
+	"paymentIds\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\"\x8c\x01\n" +
+	"%ListPaymentsForReconciliationResponse\x12;\n" +
+	"\bpayments\x18\x01 \x03(\v2\x1f.mizan.payments.v1.ReconPaymentR\bpayments\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken\"\xea\x04\n" +
+	"\fReconPayment\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\tR\x02id\x122\n" +
+	"\x04kind\x18\x02 \x01(\x0e2\x1e.mizan.payments.v1.PaymentKindR\x04kind\x125\n" +
+	"\x05state\x18\x03 \x01(\x0e2\x1f.mizan.payments.v1.PaymentStateR\x05state\x12!\n" +
+	"\famount_minor\x18\x04 \x01(\x03R\vamountMinor\x12\x1a\n" +
+	"\bcurrency\x18\x05 \x01(\tR\bcurrency\x12\x12\n" +
+	"\x04uetr\x18\x06 \x01(\tR\x04uetr\x12!\n" +
+	"\rend_to_end_id\x18\a \x01(\tR\n" +
+	"endToEndId\x12.\n" +
+	"\x13original_payment_id\x18\b \x01(\tR\x11originalPaymentId\x12$\n" +
+	"\x0eledger_hold_id\x18\t \x01(\tR\fledgerHoldId\x122\n" +
+	"\x15ledger_transaction_id\x18\n" +
+	" \x01(\tR\x13ledgerTransactionId\x12$\n" +
+	"\x0eledger_void_id\x18\v \x01(\tR\fledgerVoidId\x12C\n" +
+	"\x1eledger_suspense_transaction_id\x18\f \x01(\tR\x1bledgerSuspenseTransactionId\x129\n" +
+	"\n" +
+	"created_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x129\n" +
+	"\n" +
+	"settled_at\x18\x0e \x01(\v2\x1a.google.protobuf.TimestampR\tsettledAt*\x94\x01\n" +
 	"\vPaymentKind\x12\x1c\n" +
 	"\x18PAYMENT_KIND_UNSPECIFIED\x10\x00\x12\x19\n" +
 	"\x15PAYMENT_KIND_INTERNAL\x10\x01\x12\x19\n" +
@@ -2054,7 +2365,7 @@ const file_mizan_payments_v1_payments_proto_rawDesc = "" +
 	"\x10RAIL_STATUS_ACCP\x10\x01\x12\x14\n" +
 	"\x10RAIL_STATUS_PDNG\x10\x02\x12\x14\n" +
 	"\x10RAIL_STATUS_ACSC\x10\x03\x12\x14\n" +
-	"\x10RAIL_STATUS_RJCT\x10\x042\xd5\x05\n" +
+	"\x10RAIL_STATUS_RJCT\x10\x042\xea\x06\n" +
 	"\x0ePaymentService\x12}\n" +
 	"\x16CreateInternalTransfer\x120.mizan.payments.v1.CreateInternalTransferRequest\x1a1.mizan.payments.v1.CreateInternalTransferResponse\x12z\n" +
 	"\x15CreateOutboundPayment\x12/.mizan.payments.v1.CreateOutboundPaymentRequest\x1a0.mizan.payments.v1.CreateOutboundPaymentResponse\x12Y\n" +
@@ -2064,7 +2375,8 @@ const file_mizan_payments_v1_payments_proto_rawDesc = "" +
 	"\bAddPayee\x12\".mizan.payments.v1.AddPayeeRequest\x1a#.mizan.payments.v1.AddPayeeResponse\x12Y\n" +
 	"\n" +
 	"ListPayees\x12$.mizan.payments.v1.ListPayeesRequest\x1a%.mizan.payments.v1.ListPayeesResponse\x12\\\n" +
-	"\vDeletePayee\x12%.mizan.payments.v1.DeletePayeeRequest\x1a&.mizan.payments.v1.DeletePayeeResponseBLZJgithub.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1;paymentsv1b\x06proto3"
+	"\vDeletePayee\x12%.mizan.payments.v1.DeletePayeeRequest\x1a&.mizan.payments.v1.DeletePayeeResponse\x12\x92\x01\n" +
+	"\x1dListPaymentsForReconciliation\x127.mizan.payments.v1.ListPaymentsForReconciliationRequest\x1a8.mizan.payments.v1.ListPaymentsForReconciliationResponseBLZJgithub.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1;paymentsv1b\x06proto3"
 
 var (
 	file_mizan_payments_v1_payments_proto_rawDescOnce sync.Once
@@ -2079,41 +2391,44 @@ func file_mizan_payments_v1_payments_proto_rawDescGZIP() []byte {
 }
 
 var file_mizan_payments_v1_payments_proto_enumTypes = make([]protoimpl.EnumInfo, 5)
-var file_mizan_payments_v1_payments_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
+var file_mizan_payments_v1_payments_proto_msgTypes = make([]protoimpl.MessageInfo, 20)
 var file_mizan_payments_v1_payments_proto_goTypes = []any{
-	(PaymentKind)(0),                       // 0: mizan.payments.v1.PaymentKind
-	(PaymentState)(0),                      // 1: mizan.payments.v1.PaymentState
-	(ErrorReason)(0),                       // 2: mizan.payments.v1.ErrorReason
-	(PayeeScreening)(0),                    // 3: mizan.payments.v1.PayeeScreening
-	(RailStatus)(0),                        // 4: mizan.payments.v1.RailStatus
-	(*Payment)(nil),                        // 5: mizan.payments.v1.Payment
-	(*Payee)(nil),                          // 6: mizan.payments.v1.Payee
-	(*CreateInternalTransferRequest)(nil),  // 7: mizan.payments.v1.CreateInternalTransferRequest
-	(*CreateInternalTransferResponse)(nil), // 8: mizan.payments.v1.CreateInternalTransferResponse
-	(*CreateOutboundPaymentRequest)(nil),   // 9: mizan.payments.v1.CreateOutboundPaymentRequest
-	(*StepUpConfirmation)(nil),             // 10: mizan.payments.v1.StepUpConfirmation
-	(*CreateOutboundPaymentResponse)(nil),  // 11: mizan.payments.v1.CreateOutboundPaymentResponse
-	(*AddPayeeRequest)(nil),                // 12: mizan.payments.v1.AddPayeeRequest
-	(*AddPayeeResponse)(nil),               // 13: mizan.payments.v1.AddPayeeResponse
-	(*ListPayeesRequest)(nil),              // 14: mizan.payments.v1.ListPayeesRequest
-	(*ListPayeesResponse)(nil),             // 15: mizan.payments.v1.ListPayeesResponse
-	(*DeletePayeeRequest)(nil),             // 16: mizan.payments.v1.DeletePayeeRequest
-	(*DeletePayeeResponse)(nil),            // 17: mizan.payments.v1.DeletePayeeResponse
-	(*GetPaymentRequest)(nil),              // 18: mizan.payments.v1.GetPaymentRequest
-	(*GetPaymentResponse)(nil),             // 19: mizan.payments.v1.GetPaymentResponse
-	(*ListPaymentsRequest)(nil),            // 20: mizan.payments.v1.ListPaymentsRequest
-	(*ListPaymentsResponse)(nil),           // 21: mizan.payments.v1.ListPaymentsResponse
-	(*timestamppb.Timestamp)(nil),          // 22: google.protobuf.Timestamp
+	(PaymentKind)(0),                              // 0: mizan.payments.v1.PaymentKind
+	(PaymentState)(0),                             // 1: mizan.payments.v1.PaymentState
+	(ErrorReason)(0),                              // 2: mizan.payments.v1.ErrorReason
+	(PayeeScreening)(0),                           // 3: mizan.payments.v1.PayeeScreening
+	(RailStatus)(0),                               // 4: mizan.payments.v1.RailStatus
+	(*Payment)(nil),                               // 5: mizan.payments.v1.Payment
+	(*Payee)(nil),                                 // 6: mizan.payments.v1.Payee
+	(*CreateInternalTransferRequest)(nil),         // 7: mizan.payments.v1.CreateInternalTransferRequest
+	(*CreateInternalTransferResponse)(nil),        // 8: mizan.payments.v1.CreateInternalTransferResponse
+	(*CreateOutboundPaymentRequest)(nil),          // 9: mizan.payments.v1.CreateOutboundPaymentRequest
+	(*StepUpConfirmation)(nil),                    // 10: mizan.payments.v1.StepUpConfirmation
+	(*CreateOutboundPaymentResponse)(nil),         // 11: mizan.payments.v1.CreateOutboundPaymentResponse
+	(*AddPayeeRequest)(nil),                       // 12: mizan.payments.v1.AddPayeeRequest
+	(*AddPayeeResponse)(nil),                      // 13: mizan.payments.v1.AddPayeeResponse
+	(*ListPayeesRequest)(nil),                     // 14: mizan.payments.v1.ListPayeesRequest
+	(*ListPayeesResponse)(nil),                    // 15: mizan.payments.v1.ListPayeesResponse
+	(*DeletePayeeRequest)(nil),                    // 16: mizan.payments.v1.DeletePayeeRequest
+	(*DeletePayeeResponse)(nil),                   // 17: mizan.payments.v1.DeletePayeeResponse
+	(*GetPaymentRequest)(nil),                     // 18: mizan.payments.v1.GetPaymentRequest
+	(*GetPaymentResponse)(nil),                    // 19: mizan.payments.v1.GetPaymentResponse
+	(*ListPaymentsRequest)(nil),                   // 20: mizan.payments.v1.ListPaymentsRequest
+	(*ListPaymentsResponse)(nil),                  // 21: mizan.payments.v1.ListPaymentsResponse
+	(*ListPaymentsForReconciliationRequest)(nil),  // 22: mizan.payments.v1.ListPaymentsForReconciliationRequest
+	(*ListPaymentsForReconciliationResponse)(nil), // 23: mizan.payments.v1.ListPaymentsForReconciliationResponse
+	(*ReconPayment)(nil),                          // 24: mizan.payments.v1.ReconPayment
+	(*timestamppb.Timestamp)(nil),                 // 25: google.protobuf.Timestamp
 }
 var file_mizan_payments_v1_payments_proto_depIdxs = []int32{
 	0,  // 0: mizan.payments.v1.Payment.kind:type_name -> mizan.payments.v1.PaymentKind
 	1,  // 1: mizan.payments.v1.Payment.state:type_name -> mizan.payments.v1.PaymentState
-	22, // 2: mizan.payments.v1.Payment.created_at:type_name -> google.protobuf.Timestamp
-	22, // 3: mizan.payments.v1.Payment.updated_at:type_name -> google.protobuf.Timestamp
+	25, // 2: mizan.payments.v1.Payment.created_at:type_name -> google.protobuf.Timestamp
+	25, // 3: mizan.payments.v1.Payment.updated_at:type_name -> google.protobuf.Timestamp
 	4,  // 4: mizan.payments.v1.Payment.rail_status:type_name -> mizan.payments.v1.RailStatus
 	3,  // 5: mizan.payments.v1.Payee.screening:type_name -> mizan.payments.v1.PayeeScreening
-	22, // 6: mizan.payments.v1.Payee.created_at:type_name -> google.protobuf.Timestamp
-	22, // 7: mizan.payments.v1.Payee.available_at:type_name -> google.protobuf.Timestamp
+	25, // 6: mizan.payments.v1.Payee.created_at:type_name -> google.protobuf.Timestamp
+	25, // 7: mizan.payments.v1.Payee.available_at:type_name -> google.protobuf.Timestamp
 	10, // 8: mizan.payments.v1.CreateInternalTransferRequest.step_up:type_name -> mizan.payments.v1.StepUpConfirmation
 	5,  // 9: mizan.payments.v1.CreateInternalTransferResponse.payment:type_name -> mizan.payments.v1.Payment
 	10, // 10: mizan.payments.v1.CreateOutboundPaymentRequest.step_up:type_name -> mizan.payments.v1.StepUpConfirmation
@@ -2123,25 +2438,32 @@ var file_mizan_payments_v1_payments_proto_depIdxs = []int32{
 	6,  // 14: mizan.payments.v1.DeletePayeeResponse.payee:type_name -> mizan.payments.v1.Payee
 	5,  // 15: mizan.payments.v1.GetPaymentResponse.payment:type_name -> mizan.payments.v1.Payment
 	5,  // 16: mizan.payments.v1.ListPaymentsResponse.payments:type_name -> mizan.payments.v1.Payment
-	7,  // 17: mizan.payments.v1.PaymentService.CreateInternalTransfer:input_type -> mizan.payments.v1.CreateInternalTransferRequest
-	9,  // 18: mizan.payments.v1.PaymentService.CreateOutboundPayment:input_type -> mizan.payments.v1.CreateOutboundPaymentRequest
-	18, // 19: mizan.payments.v1.PaymentService.GetPayment:input_type -> mizan.payments.v1.GetPaymentRequest
-	20, // 20: mizan.payments.v1.PaymentService.ListPayments:input_type -> mizan.payments.v1.ListPaymentsRequest
-	12, // 21: mizan.payments.v1.PaymentService.AddPayee:input_type -> mizan.payments.v1.AddPayeeRequest
-	14, // 22: mizan.payments.v1.PaymentService.ListPayees:input_type -> mizan.payments.v1.ListPayeesRequest
-	16, // 23: mizan.payments.v1.PaymentService.DeletePayee:input_type -> mizan.payments.v1.DeletePayeeRequest
-	8,  // 24: mizan.payments.v1.PaymentService.CreateInternalTransfer:output_type -> mizan.payments.v1.CreateInternalTransferResponse
-	11, // 25: mizan.payments.v1.PaymentService.CreateOutboundPayment:output_type -> mizan.payments.v1.CreateOutboundPaymentResponse
-	19, // 26: mizan.payments.v1.PaymentService.GetPayment:output_type -> mizan.payments.v1.GetPaymentResponse
-	21, // 27: mizan.payments.v1.PaymentService.ListPayments:output_type -> mizan.payments.v1.ListPaymentsResponse
-	13, // 28: mizan.payments.v1.PaymentService.AddPayee:output_type -> mizan.payments.v1.AddPayeeResponse
-	15, // 29: mizan.payments.v1.PaymentService.ListPayees:output_type -> mizan.payments.v1.ListPayeesResponse
-	17, // 30: mizan.payments.v1.PaymentService.DeletePayee:output_type -> mizan.payments.v1.DeletePayeeResponse
-	24, // [24:31] is the sub-list for method output_type
-	17, // [17:24] is the sub-list for method input_type
-	17, // [17:17] is the sub-list for extension type_name
-	17, // [17:17] is the sub-list for extension extendee
-	0,  // [0:17] is the sub-list for field type_name
+	24, // 17: mizan.payments.v1.ListPaymentsForReconciliationResponse.payments:type_name -> mizan.payments.v1.ReconPayment
+	0,  // 18: mizan.payments.v1.ReconPayment.kind:type_name -> mizan.payments.v1.PaymentKind
+	1,  // 19: mizan.payments.v1.ReconPayment.state:type_name -> mizan.payments.v1.PaymentState
+	25, // 20: mizan.payments.v1.ReconPayment.created_at:type_name -> google.protobuf.Timestamp
+	25, // 21: mizan.payments.v1.ReconPayment.settled_at:type_name -> google.protobuf.Timestamp
+	7,  // 22: mizan.payments.v1.PaymentService.CreateInternalTransfer:input_type -> mizan.payments.v1.CreateInternalTransferRequest
+	9,  // 23: mizan.payments.v1.PaymentService.CreateOutboundPayment:input_type -> mizan.payments.v1.CreateOutboundPaymentRequest
+	18, // 24: mizan.payments.v1.PaymentService.GetPayment:input_type -> mizan.payments.v1.GetPaymentRequest
+	20, // 25: mizan.payments.v1.PaymentService.ListPayments:input_type -> mizan.payments.v1.ListPaymentsRequest
+	12, // 26: mizan.payments.v1.PaymentService.AddPayee:input_type -> mizan.payments.v1.AddPayeeRequest
+	14, // 27: mizan.payments.v1.PaymentService.ListPayees:input_type -> mizan.payments.v1.ListPayeesRequest
+	16, // 28: mizan.payments.v1.PaymentService.DeletePayee:input_type -> mizan.payments.v1.DeletePayeeRequest
+	22, // 29: mizan.payments.v1.PaymentService.ListPaymentsForReconciliation:input_type -> mizan.payments.v1.ListPaymentsForReconciliationRequest
+	8,  // 30: mizan.payments.v1.PaymentService.CreateInternalTransfer:output_type -> mizan.payments.v1.CreateInternalTransferResponse
+	11, // 31: mizan.payments.v1.PaymentService.CreateOutboundPayment:output_type -> mizan.payments.v1.CreateOutboundPaymentResponse
+	19, // 32: mizan.payments.v1.PaymentService.GetPayment:output_type -> mizan.payments.v1.GetPaymentResponse
+	21, // 33: mizan.payments.v1.PaymentService.ListPayments:output_type -> mizan.payments.v1.ListPaymentsResponse
+	13, // 34: mizan.payments.v1.PaymentService.AddPayee:output_type -> mizan.payments.v1.AddPayeeResponse
+	15, // 35: mizan.payments.v1.PaymentService.ListPayees:output_type -> mizan.payments.v1.ListPayeesResponse
+	17, // 36: mizan.payments.v1.PaymentService.DeletePayee:output_type -> mizan.payments.v1.DeletePayeeResponse
+	23, // 37: mizan.payments.v1.PaymentService.ListPaymentsForReconciliation:output_type -> mizan.payments.v1.ListPaymentsForReconciliationResponse
+	30, // [30:38] is the sub-list for method output_type
+	22, // [22:30] is the sub-list for method input_type
+	22, // [22:22] is the sub-list for extension type_name
+	22, // [22:22] is the sub-list for extension extendee
+	0,  // [0:22] is the sub-list for field type_name
 }
 
 func init() { file_mizan_payments_v1_payments_proto_init() }
@@ -2159,7 +2481,7 @@ func file_mizan_payments_v1_payments_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mizan_payments_v1_payments_proto_rawDesc), len(file_mizan_payments_v1_payments_proto_rawDesc)),
 			NumEnums:      5,
-			NumMessages:   17,
+			NumMessages:   20,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

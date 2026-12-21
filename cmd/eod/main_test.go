@@ -78,7 +78,7 @@ const (
 )
 
 func withRecon(kv map[string]string) map[string]string {
-	for k, v := range map[string]string{"RECON_DATABASE_URL": "postgres://r", "PAYMENTS_DATABASE_URL": "postgres://p",
+	for k, v := range map[string]string{"RECON_DATABASE_URL": "postgres://r", "PAYMENTS_ADDR": "payments:9090",
 		"RECON_TLS_CERT_FILE": "/rc", "RECON_TLS_KEY_FILE": "/rk", "RAIL_URL": "https://rail:8443",
 		"RAIL_TLS_CERT_FILE": "/c2", "RAIL_TLS_KEY_FILE": "/k2", "RAIL_TLS_CA_FILE": "/a2",
 		"RAIL_STATEMENT_ACCOUNTS": "AE07 0331 2345 6789 0123 456, " + ibanOK, "RAIL_SETTLEMENT_ACCOUNT_ID": settleID,
@@ -117,7 +117,7 @@ func TestReconConfigPresent(t *testing.T) {
 		t.Fatalf("%v", err)
 	}
 	r := c.Recon
-	if r.ReconURL != "postgres://r" || r.PaymentsURL != "postgres://p" || r.LedgerTLS.Cert != "/rc" || r.LedgerTLS.CA != "/a" ||
+	if r.ReconURL != "postgres://r" || r.PaymentsAddr != "payments:9090" || r.PaymentsServer != "payments" || r.LedgerTLS.Cert != "/rc" || r.LedgerTLS.CA != "/a" ||
 		r.RailServer != "simulators" || r.Currency != "AED" || len(r.Accounts) != 2 || r.Accounts[0] != ibanOK ||
 		r.SettlementAccountID != settleID || r.SuspenseAccountID != suspendID {
 		t.Errorf("%+v", r)
@@ -135,7 +135,7 @@ func TestReconConfigPresent(t *testing.T) {
 	// Half configured is an error naming what is missing, not a quieter run.
 	_, err = loadConfig(env(map[string]string{"RECON_DATABASE_URL": "postgres://r", "EOD_DATABASE_URL": "postgres://e",
 		"LEDGER_DATABASE_URL": "postgres://l", "LEDGER_ADDR": "ledger:9090", "TLS_CERT_FILE": "/c", "TLS_KEY_FILE": "/k", "TLS_CA_FILE": "/a"}), noFile, true)
-	for _, n := range []string{"PAYMENTS_DATABASE_URL", "RECON_TLS_CERT_FILE", "RAIL_URL", "RAIL_STATEMENT_ACCOUNTS",
+	for _, n := range []string{"PAYMENTS_ADDR", "RECON_TLS_CERT_FILE", "RAIL_URL", "RAIL_STATEMENT_ACCOUNTS",
 		"RAIL_SETTLEMENT_ACCOUNT_ID", "SUSPENSE_ACCOUNT_ID"} {
 		if err == nil || !strings.Contains(err.Error(), n) {
 			t.Errorf("error %v does not name %s", err, n)
@@ -179,3 +179,15 @@ func TestNewReconciler(t *testing.T) {
 
 // nopView is a ledger view that is never read by the reconcile step.
 type nopView struct{ eod.LedgerView }
+
+// Reconciliation reads payments over the API; a payments database URL left
+// over from the database read is refused, not silently ignored.
+func TestReconConfigRefusesPaymentsDatabase(t *testing.T) {
+	for _, k := range []string{"PAYMENTS_DATABASE_URL", "PAYMENTS_DATABASE_URL_FILE"} {
+		kv := withRecon(baseRun())
+		kv[k] = "postgres://p"
+		if _, err := loadConfig(env(kv), noFile, true); err == nil || !strings.Contains(err.Error(), k) {
+			t.Errorf("%s set: err %v", k, err)
+		}
+	}
+}

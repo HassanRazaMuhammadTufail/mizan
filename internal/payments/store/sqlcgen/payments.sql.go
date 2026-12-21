@@ -464,6 +464,96 @@ func (q *Queries) ListPaymentEvents(ctx context.Context, paymentID uuid.UUID) ([
 	return items, nil
 }
 
+const listPaymentsForReconciliation = `-- name: ListPaymentsForReconciliation :many
+WITH base AS (
+  SELECT b.id, b.original_payment_id FROM payments.payments b
+  WHERE b.uetr = ANY($3::text[]) OR b.id = ANY($4::uuid[])
+), linked AS (
+  SELECT base.id FROM base
+  UNION SELECT base.original_payment_id FROM base WHERE base.original_payment_id IS NOT NULL
+  UNION SELECT r.id FROM payments.payments r WHERE r.original_payment_id IN (SELECT base.id FROM base)
+)
+SELECT p.id, p.kind, p.state, p.amount_minor, p.currency, p.uetr, p.end_to_end_id,
+       p.original_payment_id, p.ledger_hold_id, p.ledger_txn_id, p.ledger_void_id,
+       p.ledger_suspense_txn_id, p.created_at,
+       (SELECT min(e.at) FROM payments.payment_events e
+        WHERE e.payment_id = p.id AND e.to_state = 'settled')::timestamptz AS settled_at
+FROM payments.payments p
+WHERE p.id IN (SELECT linked.id FROM linked) AND p.id > $1::uuid
+ORDER BY p.id
+LIMIT $2
+`
+
+type ListPaymentsForReconciliationParams struct {
+	AfterID uuid.UUID
+	MaxRows int32
+	Uetrs   []string
+	Ids     []uuid.UUID
+}
+
+type ListPaymentsForReconciliationRow struct {
+	ID                  uuid.UUID
+	Kind                PaymentsPaymentKind
+	State               PaymentsPaymentState
+	AmountMinor         int64
+	Currency            string
+	Uetr                pgtype.Text
+	EndToEndID          pgtype.Text
+	OriginalPaymentID   pgtype.UUID
+	LedgerHoldID        pgtype.UUID
+	LedgerTxnID         pgtype.UUID
+	LedgerVoidID        pgtype.UUID
+	LedgerSuspenseTxnID pgtype.UUID
+	CreatedAt           pgtype.Timestamptz
+	SettledAt           pgtype.Timestamptz
+}
+
+// Reconciliation's read (docs/design/reconciliation.md): the payments with
+// one of these UETRs or ids, the payments those return, and the returns of
+// those payments, in id order after @after_id (keyset pages). Only what
+// matching needs: no counterparty, customer, account or reference columns.
+// settled_at is when the payment first became settled (payment_events);
+// NULL if it never did or no event was recorded.
+func (q *Queries) ListPaymentsForReconciliation(ctx context.Context, arg ListPaymentsForReconciliationParams) ([]ListPaymentsForReconciliationRow, error) {
+	rows, err := q.db.Query(ctx, listPaymentsForReconciliation,
+		arg.AfterID,
+		arg.MaxRows,
+		arg.Uetrs,
+		arg.Ids,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ListPaymentsForReconciliationRow{}
+	for rows.Next() {
+		var i ListPaymentsForReconciliationRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.State,
+			&i.AmountMinor,
+			&i.Currency,
+			&i.Uetr,
+			&i.EndToEndID,
+			&i.OriginalPaymentID,
+			&i.LedgerHoldID,
+			&i.LedgerTxnID,
+			&i.LedgerVoidID,
+			&i.LedgerSuspenseTxnID,
+			&i.CreatedAt,
+			&i.SettledAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recordInboundDecision = `-- name: RecordInboundDecision :one
 UPDATE payments.payments
 SET customer_id = $1, creditor_account_id = $2,

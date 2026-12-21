@@ -465,3 +465,37 @@ func TestDeniedCallWritesNothing(t *testing.T) {
 		t.Errorf("control wrote %d rows, want 1", after-before)
 	}
 }
+
+// TestReconciliationFeedOnlyRecon pins the one cross-customer bulk read of
+// payments (#141 item 3) to the recon certificate: every other identity
+// scripts/certs.sh issues (api, console — which staffapi presents —, prove
+// and the rest) and an unknown one are refused at the authz layer, over
+// mutual TLS, before any handler runs.
+func TestReconciliationFeedOnlyRecon(t *testing.T) {
+	ca := mtlstest.NewCA(t, "Mizan Test CA")
+	var tg target
+	for _, x := range targets() {
+		if x.name == "payments" {
+			tg = x
+		}
+	}
+	e := start(t, ca, []target{tg})
+	r := rpc{full: paymentsv1.PaymentService_ListPaymentsForReconciliation_FullMethodName,
+		input: (&paymentsv1.ListPaymentsForReconciliationRequest{}).ProtoReflect().Descriptor()}
+	if row := tg.policy[r.full]; len(row) != 1 || row[0] != "recon" {
+		t.Fatalf("policy row %v, want exactly [recon]", row)
+	}
+	for _, caller := range append(certsShServices(t), intruder) {
+		conn := dial(t, e.addr["payments"], credentials.NewTLS(clientCfg(t, ca.Issue(caller), "payments")))
+		err := invoke(conn, r)
+		if caller == "recon" {
+			if status.Code(err) != codes.Unimplemented { // the stub handler: past authz
+				t.Errorf("recon: %v", err)
+			}
+			continue
+		}
+		if status.Code(err) != codes.PermissionDenied || paymentserr.Reason(err) != "RPC_NOT_ALLOWED" {
+			t.Errorf("%s: %v, want PERMISSION_DENIED RPC_NOT_ALLOWED", caller, err)
+		}
+	}
+}

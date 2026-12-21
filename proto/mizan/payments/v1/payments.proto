@@ -89,6 +89,15 @@ service PaymentService {
   // DeletePayee removes a saved payee. Payments already made keep it.
   // Deleting a payee that is already deleted returns it again.
   rpc DeletePayee(DeletePayeeRequest) returns (DeletePayeeResponse);
+
+  // ListPaymentsForReconciliation is reconciliation's read of payments
+  // (docs/design/reconciliation.md): the payments with the given UETRs or
+  // ids, the payments those return, and the returns of those payments, in
+  // id order, one page at a time. Only the `recon` service may call it.
+  // Each payment carries only what matching needs: ids, kind, state,
+  // amount, rail references, ledger ids, times and return linkage; never a
+  // name, IBAN, customer, account or reference text.
+  rpc ListPaymentsForReconciliation(ListPaymentsForReconciliationRequest) returns (ListPaymentsForReconciliationResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -499,4 +508,47 @@ message ListPaymentsResponse {
   repeated Payment payments = 1;
   // Pass as page_token to get the next page. Empty on the last page.
   string next_page_token = 2;
+}
+
+message ListPaymentsForReconciliationRequest {
+  // UETRs seen on the rail's statements (lower-case UUIDs). At most 500.
+  repeated string uetrs = 1;
+  // Payment ids seen as the ledger's external_ref. At most 500. Values that
+  // are not UUIDs are ignored: they cannot name a payment.
+  repeated string payment_ids = 2;
+  // Page size. Defaults to 200, at most 500.
+  int32 page_size = 3;
+  // The next_page_token of the previous response, sent with the same uetrs
+  // and payment_ids. Empty for the first page.
+  string page_token = 4;
+}
+
+message ListPaymentsForReconciliationResponse {
+  // In id order; every payment at most once across all pages.
+  repeated ReconPayment payments = 1;
+  // Pass as page_token to get the next page. Empty on the last page.
+  string next_page_token = 2;
+}
+
+// ReconPayment is what reconciliation may know of a payment. Adding a field
+// here is a privacy decision: it must not identify a person or carry
+// payer-written text.
+message ReconPayment {
+  string id = 1;
+  PaymentKind kind = 2;
+  PaymentState state = 3;
+  int64 amount_minor = 4;
+  string currency = 5;
+  // Outbound and inbound.
+  string uetr = 6;
+  string end_to_end_id = 7;
+  // Return: the payment it returns.
+  string original_payment_id = 8;
+  string ledger_hold_id = 9;
+  string ledger_transaction_id = 10;
+  string ledger_void_id = 11;
+  string ledger_suspense_transaction_id = 12;
+  google.protobuf.Timestamp created_at = 13;
+  // When the payment first became SETTLED; unset if it never did.
+  google.protobuf.Timestamp settled_at = 14;
 }

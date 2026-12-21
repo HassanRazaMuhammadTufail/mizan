@@ -38,13 +38,14 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	PaymentService_CreateInternalTransfer_FullMethodName = "/mizan.payments.v1.PaymentService/CreateInternalTransfer"
-	PaymentService_CreateOutboundPayment_FullMethodName  = "/mizan.payments.v1.PaymentService/CreateOutboundPayment"
-	PaymentService_GetPayment_FullMethodName             = "/mizan.payments.v1.PaymentService/GetPayment"
-	PaymentService_ListPayments_FullMethodName           = "/mizan.payments.v1.PaymentService/ListPayments"
-	PaymentService_AddPayee_FullMethodName               = "/mizan.payments.v1.PaymentService/AddPayee"
-	PaymentService_ListPayees_FullMethodName             = "/mizan.payments.v1.PaymentService/ListPayees"
-	PaymentService_DeletePayee_FullMethodName            = "/mizan.payments.v1.PaymentService/DeletePayee"
+	PaymentService_CreateInternalTransfer_FullMethodName        = "/mizan.payments.v1.PaymentService/CreateInternalTransfer"
+	PaymentService_CreateOutboundPayment_FullMethodName         = "/mizan.payments.v1.PaymentService/CreateOutboundPayment"
+	PaymentService_GetPayment_FullMethodName                    = "/mizan.payments.v1.PaymentService/GetPayment"
+	PaymentService_ListPayments_FullMethodName                  = "/mizan.payments.v1.PaymentService/ListPayments"
+	PaymentService_AddPayee_FullMethodName                      = "/mizan.payments.v1.PaymentService/AddPayee"
+	PaymentService_ListPayees_FullMethodName                    = "/mizan.payments.v1.PaymentService/ListPayees"
+	PaymentService_DeletePayee_FullMethodName                   = "/mizan.payments.v1.PaymentService/DeletePayee"
+	PaymentService_ListPaymentsForReconciliation_FullMethodName = "/mizan.payments.v1.PaymentService/ListPaymentsForReconciliation"
 )
 
 // PaymentServiceClient is the client API for PaymentService service.
@@ -110,6 +111,14 @@ type PaymentServiceClient interface {
 	// DeletePayee removes a saved payee. Payments already made keep it.
 	// Deleting a payee that is already deleted returns it again.
 	DeletePayee(ctx context.Context, in *DeletePayeeRequest, opts ...grpc.CallOption) (*DeletePayeeResponse, error)
+	// ListPaymentsForReconciliation is reconciliation's read of payments
+	// (docs/design/reconciliation.md): the payments with the given UETRs or
+	// ids, the payments those return, and the returns of those payments, in
+	// id order, one page at a time. Only the `recon` service may call it.
+	// Each payment carries only what matching needs: ids, kind, state,
+	// amount, rail references, ledger ids, times and return linkage; never a
+	// name, IBAN, customer, account or reference text.
+	ListPaymentsForReconciliation(ctx context.Context, in *ListPaymentsForReconciliationRequest, opts ...grpc.CallOption) (*ListPaymentsForReconciliationResponse, error)
 }
 
 type paymentServiceClient struct {
@@ -190,6 +199,16 @@ func (c *paymentServiceClient) DeletePayee(ctx context.Context, in *DeletePayeeR
 	return out, nil
 }
 
+func (c *paymentServiceClient) ListPaymentsForReconciliation(ctx context.Context, in *ListPaymentsForReconciliationRequest, opts ...grpc.CallOption) (*ListPaymentsForReconciliationResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListPaymentsForReconciliationResponse)
+	err := c.cc.Invoke(ctx, PaymentService_ListPaymentsForReconciliation_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PaymentServiceServer is the server API for PaymentService service.
 // All implementations must embed UnimplementedPaymentServiceServer
 // for forward compatibility.
@@ -253,6 +272,14 @@ type PaymentServiceServer interface {
 	// DeletePayee removes a saved payee. Payments already made keep it.
 	// Deleting a payee that is already deleted returns it again.
 	DeletePayee(context.Context, *DeletePayeeRequest) (*DeletePayeeResponse, error)
+	// ListPaymentsForReconciliation is reconciliation's read of payments
+	// (docs/design/reconciliation.md): the payments with the given UETRs or
+	// ids, the payments those return, and the returns of those payments, in
+	// id order, one page at a time. Only the `recon` service may call it.
+	// Each payment carries only what matching needs: ids, kind, state,
+	// amount, rail references, ledger ids, times and return linkage; never a
+	// name, IBAN, customer, account or reference text.
+	ListPaymentsForReconciliation(context.Context, *ListPaymentsForReconciliationRequest) (*ListPaymentsForReconciliationResponse, error)
 	mustEmbedUnimplementedPaymentServiceServer()
 }
 
@@ -283,6 +310,9 @@ func (UnimplementedPaymentServiceServer) ListPayees(context.Context, *ListPayees
 }
 func (UnimplementedPaymentServiceServer) DeletePayee(context.Context, *DeletePayeeRequest) (*DeletePayeeResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DeletePayee not implemented")
+}
+func (UnimplementedPaymentServiceServer) ListPaymentsForReconciliation(context.Context, *ListPaymentsForReconciliationRequest) (*ListPaymentsForReconciliationResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListPaymentsForReconciliation not implemented")
 }
 func (UnimplementedPaymentServiceServer) mustEmbedUnimplementedPaymentServiceServer() {}
 func (UnimplementedPaymentServiceServer) testEmbeddedByValue()                        {}
@@ -431,6 +461,24 @@ func _PaymentService_DeletePayee_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PaymentService_ListPaymentsForReconciliation_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListPaymentsForReconciliationRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServiceServer).ListPaymentsForReconciliation(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaymentService_ListPaymentsForReconciliation_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServiceServer).ListPaymentsForReconciliation(ctx, req.(*ListPaymentsForReconciliationRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PaymentService_ServiceDesc is the grpc.ServiceDesc for PaymentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -465,6 +513,10 @@ var PaymentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "DeletePayee",
 			Handler:    _PaymentService_DeletePayee_Handler,
+		},
+		{
+			MethodName: "ListPaymentsForReconciliation",
+			Handler:    _PaymentService_ListPaymentsForReconciliation_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

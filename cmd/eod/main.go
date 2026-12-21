@@ -27,7 +27,9 @@
 // RECON_DATABASE_URL turns it on, and then every other setting is required:
 //
 //	RECON_DATABASE_URL(_FILE)   recon's database, a member of mizan_recon_app
-//	PAYMENTS_DATABASE_URL(_FILE) payments as a member of mizan_payments_reader
+//	PAYMENTS_ADDR, PAYMENTS_SERVER_NAME (default "payments")
+//	                            the payments API, as "recon" (the same certificate);
+//	                            PAYMENTS_DATABASE_URL(_FILE) is refused
 //	RECON_TLS_CERT_FILE, RECON_TLS_KEY_FILE
 //	                            the "recon" certificate for the ledger (CA: TLS_CA_FILE)
 //	RAIL_URL, RAIL_SERVER_NAME (default "simulators"), RAIL_TLS_CERT_FILE,
