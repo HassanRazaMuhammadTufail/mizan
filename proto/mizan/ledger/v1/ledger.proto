@@ -58,6 +58,25 @@ service LedgerService {
   // ApproveAccountChange applies a waiting change. The approver must be a
   // different person from the requester, and not a system actor.
   rpc ApproveAccountChange(ApproveAccountChangeRequest) returns (AccountChange);
+
+  // CancelAccountChange withdraws a change that is waiting for approval, so
+  // it can never be approved. Only the service that requested it may cancel
+  // it. Cancelling a cancelled change returns it as it is.
+  rpc CancelAccountChange(CancelAccountChangeRequest) returns (AccountChange);
+
+  // GetBusinessDay returns the open business day, or a given date. Read-only.
+  rpc GetBusinessDay(GetBusinessDayRequest) returns (BusinessDay);
+
+  // CloseBusinessDay closes business_date if it is the open day, seals it and
+  // opens the next. Idempotent: if business_date is already closed, returns
+  // it as it is. It never closes any other day: FAILED_PRECONDITION
+  // (DAY_NOT_OPEN) if the open day is earlier, INVALID_ARGUMENT for a date
+  // after today in Asia/Dubai.
+  rpc CloseBusinessDay(CloseBusinessDayRequest) returns (BusinessDay);
+
+  // ListAccounts lists accounts by id, one page at a time: ids, codes,
+  // class, currency and status only, never balances.
+  rpc ListAccounts(ListAccountsRequest) returns (ListAccountsResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -217,6 +236,40 @@ enum ErrorReason {
   // PERMISSION_DENIED. The calling service may not call this RPC (the
   // ledger's per-RPC policy, before any transaction code is looked at).
   ERROR_REASON_RPC_NOT_ALLOWED = 24;
+  // FAILED_PRECONDITION. CloseBusinessDay named a date after the open day.
+  // The earlier day must close first.
+  ERROR_REASON_DAY_NOT_OPEN = 25;
+  // NOT_FOUND. The ledger never opened this business day.
+  ERROR_REASON_BUSINESS_DAY_NOT_FOUND = 26;
+  // FAILED_PRECONDITION. The account change was cancelled.
+  ERROR_REASON_CHANGE_CANCELLED = 27;
+  // FAILED_PRECONDITION. The account change expired before it was approved.
+  ERROR_REASON_CHANGE_EXPIRED = 28;
+  // PERMISSION_DENIED. Only the service that requested an account change may
+  // cancel it.
+  ERROR_REASON_NOT_REQUESTER = 29;
+}
+
+// AccountChangeState is where an account change stands.
+enum AccountChangeState {
+  ACCOUNT_CHANGE_STATE_UNSPECIFIED = 0;
+  // Waiting for ApproveAccountChange.
+  ACCOUNT_CHANGE_STATE_PENDING = 1;
+  // In effect: applied when requested, or approved.
+  ACCOUNT_CHANGE_STATE_APPLIED = 2;
+  // Withdrawn by CancelAccountChange. Can never be approved.
+  ACCOUNT_CHANGE_STATE_CANCELLED = 3;
+  // Not approved before expires_at. Can never be approved.
+  ACCOUNT_CHANGE_STATE_EXPIRED = 4;
+}
+
+// BusinessDayStatus mirrors the database's day status.
+enum BusinessDayStatus {
+  BUSINESS_DAY_STATUS_UNSPECIFIED = 0;
+  // Postings are dated this day. Exactly one day is open.
+  BUSINESS_DAY_STATUS_OPEN = 1;
+  // Closed and sealed. Nothing more is dated this day.
+  BUSINESS_DAY_STATUS_CLOSED = 2;
 }
 
 // ---------------------------------------------------------------------------
@@ -324,6 +377,30 @@ message AccountChange {
   // Who approved. Empty until approved.
   string approved_by = 10;
   google.protobuf.Timestamp approved_at = 11;
+  // Where the change stands.
+  AccountChangeState state = 12;
+  // After this a waiting change can no longer be approved.
+  google.protobuf.Timestamp expires_at = 13;
+  // Who cancelled, as `service/actor`. Empty unless cancelled.
+  string cancelled_by = 14;
+  google.protobuf.Timestamp cancelled_at = 15;
+  // The reason given to CancelAccountChange.
+  string cancel_reason = 16;
+}
+
+// BusinessDay is one business day of the ledger.
+message BusinessDay {
+  google.type.Date business_date = 1;
+  BusinessDayStatus status = 2;
+  google.protobuf.Timestamp opened_at = 3;
+  // Unset while the day is open.
+  google.protobuf.Timestamp closed_at = 4;
+  // True once the day's seal is signed with the key outside the database.
+  bool seal_signed = 5;
+  // Holds whose expires_at had passed by the close (by now, for the open
+  // day) and that are still not settled or voided. Zero once hold expiry
+  // has caught up.
+  int64 unresolved_expired_holds = 6;
 }
 
 // ---------------------------------------------------------------------------
@@ -457,4 +534,43 @@ message RequestAccountChangeRequest {
 message ApproveAccountChangeRequest {
   // The id of the AccountChange to approve.
   string change_id = 1;
+}
+
+message CancelAccountChangeRequest {
+  // The id of the AccountChange to cancel.
+  string change_id = 1;
+  // Why, for the audit trail. 1 to 200 characters. Never personal data.
+  string reason = 2;
+}
+
+message GetBusinessDayRequest {
+  // The day to return. Unset returns the open day.
+  google.type.Date business_date = 1;
+}
+
+message CloseBusinessDayRequest {
+  // The day to close. Required.
+  google.type.Date business_date = 1;
+}
+
+message ListAccountsRequest {
+  // Only accounts of this class. Unspecified lists every class.
+  AccountClass account_class = 1;
+  // If set, only accounts with at least one entry dated on or before this
+  // day.
+  google.type.Date active_through = 2;
+  // Page size. Defaults to 50, at most 500.
+  int32 page_size = 3;
+  // The next_page_token of the previous response, with the same filters.
+  // Empty for the first page.
+  string page_token = 4;
+}
+
+message ListAccountsResponse {
+  // Accounts in id order, with id, code, type, account_class, currency,
+  // customer_id, product_code, status and status_reason set. Balances are
+  // not read: use GetAccount.
+  repeated Account accounts = 1;
+  // Pass as page_token to get the next page. Empty on the last page.
+  string next_page_token = 2;
 }

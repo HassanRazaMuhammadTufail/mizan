@@ -161,10 +161,15 @@ func run(ctx context.Context) error {
 	opts.Reflection, opts.Logger = lc.Reflection, log
 	srv := service.NewGRPCServer(svc, opts)
 
-	runner, err := workers(pool, lc, cfg.ShutdownTimeout, log)
+	runner, sealer, err := workers(pool, lc, cfg.ShutdownTimeout, log)
 	if err != nil {
 		pool.Close()
 		return err
+	}
+	// CloseBusinessDay signs the seal before it answers; without OpenBao the
+	// response says seal_signed=false.
+	if sealer != nil {
+		svc.SetSealer(func(ctx context.Context) (int, error) { return sealer.SignPending(ctx, pool) })
 	}
 
 	return lifecycle.Run(ctx, lifecycle.Options{
@@ -239,17 +244,17 @@ func transport(lc ledgerConfig, log *slog.Logger) (service.ServerOptions, servic
 // seal signer when OpenBao is configured. In-flight calls get half the
 // shutdown timeout, so the workers finish (or roll back) before the process
 // deadline.
-func workers(pool *pgxpool.Pool, lc ledgerConfig, shutdown time.Duration, log *slog.Logger) (*worker.Runner, error) {
+func workers(pool *pgxpool.Pool, lc ledgerConfig, shutdown time.Duration, log *slog.Logger) (*worker.Runner, worker.SealSigner, error) {
 	// A nil *seal.Sealer in the interface would not be nil: keep it untyped.
 	var sealer worker.SealSigner
 	if lc.Transit != nil {
 		tr, err := seal.NewTransit(*lc.Transit)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		s, err := seal.NewSealer(tr, tr.Key(), log)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		sealer = s
 		log.Info("day seals are signed", "openbao", lc.Transit.Addr, "key", tr.Key())
@@ -258,11 +263,15 @@ func workers(pool *pgxpool.Pool, lc ledgerConfig, shutdown time.Duration, log *s
 	}
 	dayClose, err := worker.NewCloseBusinessDay(lc.DayClose, 0, sealer)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	metrics := worker.NewMetrics()
 	metrics.Publish(metricsName)
 	log.Info("workers", "day_close", lc.DayCloseDesc, "grace", (shutdown / 2).String(), "metrics", "/debug/vars "+metricsName)
-	return worker.NewRunner(pool, worker.Options{Logger: log, Metrics: metrics, Grace: shutdown / 2},
+	runner, err := worker.NewRunner(pool, worker.Options{Logger: log, Metrics: metrics, Grace: shutdown / 2},
 		worker.ExpireHolds{}, worker.ApplyBalanceDeltas{}, dayClose)
+	if err != nil {
+		return nil, nil, err
+	}
+	return runner, sealer, nil
 }

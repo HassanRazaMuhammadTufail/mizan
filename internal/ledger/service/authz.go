@@ -41,22 +41,28 @@ func (p Policy) Allows(method, service string) bool {
 // post profit_accrual. The product engine's service name is "product" in
 // the certificate (scripts/certs.sh), here and in txn_codes.
 //
-//	RPC                    payments customers product  aml statements prove
-//	OpenAccount                -        x        x      -       -        x
-//	GetAccount                 x        x        x      x       x        x
-//	ListEntries                x        -        x      x       x        x
-//	Post                       x        -        x      -       -        x
-//	CreateHold                 x        -        -      -       -        x
-//	SettleHold                 x        -        -      -       -        x
-//	VoidHold                   x        -        -      -       -        x
-//	Reverse                    x        -        -      -       -        x
-//	RequestAccountChange       -        x        -      -       -        x
-//	ApproveAccountChange       -        x        -      -       -        x
+//	RPC                    payments customers product  aml statements eod  prove
+//	OpenAccount                -        x        x      -       -        -     x
+//	GetAccount                 x        x        x      x       x        -     x
+//	ListEntries                x        -        x      x       x        -     x
+//	Post                       x        -        x      -       -        -     x
+//	CreateHold                 x        -        -      -       -        -     x
+//	SettleHold                 x        -        -      -       -        -     x
+//	VoidHold                   x        -        -      -       -        -     x
+//	Reverse                    x        -        -      -       -        -     x
+//	RequestAccountChange       -        x        -      -       -        -     x
+//	ApproveAccountChange       -        x        -      -       -        -     x
+//	CancelAccountChange        -        x        -      -       -        -     x
+//	GetBusinessDay             -        -        x      -       x        x     x
+//	CloseBusinessDay           -        -        -      -       -        x     x
+//	ListAccounts               -        -        -      -       x        x     x
 //	grpc.health.v1.Health/*    any client with a verified certificate
 //	gRPC reflection            the same (registered only with GRPC_REFLECTION=true)
 //
 // statements is the monthly statement job: read-only, so it can't post even
-// if its certificate leaks. prove is the test harness and may call everything. Any other name (ledger,
+// if its certificate leaks. eod is the end-of-day orchestrator: it reads and
+// closes business days and lists accounts, and cannot post or touch an
+// account. prove is the test harness and may call everything. Any other name (ledger,
 // simulators, a certificate for "intruder") gets nothing. Settlement and
 // suspense accounts are opened by the product (bank set-up) identity or
 // prove; payments opens no accounts. Adding an RPC means adding a row:
@@ -68,6 +74,7 @@ func LedgerPolicy() Policy {
 		product    = "product"
 		aml        = "aml"
 		statements = "statements"
+		eod        = "eod"
 		prove      = "prove"
 	)
 	return Policy{
@@ -81,6 +88,10 @@ func LedgerPolicy() Policy {
 		ledgerv1.LedgerService_Reverse_FullMethodName:              {payments, prove},
 		ledgerv1.LedgerService_RequestAccountChange_FullMethodName: {customers, prove},
 		ledgerv1.LedgerService_ApproveAccountChange_FullMethodName: {customers, prove},
+		ledgerv1.LedgerService_CancelAccountChange_FullMethodName:  {customers, prove},
+		ledgerv1.LedgerService_GetBusinessDay_FullMethodName:       {product, statements, eod, prove},
+		ledgerv1.LedgerService_CloseBusinessDay_FullMethodName:     {eod, prove},
+		ledgerv1.LedgerService_ListAccounts_FullMethodName:         {statements, eod, prove},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

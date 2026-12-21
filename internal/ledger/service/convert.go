@@ -198,7 +198,7 @@ func recorded(p store.PostParams, posted store.Posted) store.Transaction {
 	return t
 }
 
-func toAccountChange(c sqlcgen.GetAccountChangeRow) *ledgerv1.AccountChange {
+func toAccountChange(c store.AccountChange) *ledgerv1.AccountChange {
 	out := &ledgerv1.AccountChange{
 		Id:          c.ID.String(),
 		AccountId:   c.AccountID.String(),
@@ -206,6 +206,20 @@ func toAccountChange(c sqlcgen.GetAccountChangeRow) *ledgerv1.AccountChange {
 		RequestedBy: c.RequestedService + "/" + c.RequestedBy,
 		RequestedAt: timestamp(c.RequestedAt),
 		ApprovedAt:  timestamp(c.ApprovedAt),
+		ExpiresAt:   timestamppb.New(c.ExpiresAt),
+		CancelledAt: timestamp(c.CancelledAt),
+	}
+	switch {
+	case out.Applied:
+		out.State = ledgerv1.AccountChangeState_ACCOUNT_CHANGE_STATE_APPLIED
+	case c.CancelledAt.Valid:
+		out.State = ledgerv1.AccountChangeState_ACCOUNT_CHANGE_STATE_CANCELLED
+		out.CancelledBy = c.CancelledService.String + "/" + c.CancelledBy.String
+		out.CancelReason = c.CancelReason.String
+	case c.Expired:
+		out.State = ledgerv1.AccountChangeState_ACCOUNT_CHANGE_STATE_EXPIRED
+	default:
+		out.State = ledgerv1.AccountChangeState_ACCOUNT_CHANGE_STATE_PENDING
 	}
 	if c.NewStatus.Valid {
 		out.NewStatus = accountStatusesPB[c.NewStatus.LedgerAccountStatus]

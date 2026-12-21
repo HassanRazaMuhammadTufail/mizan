@@ -526,6 +526,18 @@ const (
 	// PERMISSION_DENIED. The calling service may not call this RPC (the
 	// ledger's per-RPC policy, before any transaction code is looked at).
 	ErrorReason_ERROR_REASON_RPC_NOT_ALLOWED ErrorReason = 24
+	// FAILED_PRECONDITION. CloseBusinessDay named a date after the open day.
+	// The earlier day must close first.
+	ErrorReason_ERROR_REASON_DAY_NOT_OPEN ErrorReason = 25
+	// NOT_FOUND. The ledger never opened this business day.
+	ErrorReason_ERROR_REASON_BUSINESS_DAY_NOT_FOUND ErrorReason = 26
+	// FAILED_PRECONDITION. The account change was cancelled.
+	ErrorReason_ERROR_REASON_CHANGE_CANCELLED ErrorReason = 27
+	// FAILED_PRECONDITION. The account change expired before it was approved.
+	ErrorReason_ERROR_REASON_CHANGE_EXPIRED ErrorReason = 28
+	// PERMISSION_DENIED. Only the service that requested an account change may
+	// cancel it.
+	ErrorReason_ERROR_REASON_NOT_REQUESTER ErrorReason = 29
 )
 
 // Enum value maps for ErrorReason.
@@ -556,6 +568,11 @@ var (
 		22: "ERROR_REASON_IDENTITY_MISSING",
 		23: "ERROR_REASON_INTERNAL",
 		24: "ERROR_REASON_RPC_NOT_ALLOWED",
+		25: "ERROR_REASON_DAY_NOT_OPEN",
+		26: "ERROR_REASON_BUSINESS_DAY_NOT_FOUND",
+		27: "ERROR_REASON_CHANGE_CANCELLED",
+		28: "ERROR_REASON_CHANGE_EXPIRED",
+		29: "ERROR_REASON_NOT_REQUESTER",
 	}
 	ErrorReason_value = map[string]int32{
 		"ERROR_REASON_UNSPECIFIED":              0,
@@ -583,6 +600,11 @@ var (
 		"ERROR_REASON_IDENTITY_MISSING":         22,
 		"ERROR_REASON_INTERNAL":                 23,
 		"ERROR_REASON_RPC_NOT_ALLOWED":          24,
+		"ERROR_REASON_DAY_NOT_OPEN":             25,
+		"ERROR_REASON_BUSINESS_DAY_NOT_FOUND":   26,
+		"ERROR_REASON_CHANGE_CANCELLED":         27,
+		"ERROR_REASON_CHANGE_EXPIRED":           28,
+		"ERROR_REASON_NOT_REQUESTER":            29,
 	}
 )
 
@@ -611,6 +633,118 @@ func (x ErrorReason) Number() protoreflect.EnumNumber {
 // Deprecated: Use ErrorReason.Descriptor instead.
 func (ErrorReason) EnumDescriptor() ([]byte, []int) {
 	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{7}
+}
+
+// AccountChangeState is where an account change stands.
+type AccountChangeState int32
+
+const (
+	AccountChangeState_ACCOUNT_CHANGE_STATE_UNSPECIFIED AccountChangeState = 0
+	// Waiting for ApproveAccountChange.
+	AccountChangeState_ACCOUNT_CHANGE_STATE_PENDING AccountChangeState = 1
+	// In effect: applied when requested, or approved.
+	AccountChangeState_ACCOUNT_CHANGE_STATE_APPLIED AccountChangeState = 2
+	// Withdrawn by CancelAccountChange. Can never be approved.
+	AccountChangeState_ACCOUNT_CHANGE_STATE_CANCELLED AccountChangeState = 3
+	// Not approved before expires_at. Can never be approved.
+	AccountChangeState_ACCOUNT_CHANGE_STATE_EXPIRED AccountChangeState = 4
+)
+
+// Enum value maps for AccountChangeState.
+var (
+	AccountChangeState_name = map[int32]string{
+		0: "ACCOUNT_CHANGE_STATE_UNSPECIFIED",
+		1: "ACCOUNT_CHANGE_STATE_PENDING",
+		2: "ACCOUNT_CHANGE_STATE_APPLIED",
+		3: "ACCOUNT_CHANGE_STATE_CANCELLED",
+		4: "ACCOUNT_CHANGE_STATE_EXPIRED",
+	}
+	AccountChangeState_value = map[string]int32{
+		"ACCOUNT_CHANGE_STATE_UNSPECIFIED": 0,
+		"ACCOUNT_CHANGE_STATE_PENDING":     1,
+		"ACCOUNT_CHANGE_STATE_APPLIED":     2,
+		"ACCOUNT_CHANGE_STATE_CANCELLED":   3,
+		"ACCOUNT_CHANGE_STATE_EXPIRED":     4,
+	}
+)
+
+func (x AccountChangeState) Enum() *AccountChangeState {
+	p := new(AccountChangeState)
+	*p = x
+	return p
+}
+
+func (x AccountChangeState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (AccountChangeState) Descriptor() protoreflect.EnumDescriptor {
+	return file_mizan_ledger_v1_ledger_proto_enumTypes[8].Descriptor()
+}
+
+func (AccountChangeState) Type() protoreflect.EnumType {
+	return &file_mizan_ledger_v1_ledger_proto_enumTypes[8]
+}
+
+func (x AccountChangeState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use AccountChangeState.Descriptor instead.
+func (AccountChangeState) EnumDescriptor() ([]byte, []int) {
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{8}
+}
+
+// BusinessDayStatus mirrors the database's day status.
+type BusinessDayStatus int32
+
+const (
+	BusinessDayStatus_BUSINESS_DAY_STATUS_UNSPECIFIED BusinessDayStatus = 0
+	// Postings are dated this day. Exactly one day is open.
+	BusinessDayStatus_BUSINESS_DAY_STATUS_OPEN BusinessDayStatus = 1
+	// Closed and sealed. Nothing more is dated this day.
+	BusinessDayStatus_BUSINESS_DAY_STATUS_CLOSED BusinessDayStatus = 2
+)
+
+// Enum value maps for BusinessDayStatus.
+var (
+	BusinessDayStatus_name = map[int32]string{
+		0: "BUSINESS_DAY_STATUS_UNSPECIFIED",
+		1: "BUSINESS_DAY_STATUS_OPEN",
+		2: "BUSINESS_DAY_STATUS_CLOSED",
+	}
+	BusinessDayStatus_value = map[string]int32{
+		"BUSINESS_DAY_STATUS_UNSPECIFIED": 0,
+		"BUSINESS_DAY_STATUS_OPEN":        1,
+		"BUSINESS_DAY_STATUS_CLOSED":      2,
+	}
+)
+
+func (x BusinessDayStatus) Enum() *BusinessDayStatus {
+	p := new(BusinessDayStatus)
+	*p = x
+	return p
+}
+
+func (x BusinessDayStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (BusinessDayStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_mizan_ledger_v1_ledger_proto_enumTypes[9].Descriptor()
+}
+
+func (BusinessDayStatus) Type() protoreflect.EnumType {
+	return &file_mizan_ledger_v1_ledger_proto_enumTypes[9]
+}
+
+func (x BusinessDayStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use BusinessDayStatus.Descriptor instead.
+func (BusinessDayStatus) EnumDescriptor() ([]byte, []int) {
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{9}
 }
 
 // Entry is one leg of a transaction.
@@ -1050,8 +1184,17 @@ type AccountChange struct {
 	RequestedBy string                 `protobuf:"bytes,8,opt,name=requested_by,json=requestedBy,proto3" json:"requested_by,omitempty"`
 	RequestedAt *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=requested_at,json=requestedAt,proto3" json:"requested_at,omitempty"`
 	// Who approved. Empty until approved.
-	ApprovedBy    string                 `protobuf:"bytes,10,opt,name=approved_by,json=approvedBy,proto3" json:"approved_by,omitempty"`
-	ApprovedAt    *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
+	ApprovedBy string                 `protobuf:"bytes,10,opt,name=approved_by,json=approvedBy,proto3" json:"approved_by,omitempty"`
+	ApprovedAt *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
+	// Where the change stands.
+	State AccountChangeState `protobuf:"varint,12,opt,name=state,proto3,enum=mizan.ledger.v1.AccountChangeState" json:"state,omitempty"`
+	// After this a waiting change can no longer be approved.
+	ExpiresAt *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=expires_at,json=expiresAt,proto3" json:"expires_at,omitempty"`
+	// Who cancelled, as `service/actor`. Empty unless cancelled.
+	CancelledBy string                 `protobuf:"bytes,14,opt,name=cancelled_by,json=cancelledBy,proto3" json:"cancelled_by,omitempty"`
+	CancelledAt *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=cancelled_at,json=cancelledAt,proto3" json:"cancelled_at,omitempty"`
+	// The reason given to CancelAccountChange.
+	CancelReason  string `protobuf:"bytes,16,opt,name=cancel_reason,json=cancelReason,proto3" json:"cancel_reason,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1163,6 +1306,131 @@ func (x *AccountChange) GetApprovedAt() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *AccountChange) GetState() AccountChangeState {
+	if x != nil {
+		return x.State
+	}
+	return AccountChangeState_ACCOUNT_CHANGE_STATE_UNSPECIFIED
+}
+
+func (x *AccountChange) GetExpiresAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExpiresAt
+	}
+	return nil
+}
+
+func (x *AccountChange) GetCancelledBy() string {
+	if x != nil {
+		return x.CancelledBy
+	}
+	return ""
+}
+
+func (x *AccountChange) GetCancelledAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.CancelledAt
+	}
+	return nil
+}
+
+func (x *AccountChange) GetCancelReason() string {
+	if x != nil {
+		return x.CancelReason
+	}
+	return ""
+}
+
+// BusinessDay is one business day of the ledger.
+type BusinessDay struct {
+	state        protoimpl.MessageState `protogen:"open.v1"`
+	BusinessDate *date.Date             `protobuf:"bytes,1,opt,name=business_date,json=businessDate,proto3" json:"business_date,omitempty"`
+	Status       BusinessDayStatus      `protobuf:"varint,2,opt,name=status,proto3,enum=mizan.ledger.v1.BusinessDayStatus" json:"status,omitempty"`
+	OpenedAt     *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=opened_at,json=openedAt,proto3" json:"opened_at,omitempty"`
+	// Unset while the day is open.
+	ClosedAt *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=closed_at,json=closedAt,proto3" json:"closed_at,omitempty"`
+	// True once the day's seal is signed with the key outside the database.
+	SealSigned bool `protobuf:"varint,5,opt,name=seal_signed,json=sealSigned,proto3" json:"seal_signed,omitempty"`
+	// Holds whose expires_at had passed by the close (by now, for the open
+	// day) and that are still not settled or voided. Zero once hold expiry
+	// has caught up.
+	UnresolvedExpiredHolds int64 `protobuf:"varint,6,opt,name=unresolved_expired_holds,json=unresolvedExpiredHolds,proto3" json:"unresolved_expired_holds,omitempty"`
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *BusinessDay) Reset() {
+	*x = BusinessDay{}
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[4]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *BusinessDay) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*BusinessDay) ProtoMessage() {}
+
+func (x *BusinessDay) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[4]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use BusinessDay.ProtoReflect.Descriptor instead.
+func (*BusinessDay) Descriptor() ([]byte, []int) {
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{4}
+}
+
+func (x *BusinessDay) GetBusinessDate() *date.Date {
+	if x != nil {
+		return x.BusinessDate
+	}
+	return nil
+}
+
+func (x *BusinessDay) GetStatus() BusinessDayStatus {
+	if x != nil {
+		return x.Status
+	}
+	return BusinessDayStatus_BUSINESS_DAY_STATUS_UNSPECIFIED
+}
+
+func (x *BusinessDay) GetOpenedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.OpenedAt
+	}
+	return nil
+}
+
+func (x *BusinessDay) GetClosedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ClosedAt
+	}
+	return nil
+}
+
+func (x *BusinessDay) GetSealSigned() bool {
+	if x != nil {
+		return x.SealSigned
+	}
+	return false
+}
+
+func (x *BusinessDay) GetUnresolvedExpiredHolds() int64 {
+	if x != nil {
+		return x.UnresolvedExpiredHolds
+	}
+	return 0
+}
+
 type OpenAccountRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Unique account code, for example "cust:<uuid>:AED".
@@ -1186,7 +1454,7 @@ type OpenAccountRequest struct {
 
 func (x *OpenAccountRequest) Reset() {
 	*x = OpenAccountRequest{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[4]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1198,7 +1466,7 @@ func (x *OpenAccountRequest) String() string {
 func (*OpenAccountRequest) ProtoMessage() {}
 
 func (x *OpenAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[4]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1211,7 +1479,7 @@ func (x *OpenAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OpenAccountRequest.ProtoReflect.Descriptor instead.
 func (*OpenAccountRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{4}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *OpenAccountRequest) GetCode() string {
@@ -1286,7 +1554,7 @@ type GetAccountRequest struct {
 
 func (x *GetAccountRequest) Reset() {
 	*x = GetAccountRequest{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[5]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1298,7 +1566,7 @@ func (x *GetAccountRequest) String() string {
 func (*GetAccountRequest) ProtoMessage() {}
 
 func (x *GetAccountRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[5]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1311,7 +1579,7 @@ func (x *GetAccountRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAccountRequest.ProtoReflect.Descriptor instead.
 func (*GetAccountRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{5}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *GetAccountRequest) GetAccountId() string {
@@ -1334,7 +1602,7 @@ type ListEntriesRequest struct {
 
 func (x *ListEntriesRequest) Reset() {
 	*x = ListEntriesRequest{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[6]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1346,7 +1614,7 @@ func (x *ListEntriesRequest) String() string {
 func (*ListEntriesRequest) ProtoMessage() {}
 
 func (x *ListEntriesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[6]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1359,7 +1627,7 @@ func (x *ListEntriesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEntriesRequest.ProtoReflect.Descriptor instead.
 func (*ListEntriesRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{6}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ListEntriesRequest) GetAccountId() string {
@@ -1394,7 +1662,7 @@ type ListEntriesResponse struct {
 
 func (x *ListEntriesResponse) Reset() {
 	*x = ListEntriesResponse{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[7]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1406,7 +1674,7 @@ func (x *ListEntriesResponse) String() string {
 func (*ListEntriesResponse) ProtoMessage() {}
 
 func (x *ListEntriesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[7]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1419,7 +1687,7 @@ func (x *ListEntriesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEntriesResponse.ProtoReflect.Descriptor instead.
 func (*ListEntriesResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{7}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ListEntriesResponse) GetItems() []*ListEntriesResponse_Item {
@@ -1459,7 +1727,7 @@ type PostRequest struct {
 
 func (x *PostRequest) Reset() {
 	*x = PostRequest{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[8]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1471,7 +1739,7 @@ func (x *PostRequest) String() string {
 func (*PostRequest) ProtoMessage() {}
 
 func (x *PostRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[8]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1484,7 +1752,7 @@ func (x *PostRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PostRequest.ProtoReflect.Descriptor instead.
 func (*PostRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{8}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *PostRequest) GetIdempotencyKey() string {
@@ -1547,7 +1815,7 @@ type CreateHoldRequest struct {
 
 func (x *CreateHoldRequest) Reset() {
 	*x = CreateHoldRequest{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[9]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1559,7 +1827,7 @@ func (x *CreateHoldRequest) String() string {
 func (*CreateHoldRequest) ProtoMessage() {}
 
 func (x *CreateHoldRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[9]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1572,7 +1840,7 @@ func (x *CreateHoldRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateHoldRequest.ProtoReflect.Descriptor instead.
 func (*CreateHoldRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{9}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *CreateHoldRequest) GetIdempotencyKey() string {
@@ -1644,7 +1912,7 @@ type SettleHoldRequest struct {
 
 func (x *SettleHoldRequest) Reset() {
 	*x = SettleHoldRequest{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[10]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1656,7 +1924,7 @@ func (x *SettleHoldRequest) String() string {
 func (*SettleHoldRequest) ProtoMessage() {}
 
 func (x *SettleHoldRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[10]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1669,7 +1937,7 @@ func (x *SettleHoldRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SettleHoldRequest.ProtoReflect.Descriptor instead.
 func (*SettleHoldRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{10}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *SettleHoldRequest) GetIdempotencyKey() string {
@@ -1736,7 +2004,7 @@ type VoidHoldRequest struct {
 
 func (x *VoidHoldRequest) Reset() {
 	*x = VoidHoldRequest{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[11]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1748,7 +2016,7 @@ func (x *VoidHoldRequest) String() string {
 func (*VoidHoldRequest) ProtoMessage() {}
 
 func (x *VoidHoldRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[11]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1761,7 +2029,7 @@ func (x *VoidHoldRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use VoidHoldRequest.ProtoReflect.Descriptor instead.
 func (*VoidHoldRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{11}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *VoidHoldRequest) GetIdempotencyKey() string {
@@ -1821,7 +2089,7 @@ type ReverseRequest struct {
 
 func (x *ReverseRequest) Reset() {
 	*x = ReverseRequest{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[12]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1833,7 +2101,7 @@ func (x *ReverseRequest) String() string {
 func (*ReverseRequest) ProtoMessage() {}
 
 func (x *ReverseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[12]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1846,7 +2114,7 @@ func (x *ReverseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReverseRequest.ProtoReflect.Descriptor instead.
 func (*ReverseRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{12}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *ReverseRequest) GetIdempotencyKey() string {
@@ -1907,7 +2175,7 @@ type RequestAccountChangeRequest struct {
 
 func (x *RequestAccountChangeRequest) Reset() {
 	*x = RequestAccountChangeRequest{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[13]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1919,7 +2187,7 @@ func (x *RequestAccountChangeRequest) String() string {
 func (*RequestAccountChangeRequest) ProtoMessage() {}
 
 func (x *RequestAccountChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[13]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1932,7 +2200,7 @@ func (x *RequestAccountChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RequestAccountChangeRequest.ProtoReflect.Descriptor instead.
 func (*RequestAccountChangeRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{13}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RequestAccountChangeRequest) GetAccountId() string {
@@ -1980,7 +2248,7 @@ type ApproveAccountChangeRequest struct {
 
 func (x *ApproveAccountChangeRequest) Reset() {
 	*x = ApproveAccountChangeRequest{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[14]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1992,7 +2260,7 @@ func (x *ApproveAccountChangeRequest) String() string {
 func (*ApproveAccountChangeRequest) ProtoMessage() {}
 
 func (x *ApproveAccountChangeRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[14]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2005,12 +2273,286 @@ func (x *ApproveAccountChangeRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveAccountChangeRequest.ProtoReflect.Descriptor instead.
 func (*ApproveAccountChangeRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{14}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *ApproveAccountChangeRequest) GetChangeId() string {
 	if x != nil {
 		return x.ChangeId
+	}
+	return ""
+}
+
+type CancelAccountChangeRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The id of the AccountChange to cancel.
+	ChangeId string `protobuf:"bytes,1,opt,name=change_id,json=changeId,proto3" json:"change_id,omitempty"`
+	// Why, for the audit trail. 1 to 200 characters. Never personal data.
+	Reason        string `protobuf:"bytes,2,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CancelAccountChangeRequest) Reset() {
+	*x = CancelAccountChangeRequest{}
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CancelAccountChangeRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CancelAccountChangeRequest) ProtoMessage() {}
+
+func (x *CancelAccountChangeRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CancelAccountChangeRequest.ProtoReflect.Descriptor instead.
+func (*CancelAccountChangeRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *CancelAccountChangeRequest) GetChangeId() string {
+	if x != nil {
+		return x.ChangeId
+	}
+	return ""
+}
+
+func (x *CancelAccountChangeRequest) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type GetBusinessDayRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The day to return. Unset returns the open day.
+	BusinessDate  *date.Date `protobuf:"bytes,1,opt,name=business_date,json=businessDate,proto3" json:"business_date,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetBusinessDayRequest) Reset() {
+	*x = GetBusinessDayRequest{}
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetBusinessDayRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetBusinessDayRequest) ProtoMessage() {}
+
+func (x *GetBusinessDayRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetBusinessDayRequest.ProtoReflect.Descriptor instead.
+func (*GetBusinessDayRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *GetBusinessDayRequest) GetBusinessDate() *date.Date {
+	if x != nil {
+		return x.BusinessDate
+	}
+	return nil
+}
+
+type CloseBusinessDayRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The day to close. Required.
+	BusinessDate  *date.Date `protobuf:"bytes,1,opt,name=business_date,json=businessDate,proto3" json:"business_date,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CloseBusinessDayRequest) Reset() {
+	*x = CloseBusinessDayRequest{}
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CloseBusinessDayRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CloseBusinessDayRequest) ProtoMessage() {}
+
+func (x *CloseBusinessDayRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CloseBusinessDayRequest.ProtoReflect.Descriptor instead.
+func (*CloseBusinessDayRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *CloseBusinessDayRequest) GetBusinessDate() *date.Date {
+	if x != nil {
+		return x.BusinessDate
+	}
+	return nil
+}
+
+type ListAccountsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only accounts of this class. Unspecified lists every class.
+	AccountClass AccountClass `protobuf:"varint,1,opt,name=account_class,json=accountClass,proto3,enum=mizan.ledger.v1.AccountClass" json:"account_class,omitempty"`
+	// If set, only accounts with at least one entry dated on or before this
+	// day.
+	ActiveThrough *date.Date `protobuf:"bytes,2,opt,name=active_through,json=activeThrough,proto3" json:"active_through,omitempty"`
+	// Page size. Defaults to 50, at most 500.
+	PageSize int32 `protobuf:"varint,3,opt,name=page_size,json=pageSize,proto3" json:"page_size,omitempty"`
+	// The next_page_token of the previous response, with the same filters.
+	// Empty for the first page.
+	PageToken     string `protobuf:"bytes,4,opt,name=page_token,json=pageToken,proto3" json:"page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListAccountsRequest) Reset() {
+	*x = ListAccountsRequest{}
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListAccountsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListAccountsRequest) ProtoMessage() {}
+
+func (x *ListAccountsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListAccountsRequest.ProtoReflect.Descriptor instead.
+func (*ListAccountsRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ListAccountsRequest) GetAccountClass() AccountClass {
+	if x != nil {
+		return x.AccountClass
+	}
+	return AccountClass_ACCOUNT_CLASS_UNSPECIFIED
+}
+
+func (x *ListAccountsRequest) GetActiveThrough() *date.Date {
+	if x != nil {
+		return x.ActiveThrough
+	}
+	return nil
+}
+
+func (x *ListAccountsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.PageSize
+	}
+	return 0
+}
+
+func (x *ListAccountsRequest) GetPageToken() string {
+	if x != nil {
+		return x.PageToken
+	}
+	return ""
+}
+
+type ListAccountsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Accounts in id order, with id, code, type, account_class, currency,
+	// customer_id, product_code, status and status_reason set. Balances are
+	// not read: use GetAccount.
+	Accounts []*Account `protobuf:"bytes,1,rep,name=accounts,proto3" json:"accounts,omitempty"`
+	// Pass as page_token to get the next page. Empty on the last page.
+	NextPageToken string `protobuf:"bytes,2,opt,name=next_page_token,json=nextPageToken,proto3" json:"next_page_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListAccountsResponse) Reset() {
+	*x = ListAccountsResponse{}
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListAccountsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListAccountsResponse) ProtoMessage() {}
+
+func (x *ListAccountsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListAccountsResponse.ProtoReflect.Descriptor instead.
+func (*ListAccountsResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ListAccountsResponse) GetAccounts() []*Account {
+	if x != nil {
+		return x.Accounts
+	}
+	return nil
+}
+
+func (x *ListAccountsResponse) GetNextPageToken() string {
+	if x != nil {
+		return x.NextPageToken
 	}
 	return ""
 }
@@ -2032,7 +2574,7 @@ type ListEntriesResponse_Item struct {
 
 func (x *ListEntriesResponse_Item) Reset() {
 	*x = ListEntriesResponse_Item{}
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[15]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[21]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2044,7 +2586,7 @@ func (x *ListEntriesResponse_Item) String() string {
 func (*ListEntriesResponse_Item) ProtoMessage() {}
 
 func (x *ListEntriesResponse_Item) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[15]
+	mi := &file_mizan_ledger_v1_ledger_proto_msgTypes[21]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2057,7 +2599,7 @@ func (x *ListEntriesResponse_Item) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListEntriesResponse_Item.ProtoReflect.Descriptor instead.
 func (*ListEntriesResponse_Item) Descriptor() ([]byte, []int) {
-	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{7, 0}
+	return file_mizan_ledger_v1_ledger_proto_rawDescGZIP(), []int{8, 0}
 }
 
 func (x *ListEntriesResponse_Item) GetEntry() *Entry {
@@ -2165,7 +2707,7 @@ const file_mizan_ledger_v1_ledger_proto_rawDesc = "" +
 	"\x17available_balance_minor\x18\x0f \x01(\x03R\x15availableBalanceMinor\x12>\n" +
 	"\rbalance_as_of\x18\x10 \x01(\v2\x1a.google.protobuf.TimestampR\vbalanceAsOf\x129\n" +
 	"\n" +
-	"created_at\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xcb\x04\n" +
+	"created_at\x18\x11 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\"\xc8\x06\n" +
 	"\rAccountChange\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1d\n" +
 	"\n" +
@@ -2182,8 +2724,22 @@ const file_mizan_ledger_v1_ledger_proto_rawDesc = "" +
 	" \x01(\tR\n" +
 	"approvedBy\x12;\n" +
 	"\vapproved_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\n" +
-	"approvedAtB\x1c\n" +
-	"\x1a_new_overdraft_limit_minor\"\x8d\x03\n" +
+	"approvedAt\x129\n" +
+	"\x05state\x18\f \x01(\x0e2#.mizan.ledger.v1.AccountChangeStateR\x05state\x129\n" +
+	"\n" +
+	"expires_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\texpiresAt\x12!\n" +
+	"\fcancelled_by\x18\x0e \x01(\tR\vcancelledBy\x12=\n" +
+	"\fcancelled_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\vcancelledAt\x12#\n" +
+	"\rcancel_reason\x18\x10 \x01(\tR\fcancelReasonB\x1c\n" +
+	"\x1a_new_overdraft_limit_minor\"\xce\x02\n" +
+	"\vBusinessDay\x126\n" +
+	"\rbusiness_date\x18\x01 \x01(\v2\x11.google.type.DateR\fbusinessDate\x12:\n" +
+	"\x06status\x18\x02 \x01(\x0e2\".mizan.ledger.v1.BusinessDayStatusR\x06status\x127\n" +
+	"\topened_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\bopenedAt\x127\n" +
+	"\tclosed_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\bclosedAt\x12\x1f\n" +
+	"\vseal_signed\x18\x05 \x01(\bR\n" +
+	"sealSigned\x128\n" +
+	"\x18unresolved_expired_holds\x18\x06 \x01(\x03R\x16unresolvedExpiredHolds\"\x8d\x03\n" +
 	"\x12OpenAccountRequest\x12\x12\n" +
 	"\x04code\x18\x01 \x01(\tR\x04code\x120\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1c.mizan.ledger.v1.AccountTypeR\x04type\x12B\n" +
@@ -2267,7 +2823,23 @@ const file_mizan_ledger_v1_ledger_proto_rawDesc = "" +
 	"\x19new_overdraft_limit_minor\x18\x05 \x01(\x03H\x00R\x16newOverdraftLimitMinor\x88\x01\x01B\x1c\n" +
 	"\x1a_new_overdraft_limit_minor\":\n" +
 	"\x1bApproveAccountChangeRequest\x12\x1b\n" +
-	"\tchange_id\x18\x01 \x01(\tR\bchangeId*\xac\x01\n" +
+	"\tchange_id\x18\x01 \x01(\tR\bchangeId\"Q\n" +
+	"\x1aCancelAccountChangeRequest\x12\x1b\n" +
+	"\tchange_id\x18\x01 \x01(\tR\bchangeId\x12\x16\n" +
+	"\x06reason\x18\x02 \x01(\tR\x06reason\"O\n" +
+	"\x15GetBusinessDayRequest\x126\n" +
+	"\rbusiness_date\x18\x01 \x01(\v2\x11.google.type.DateR\fbusinessDate\"Q\n" +
+	"\x17CloseBusinessDayRequest\x126\n" +
+	"\rbusiness_date\x18\x01 \x01(\v2\x11.google.type.DateR\fbusinessDate\"\xcf\x01\n" +
+	"\x13ListAccountsRequest\x12B\n" +
+	"\raccount_class\x18\x01 \x01(\x0e2\x1d.mizan.ledger.v1.AccountClassR\faccountClass\x128\n" +
+	"\x0eactive_through\x18\x02 \x01(\v2\x11.google.type.DateR\ractiveThrough\x12\x1b\n" +
+	"\tpage_size\x18\x03 \x01(\x05R\bpageSize\x12\x1d\n" +
+	"\n" +
+	"page_token\x18\x04 \x01(\tR\tpageToken\"t\n" +
+	"\x14ListAccountsResponse\x124\n" +
+	"\baccounts\x18\x01 \x03(\v2\x18.mizan.ledger.v1.AccountR\baccounts\x12&\n" +
+	"\x0fnext_page_token\x18\x02 \x01(\tR\rnextPageToken*\xac\x01\n" +
 	"\vAccountType\x12\x1c\n" +
 	"\x18ACCOUNT_TYPE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12ACCOUNT_TYPE_ASSET\x10\x01\x12\x1a\n" +
@@ -2312,7 +2884,7 @@ const file_mizan_ledger_v1_ledger_proto_rawDesc = "" +
 	"\tEntrySide\x12\x1a\n" +
 	"\x16ENTRY_SIDE_UNSPECIFIED\x10\x00\x12\x14\n" +
 	"\x10ENTRY_SIDE_DEBIT\x10\x01\x12\x15\n" +
-	"\x11ENTRY_SIDE_CREDIT\x10\x02*\xff\x06\n" +
+	"\x11ENTRY_SIDE_CREDIT\x10\x02*\xab\b\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12#\n" +
 	"\x1fERROR_REASON_INSUFFICIENT_FUNDS\x10\x01\x12#\n" +
@@ -2339,7 +2911,22 @@ const file_mizan_ledger_v1_ledger_proto_rawDesc = "" +
 	"\x1cERROR_REASON_INVALID_REQUEST\x10\x15\x12!\n" +
 	"\x1dERROR_REASON_IDENTITY_MISSING\x10\x16\x12\x19\n" +
 	"\x15ERROR_REASON_INTERNAL\x10\x17\x12 \n" +
-	"\x1cERROR_REASON_RPC_NOT_ALLOWED\x10\x182\xc9\x06\n" +
+	"\x1cERROR_REASON_RPC_NOT_ALLOWED\x10\x18\x12\x1d\n" +
+	"\x19ERROR_REASON_DAY_NOT_OPEN\x10\x19\x12'\n" +
+	"#ERROR_REASON_BUSINESS_DAY_NOT_FOUND\x10\x1a\x12!\n" +
+	"\x1dERROR_REASON_CHANGE_CANCELLED\x10\x1b\x12\x1f\n" +
+	"\x1bERROR_REASON_CHANGE_EXPIRED\x10\x1c\x12\x1e\n" +
+	"\x1aERROR_REASON_NOT_REQUESTER\x10\x1d*\xc4\x01\n" +
+	"\x12AccountChangeState\x12$\n" +
+	" ACCOUNT_CHANGE_STATE_UNSPECIFIED\x10\x00\x12 \n" +
+	"\x1cACCOUNT_CHANGE_STATE_PENDING\x10\x01\x12 \n" +
+	"\x1cACCOUNT_CHANGE_STATE_APPLIED\x10\x02\x12\"\n" +
+	"\x1eACCOUNT_CHANGE_STATE_CANCELLED\x10\x03\x12 \n" +
+	"\x1cACCOUNT_CHANGE_STATE_EXPIRED\x10\x04*v\n" +
+	"\x11BusinessDayStatus\x12#\n" +
+	"\x1fBUSINESS_DAY_STATUS_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18BUSINESS_DAY_STATUS_OPEN\x10\x01\x12\x1e\n" +
+	"\x1aBUSINESS_DAY_STATUS_CLOSED\x10\x022\xbe\t\n" +
 	"\rLedgerService\x12L\n" +
 	"\vOpenAccount\x12#.mizan.ledger.v1.OpenAccountRequest\x1a\x18.mizan.ledger.v1.Account\x12J\n" +
 	"\n" +
@@ -2353,7 +2940,11 @@ const file_mizan_ledger_v1_ledger_proto_rawDesc = "" +
 	"\bVoidHold\x12 .mizan.ledger.v1.VoidHoldRequest\x1a\x1c.mizan.ledger.v1.Transaction\x12H\n" +
 	"\aReverse\x12\x1f.mizan.ledger.v1.ReverseRequest\x1a\x1c.mizan.ledger.v1.Transaction\x12d\n" +
 	"\x14RequestAccountChange\x12,.mizan.ledger.v1.RequestAccountChangeRequest\x1a\x1e.mizan.ledger.v1.AccountChange\x12d\n" +
-	"\x14ApproveAccountChange\x12,.mizan.ledger.v1.ApproveAccountChangeRequest\x1a\x1e.mizan.ledger.v1.AccountChangeBHZFgithub.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1;ledgerv1b\x06proto3"
+	"\x14ApproveAccountChange\x12,.mizan.ledger.v1.ApproveAccountChangeRequest\x1a\x1e.mizan.ledger.v1.AccountChange\x12b\n" +
+	"\x13CancelAccountChange\x12+.mizan.ledger.v1.CancelAccountChangeRequest\x1a\x1e.mizan.ledger.v1.AccountChange\x12V\n" +
+	"\x0eGetBusinessDay\x12&.mizan.ledger.v1.GetBusinessDayRequest\x1a\x1c.mizan.ledger.v1.BusinessDay\x12Z\n" +
+	"\x10CloseBusinessDay\x12(.mizan.ledger.v1.CloseBusinessDayRequest\x1a\x1c.mizan.ledger.v1.BusinessDay\x12[\n" +
+	"\fListAccounts\x12$.mizan.ledger.v1.ListAccountsRequest\x1a%.mizan.ledger.v1.ListAccountsResponseBHZFgithub.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1;ledgerv1b\x06proto3"
 
 var (
 	file_mizan_ledger_v1_ledger_proto_rawDescOnce sync.Once
@@ -2367,8 +2958,8 @@ func file_mizan_ledger_v1_ledger_proto_rawDescGZIP() []byte {
 	return file_mizan_ledger_v1_ledger_proto_rawDescData
 }
 
-var file_mizan_ledger_v1_ledger_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_mizan_ledger_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 16)
+var file_mizan_ledger_v1_ledger_proto_enumTypes = make([]protoimpl.EnumInfo, 10)
+var file_mizan_ledger_v1_ledger_proto_msgTypes = make([]protoimpl.MessageInfo, 22)
 var file_mizan_ledger_v1_ledger_proto_goTypes = []any{
 	(AccountType)(0),                    // 0: mizan.ledger.v1.AccountType
 	(AccountClass)(0),                   // 1: mizan.ledger.v1.AccountClass
@@ -2378,83 +2969,111 @@ var file_mizan_ledger_v1_ledger_proto_goTypes = []any{
 	(TransactionKind)(0),                // 5: mizan.ledger.v1.TransactionKind
 	(EntrySide)(0),                      // 6: mizan.ledger.v1.EntrySide
 	(ErrorReason)(0),                    // 7: mizan.ledger.v1.ErrorReason
-	(*Entry)(nil),                       // 8: mizan.ledger.v1.Entry
-	(*Transaction)(nil),                 // 9: mizan.ledger.v1.Transaction
-	(*Account)(nil),                     // 10: mizan.ledger.v1.Account
-	(*AccountChange)(nil),               // 11: mizan.ledger.v1.AccountChange
-	(*OpenAccountRequest)(nil),          // 12: mizan.ledger.v1.OpenAccountRequest
-	(*GetAccountRequest)(nil),           // 13: mizan.ledger.v1.GetAccountRequest
-	(*ListEntriesRequest)(nil),          // 14: mizan.ledger.v1.ListEntriesRequest
-	(*ListEntriesResponse)(nil),         // 15: mizan.ledger.v1.ListEntriesResponse
-	(*PostRequest)(nil),                 // 16: mizan.ledger.v1.PostRequest
-	(*CreateHoldRequest)(nil),           // 17: mizan.ledger.v1.CreateHoldRequest
-	(*SettleHoldRequest)(nil),           // 18: mizan.ledger.v1.SettleHoldRequest
-	(*VoidHoldRequest)(nil),             // 19: mizan.ledger.v1.VoidHoldRequest
-	(*ReverseRequest)(nil),              // 20: mizan.ledger.v1.ReverseRequest
-	(*RequestAccountChangeRequest)(nil), // 21: mizan.ledger.v1.RequestAccountChangeRequest
-	(*ApproveAccountChangeRequest)(nil), // 22: mizan.ledger.v1.ApproveAccountChangeRequest
-	(*ListEntriesResponse_Item)(nil),    // 23: mizan.ledger.v1.ListEntriesResponse.Item
-	(*timestamppb.Timestamp)(nil),       // 24: google.protobuf.Timestamp
-	(*date.Date)(nil),                   // 25: google.type.Date
+	(AccountChangeState)(0),             // 8: mizan.ledger.v1.AccountChangeState
+	(BusinessDayStatus)(0),              // 9: mizan.ledger.v1.BusinessDayStatus
+	(*Entry)(nil),                       // 10: mizan.ledger.v1.Entry
+	(*Transaction)(nil),                 // 11: mizan.ledger.v1.Transaction
+	(*Account)(nil),                     // 12: mizan.ledger.v1.Account
+	(*AccountChange)(nil),               // 13: mizan.ledger.v1.AccountChange
+	(*BusinessDay)(nil),                 // 14: mizan.ledger.v1.BusinessDay
+	(*OpenAccountRequest)(nil),          // 15: mizan.ledger.v1.OpenAccountRequest
+	(*GetAccountRequest)(nil),           // 16: mizan.ledger.v1.GetAccountRequest
+	(*ListEntriesRequest)(nil),          // 17: mizan.ledger.v1.ListEntriesRequest
+	(*ListEntriesResponse)(nil),         // 18: mizan.ledger.v1.ListEntriesResponse
+	(*PostRequest)(nil),                 // 19: mizan.ledger.v1.PostRequest
+	(*CreateHoldRequest)(nil),           // 20: mizan.ledger.v1.CreateHoldRequest
+	(*SettleHoldRequest)(nil),           // 21: mizan.ledger.v1.SettleHoldRequest
+	(*VoidHoldRequest)(nil),             // 22: mizan.ledger.v1.VoidHoldRequest
+	(*ReverseRequest)(nil),              // 23: mizan.ledger.v1.ReverseRequest
+	(*RequestAccountChangeRequest)(nil), // 24: mizan.ledger.v1.RequestAccountChangeRequest
+	(*ApproveAccountChangeRequest)(nil), // 25: mizan.ledger.v1.ApproveAccountChangeRequest
+	(*CancelAccountChangeRequest)(nil),  // 26: mizan.ledger.v1.CancelAccountChangeRequest
+	(*GetBusinessDayRequest)(nil),       // 27: mizan.ledger.v1.GetBusinessDayRequest
+	(*CloseBusinessDayRequest)(nil),     // 28: mizan.ledger.v1.CloseBusinessDayRequest
+	(*ListAccountsRequest)(nil),         // 29: mizan.ledger.v1.ListAccountsRequest
+	(*ListAccountsResponse)(nil),        // 30: mizan.ledger.v1.ListAccountsResponse
+	(*ListEntriesResponse_Item)(nil),    // 31: mizan.ledger.v1.ListEntriesResponse.Item
+	(*timestamppb.Timestamp)(nil),       // 32: google.protobuf.Timestamp
+	(*date.Date)(nil),                   // 33: google.type.Date
 }
 var file_mizan_ledger_v1_ledger_proto_depIdxs = []int32{
 	6,  // 0: mizan.ledger.v1.Entry.side:type_name -> mizan.ledger.v1.EntrySide
 	5,  // 1: mizan.ledger.v1.Transaction.kind:type_name -> mizan.ledger.v1.TransactionKind
-	24, // 2: mizan.ledger.v1.Transaction.expires_at:type_name -> google.protobuf.Timestamp
-	8,  // 3: mizan.ledger.v1.Transaction.entries:type_name -> mizan.ledger.v1.Entry
-	25, // 4: mizan.ledger.v1.Transaction.effective_date:type_name -> google.type.Date
-	24, // 5: mizan.ledger.v1.Transaction.posted_at:type_name -> google.protobuf.Timestamp
+	32, // 2: mizan.ledger.v1.Transaction.expires_at:type_name -> google.protobuf.Timestamp
+	10, // 3: mizan.ledger.v1.Transaction.entries:type_name -> mizan.ledger.v1.Entry
+	33, // 4: mizan.ledger.v1.Transaction.effective_date:type_name -> google.type.Date
+	32, // 5: mizan.ledger.v1.Transaction.posted_at:type_name -> google.protobuf.Timestamp
 	0,  // 6: mizan.ledger.v1.Account.type:type_name -> mizan.ledger.v1.AccountType
 	1,  // 7: mizan.ledger.v1.Account.account_class:type_name -> mizan.ledger.v1.AccountClass
 	2,  // 8: mizan.ledger.v1.Account.balance_limit:type_name -> mizan.ledger.v1.BalanceLimit
 	3,  // 9: mizan.ledger.v1.Account.status:type_name -> mizan.ledger.v1.AccountStatus
 	4,  // 10: mizan.ledger.v1.Account.status_reason:type_name -> mizan.ledger.v1.StatusReason
-	24, // 11: mizan.ledger.v1.Account.balance_as_of:type_name -> google.protobuf.Timestamp
-	24, // 12: mizan.ledger.v1.Account.created_at:type_name -> google.protobuf.Timestamp
+	32, // 11: mizan.ledger.v1.Account.balance_as_of:type_name -> google.protobuf.Timestamp
+	32, // 12: mizan.ledger.v1.Account.created_at:type_name -> google.protobuf.Timestamp
 	3,  // 13: mizan.ledger.v1.AccountChange.new_status:type_name -> mizan.ledger.v1.AccountStatus
 	4,  // 14: mizan.ledger.v1.AccountChange.new_status_reason:type_name -> mizan.ledger.v1.StatusReason
 	2,  // 15: mizan.ledger.v1.AccountChange.new_balance_limit:type_name -> mizan.ledger.v1.BalanceLimit
-	24, // 16: mizan.ledger.v1.AccountChange.requested_at:type_name -> google.protobuf.Timestamp
-	24, // 17: mizan.ledger.v1.AccountChange.approved_at:type_name -> google.protobuf.Timestamp
-	0,  // 18: mizan.ledger.v1.OpenAccountRequest.type:type_name -> mizan.ledger.v1.AccountType
-	1,  // 19: mizan.ledger.v1.OpenAccountRequest.account_class:type_name -> mizan.ledger.v1.AccountClass
-	2,  // 20: mizan.ledger.v1.OpenAccountRequest.balance_limit:type_name -> mizan.ledger.v1.BalanceLimit
-	23, // 21: mizan.ledger.v1.ListEntriesResponse.items:type_name -> mizan.ledger.v1.ListEntriesResponse.Item
-	8,  // 22: mizan.ledger.v1.PostRequest.entries:type_name -> mizan.ledger.v1.Entry
-	8,  // 23: mizan.ledger.v1.CreateHoldRequest.entries:type_name -> mizan.ledger.v1.Entry
-	24, // 24: mizan.ledger.v1.CreateHoldRequest.expires_at:type_name -> google.protobuf.Timestamp
-	3,  // 25: mizan.ledger.v1.RequestAccountChangeRequest.new_status:type_name -> mizan.ledger.v1.AccountStatus
-	4,  // 26: mizan.ledger.v1.RequestAccountChangeRequest.new_status_reason:type_name -> mizan.ledger.v1.StatusReason
-	2,  // 27: mizan.ledger.v1.RequestAccountChangeRequest.new_balance_limit:type_name -> mizan.ledger.v1.BalanceLimit
-	8,  // 28: mizan.ledger.v1.ListEntriesResponse.Item.entry:type_name -> mizan.ledger.v1.Entry
-	5,  // 29: mizan.ledger.v1.ListEntriesResponse.Item.kind:type_name -> mizan.ledger.v1.TransactionKind
-	25, // 30: mizan.ledger.v1.ListEntriesResponse.Item.effective_date:type_name -> google.type.Date
-	24, // 31: mizan.ledger.v1.ListEntriesResponse.Item.posted_at:type_name -> google.protobuf.Timestamp
-	12, // 32: mizan.ledger.v1.LedgerService.OpenAccount:input_type -> mizan.ledger.v1.OpenAccountRequest
-	13, // 33: mizan.ledger.v1.LedgerService.GetAccount:input_type -> mizan.ledger.v1.GetAccountRequest
-	14, // 34: mizan.ledger.v1.LedgerService.ListEntries:input_type -> mizan.ledger.v1.ListEntriesRequest
-	16, // 35: mizan.ledger.v1.LedgerService.Post:input_type -> mizan.ledger.v1.PostRequest
-	17, // 36: mizan.ledger.v1.LedgerService.CreateHold:input_type -> mizan.ledger.v1.CreateHoldRequest
-	18, // 37: mizan.ledger.v1.LedgerService.SettleHold:input_type -> mizan.ledger.v1.SettleHoldRequest
-	19, // 38: mizan.ledger.v1.LedgerService.VoidHold:input_type -> mizan.ledger.v1.VoidHoldRequest
-	20, // 39: mizan.ledger.v1.LedgerService.Reverse:input_type -> mizan.ledger.v1.ReverseRequest
-	21, // 40: mizan.ledger.v1.LedgerService.RequestAccountChange:input_type -> mizan.ledger.v1.RequestAccountChangeRequest
-	22, // 41: mizan.ledger.v1.LedgerService.ApproveAccountChange:input_type -> mizan.ledger.v1.ApproveAccountChangeRequest
-	10, // 42: mizan.ledger.v1.LedgerService.OpenAccount:output_type -> mizan.ledger.v1.Account
-	10, // 43: mizan.ledger.v1.LedgerService.GetAccount:output_type -> mizan.ledger.v1.Account
-	15, // 44: mizan.ledger.v1.LedgerService.ListEntries:output_type -> mizan.ledger.v1.ListEntriesResponse
-	9,  // 45: mizan.ledger.v1.LedgerService.Post:output_type -> mizan.ledger.v1.Transaction
-	9,  // 46: mizan.ledger.v1.LedgerService.CreateHold:output_type -> mizan.ledger.v1.Transaction
-	9,  // 47: mizan.ledger.v1.LedgerService.SettleHold:output_type -> mizan.ledger.v1.Transaction
-	9,  // 48: mizan.ledger.v1.LedgerService.VoidHold:output_type -> mizan.ledger.v1.Transaction
-	9,  // 49: mizan.ledger.v1.LedgerService.Reverse:output_type -> mizan.ledger.v1.Transaction
-	11, // 50: mizan.ledger.v1.LedgerService.RequestAccountChange:output_type -> mizan.ledger.v1.AccountChange
-	11, // 51: mizan.ledger.v1.LedgerService.ApproveAccountChange:output_type -> mizan.ledger.v1.AccountChange
-	42, // [42:52] is the sub-list for method output_type
-	32, // [32:42] is the sub-list for method input_type
-	32, // [32:32] is the sub-list for extension type_name
-	32, // [32:32] is the sub-list for extension extendee
-	0,  // [0:32] is the sub-list for field type_name
+	32, // 16: mizan.ledger.v1.AccountChange.requested_at:type_name -> google.protobuf.Timestamp
+	32, // 17: mizan.ledger.v1.AccountChange.approved_at:type_name -> google.protobuf.Timestamp
+	8,  // 18: mizan.ledger.v1.AccountChange.state:type_name -> mizan.ledger.v1.AccountChangeState
+	32, // 19: mizan.ledger.v1.AccountChange.expires_at:type_name -> google.protobuf.Timestamp
+	32, // 20: mizan.ledger.v1.AccountChange.cancelled_at:type_name -> google.protobuf.Timestamp
+	33, // 21: mizan.ledger.v1.BusinessDay.business_date:type_name -> google.type.Date
+	9,  // 22: mizan.ledger.v1.BusinessDay.status:type_name -> mizan.ledger.v1.BusinessDayStatus
+	32, // 23: mizan.ledger.v1.BusinessDay.opened_at:type_name -> google.protobuf.Timestamp
+	32, // 24: mizan.ledger.v1.BusinessDay.closed_at:type_name -> google.protobuf.Timestamp
+	0,  // 25: mizan.ledger.v1.OpenAccountRequest.type:type_name -> mizan.ledger.v1.AccountType
+	1,  // 26: mizan.ledger.v1.OpenAccountRequest.account_class:type_name -> mizan.ledger.v1.AccountClass
+	2,  // 27: mizan.ledger.v1.OpenAccountRequest.balance_limit:type_name -> mizan.ledger.v1.BalanceLimit
+	31, // 28: mizan.ledger.v1.ListEntriesResponse.items:type_name -> mizan.ledger.v1.ListEntriesResponse.Item
+	10, // 29: mizan.ledger.v1.PostRequest.entries:type_name -> mizan.ledger.v1.Entry
+	10, // 30: mizan.ledger.v1.CreateHoldRequest.entries:type_name -> mizan.ledger.v1.Entry
+	32, // 31: mizan.ledger.v1.CreateHoldRequest.expires_at:type_name -> google.protobuf.Timestamp
+	3,  // 32: mizan.ledger.v1.RequestAccountChangeRequest.new_status:type_name -> mizan.ledger.v1.AccountStatus
+	4,  // 33: mizan.ledger.v1.RequestAccountChangeRequest.new_status_reason:type_name -> mizan.ledger.v1.StatusReason
+	2,  // 34: mizan.ledger.v1.RequestAccountChangeRequest.new_balance_limit:type_name -> mizan.ledger.v1.BalanceLimit
+	33, // 35: mizan.ledger.v1.GetBusinessDayRequest.business_date:type_name -> google.type.Date
+	33, // 36: mizan.ledger.v1.CloseBusinessDayRequest.business_date:type_name -> google.type.Date
+	1,  // 37: mizan.ledger.v1.ListAccountsRequest.account_class:type_name -> mizan.ledger.v1.AccountClass
+	33, // 38: mizan.ledger.v1.ListAccountsRequest.active_through:type_name -> google.type.Date
+	12, // 39: mizan.ledger.v1.ListAccountsResponse.accounts:type_name -> mizan.ledger.v1.Account
+	10, // 40: mizan.ledger.v1.ListEntriesResponse.Item.entry:type_name -> mizan.ledger.v1.Entry
+	5,  // 41: mizan.ledger.v1.ListEntriesResponse.Item.kind:type_name -> mizan.ledger.v1.TransactionKind
+	33, // 42: mizan.ledger.v1.ListEntriesResponse.Item.effective_date:type_name -> google.type.Date
+	32, // 43: mizan.ledger.v1.ListEntriesResponse.Item.posted_at:type_name -> google.protobuf.Timestamp
+	15, // 44: mizan.ledger.v1.LedgerService.OpenAccount:input_type -> mizan.ledger.v1.OpenAccountRequest
+	16, // 45: mizan.ledger.v1.LedgerService.GetAccount:input_type -> mizan.ledger.v1.GetAccountRequest
+	17, // 46: mizan.ledger.v1.LedgerService.ListEntries:input_type -> mizan.ledger.v1.ListEntriesRequest
+	19, // 47: mizan.ledger.v1.LedgerService.Post:input_type -> mizan.ledger.v1.PostRequest
+	20, // 48: mizan.ledger.v1.LedgerService.CreateHold:input_type -> mizan.ledger.v1.CreateHoldRequest
+	21, // 49: mizan.ledger.v1.LedgerService.SettleHold:input_type -> mizan.ledger.v1.SettleHoldRequest
+	22, // 50: mizan.ledger.v1.LedgerService.VoidHold:input_type -> mizan.ledger.v1.VoidHoldRequest
+	23, // 51: mizan.ledger.v1.LedgerService.Reverse:input_type -> mizan.ledger.v1.ReverseRequest
+	24, // 52: mizan.ledger.v1.LedgerService.RequestAccountChange:input_type -> mizan.ledger.v1.RequestAccountChangeRequest
+	25, // 53: mizan.ledger.v1.LedgerService.ApproveAccountChange:input_type -> mizan.ledger.v1.ApproveAccountChangeRequest
+	26, // 54: mizan.ledger.v1.LedgerService.CancelAccountChange:input_type -> mizan.ledger.v1.CancelAccountChangeRequest
+	27, // 55: mizan.ledger.v1.LedgerService.GetBusinessDay:input_type -> mizan.ledger.v1.GetBusinessDayRequest
+	28, // 56: mizan.ledger.v1.LedgerService.CloseBusinessDay:input_type -> mizan.ledger.v1.CloseBusinessDayRequest
+	29, // 57: mizan.ledger.v1.LedgerService.ListAccounts:input_type -> mizan.ledger.v1.ListAccountsRequest
+	12, // 58: mizan.ledger.v1.LedgerService.OpenAccount:output_type -> mizan.ledger.v1.Account
+	12, // 59: mizan.ledger.v1.LedgerService.GetAccount:output_type -> mizan.ledger.v1.Account
+	18, // 60: mizan.ledger.v1.LedgerService.ListEntries:output_type -> mizan.ledger.v1.ListEntriesResponse
+	11, // 61: mizan.ledger.v1.LedgerService.Post:output_type -> mizan.ledger.v1.Transaction
+	11, // 62: mizan.ledger.v1.LedgerService.CreateHold:output_type -> mizan.ledger.v1.Transaction
+	11, // 63: mizan.ledger.v1.LedgerService.SettleHold:output_type -> mizan.ledger.v1.Transaction
+	11, // 64: mizan.ledger.v1.LedgerService.VoidHold:output_type -> mizan.ledger.v1.Transaction
+	11, // 65: mizan.ledger.v1.LedgerService.Reverse:output_type -> mizan.ledger.v1.Transaction
+	13, // 66: mizan.ledger.v1.LedgerService.RequestAccountChange:output_type -> mizan.ledger.v1.AccountChange
+	13, // 67: mizan.ledger.v1.LedgerService.ApproveAccountChange:output_type -> mizan.ledger.v1.AccountChange
+	13, // 68: mizan.ledger.v1.LedgerService.CancelAccountChange:output_type -> mizan.ledger.v1.AccountChange
+	14, // 69: mizan.ledger.v1.LedgerService.GetBusinessDay:output_type -> mizan.ledger.v1.BusinessDay
+	14, // 70: mizan.ledger.v1.LedgerService.CloseBusinessDay:output_type -> mizan.ledger.v1.BusinessDay
+	30, // 71: mizan.ledger.v1.LedgerService.ListAccounts:output_type -> mizan.ledger.v1.ListAccountsResponse
+	58, // [58:72] is the sub-list for method output_type
+	44, // [44:58] is the sub-list for method input_type
+	44, // [44:44] is the sub-list for extension type_name
+	44, // [44:44] is the sub-list for extension extendee
+	0,  // [0:44] is the sub-list for field type_name
 }
 
 func init() { file_mizan_ledger_v1_ledger_proto_init() }
@@ -2463,14 +3082,14 @@ func file_mizan_ledger_v1_ledger_proto_init() {
 		return
 	}
 	file_mizan_ledger_v1_ledger_proto_msgTypes[3].OneofWrappers = []any{}
-	file_mizan_ledger_v1_ledger_proto_msgTypes[13].OneofWrappers = []any{}
+	file_mizan_ledger_v1_ledger_proto_msgTypes[14].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mizan_ledger_v1_ledger_proto_rawDesc), len(file_mizan_ledger_v1_ledger_proto_rawDesc)),
-			NumEnums:      8,
-			NumMessages:   16,
+			NumEnums:      10,
+			NumMessages:   22,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -24,26 +24,33 @@ type mapping struct {
 	reason ledgerv1.ErrorReason
 }
 
-// byErrcode maps the ledger's own SQLSTATEs (ML001 to ML017), raised by the
-// triggers and functions in migrations/ledger/00001_ledger_schema_v2.sql.
+// byErrcode maps the ledger's own SQLSTATEs, raised by the triggers and
+// functions in migrations/ledger: ML001 to ML017 in 00001, ML018 to ML023 in
+// 00003.
 var byErrcode = map[string]mapping{
-	"ML001": {codes.InvalidArgument, ledgerv1.ErrorReason_ERROR_REASON_UNBALANCED},              // debits differ from credits in a currency
-	"ML002": {codes.InvalidArgument, ledgerv1.ErrorReason_ERROR_REASON_UNBALANCED},              // fewer than two entries
-	"ML003": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_AMOUNT_EXCEEDS_HOLD},  // settle above the hold
-	"ML004": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_HOLD_NOT_OPEN},        // target is not a hold
-	"ML005": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_HOLD_NOT_OPEN},        // hold expired
-	"ML006": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_NOT_REVERSIBLE},       // reversing non-posted money
-	"ML007": {codes.Internal, ledgerv1.ErrorReason_ERROR_REASON_INTERNAL},                       // legs added after the fact: a ledger bug
-	"ML008": {codes.Internal, ledgerv1.ErrorReason_ERROR_REASON_INTERNAL},                       // entries on a void: a ledger bug
-	"ML009": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_ACCOUNT_NOT_ACTIVE},   // frozen, debit-blocked or closed
-	"ML010": {codes.PermissionDenied, ledgerv1.ErrorReason_ERROR_REASON_CODE_NOT_ALLOWED},       // service or kind not allowed for the code
-	"ML011": {codes.PermissionDenied, ledgerv1.ErrorReason_ERROR_REASON_CODE_NOT_ALLOWED},       // account class not allowed for the code
-	"ML012": {codes.Unavailable, ledgerv1.ErrorReason_ERROR_REASON_DAY_CLOSING},                 // no open business day
-	"ML013": {codes.PermissionDenied, ledgerv1.ErrorReason_ERROR_REASON_SAME_MAKER_AND_CHECKER}, // approver is the requester or a system
-	"ML014": {codes.Internal, ledgerv1.ErrorReason_ERROR_REASON_INTERNAL},                       // an edit of history was attempted
-	"ML015": {codes.NotFound, ledgerv1.ErrorReason_ERROR_REASON_ACCOUNT_NOT_FOUND},              // refined below: account or change request
-	"ML016": {codes.Internal, ledgerv1.ErrorReason_ERROR_REASON_INTERNAL},                       // deleting an unpublished outbox event
-	"ML017": {codes.Unauthenticated, ledgerv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING},        // mizan.service or mizan.actor missing
+	"ML001": {codes.InvalidArgument, ledgerv1.ErrorReason_ERROR_REASON_UNBALANCED},                 // debits differ from credits in a currency
+	"ML002": {codes.InvalidArgument, ledgerv1.ErrorReason_ERROR_REASON_UNBALANCED},                 // fewer than two entries
+	"ML003": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_AMOUNT_EXCEEDS_HOLD},     // settle above the hold
+	"ML004": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_HOLD_NOT_OPEN},           // target is not a hold
+	"ML005": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_HOLD_NOT_OPEN},           // hold expired
+	"ML006": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_NOT_REVERSIBLE},          // reversing non-posted money
+	"ML007": {codes.Internal, ledgerv1.ErrorReason_ERROR_REASON_INTERNAL},                          // legs added after the fact: a ledger bug
+	"ML008": {codes.Internal, ledgerv1.ErrorReason_ERROR_REASON_INTERNAL},                          // entries on a void: a ledger bug
+	"ML009": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_ACCOUNT_NOT_ACTIVE},      // frozen, debit-blocked or closed
+	"ML010": {codes.PermissionDenied, ledgerv1.ErrorReason_ERROR_REASON_CODE_NOT_ALLOWED},          // service or kind not allowed for the code
+	"ML011": {codes.PermissionDenied, ledgerv1.ErrorReason_ERROR_REASON_CODE_NOT_ALLOWED},          // account class not allowed for the code
+	"ML012": {codes.Unavailable, ledgerv1.ErrorReason_ERROR_REASON_DAY_CLOSING},                    // no open business day
+	"ML013": {codes.PermissionDenied, ledgerv1.ErrorReason_ERROR_REASON_SAME_MAKER_AND_CHECKER},    // approver is the requester or a system
+	"ML014": {codes.Internal, ledgerv1.ErrorReason_ERROR_REASON_INTERNAL},                          // an edit of history was attempted
+	"ML015": {codes.NotFound, ledgerv1.ErrorReason_ERROR_REASON_ACCOUNT_NOT_FOUND},                 // refined below: account or change request
+	"ML016": {codes.Internal, ledgerv1.ErrorReason_ERROR_REASON_INTERNAL},                          // deleting an unpublished outbox event
+	"ML017": {codes.Unauthenticated, ledgerv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING},           // mizan.service or mizan.actor missing
+	"ML018": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_DAY_NOT_OPEN},            // close of a date after the open day
+	"ML019": {codes.NotFound, ledgerv1.ErrorReason_ERROR_REASON_BUSINESS_DAY_NOT_FOUND},            // close of a date never opened
+	"ML020": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_CHANGE_CANCELLED},        // approving a cancelled change
+	"ML021": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_CHANGE_EXPIRED},          // approving an expired change
+	"ML022": {codes.PermissionDenied, ledgerv1.ErrorReason_ERROR_REASON_NOT_REQUESTER},             // cancel by another service
+	"ML023": {codes.FailedPrecondition, ledgerv1.ErrorReason_ERROR_REASON_CHANGE_ALREADY_APPROVED}, // cancelling an approved change
 }
 
 // byConstraint maps standard Postgres failures (unique, foreign key, check)

@@ -42,6 +42,10 @@ const (
 	LedgerService_Reverse_FullMethodName              = "/mizan.ledger.v1.LedgerService/Reverse"
 	LedgerService_RequestAccountChange_FullMethodName = "/mizan.ledger.v1.LedgerService/RequestAccountChange"
 	LedgerService_ApproveAccountChange_FullMethodName = "/mizan.ledger.v1.LedgerService/ApproveAccountChange"
+	LedgerService_CancelAccountChange_FullMethodName  = "/mizan.ledger.v1.LedgerService/CancelAccountChange"
+	LedgerService_GetBusinessDay_FullMethodName       = "/mizan.ledger.v1.LedgerService/GetBusinessDay"
+	LedgerService_CloseBusinessDay_FullMethodName     = "/mizan.ledger.v1.LedgerService/CloseBusinessDay"
+	LedgerService_ListAccounts_FullMethodName         = "/mizan.ledger.v1.LedgerService/ListAccounts"
 )
 
 // LedgerServiceClient is the client API for LedgerService service.
@@ -78,6 +82,21 @@ type LedgerServiceClient interface {
 	// ApproveAccountChange applies a waiting change. The approver must be a
 	// different person from the requester, and not a system actor.
 	ApproveAccountChange(ctx context.Context, in *ApproveAccountChangeRequest, opts ...grpc.CallOption) (*AccountChange, error)
+	// CancelAccountChange withdraws a change that is waiting for approval, so
+	// it can never be approved. Only the service that requested it may cancel
+	// it. Cancelling a cancelled change returns it as it is.
+	CancelAccountChange(ctx context.Context, in *CancelAccountChangeRequest, opts ...grpc.CallOption) (*AccountChange, error)
+	// GetBusinessDay returns the open business day, or a given date. Read-only.
+	GetBusinessDay(ctx context.Context, in *GetBusinessDayRequest, opts ...grpc.CallOption) (*BusinessDay, error)
+	// CloseBusinessDay closes business_date if it is the open day, seals it and
+	// opens the next. Idempotent: if business_date is already closed, returns
+	// it as it is. It never closes any other day: FAILED_PRECONDITION
+	// (DAY_NOT_OPEN) if the open day is earlier, INVALID_ARGUMENT for a date
+	// after today in Asia/Dubai.
+	CloseBusinessDay(ctx context.Context, in *CloseBusinessDayRequest, opts ...grpc.CallOption) (*BusinessDay, error)
+	// ListAccounts lists accounts by id, one page at a time: ids, codes,
+	// class, currency and status only, never balances.
+	ListAccounts(ctx context.Context, in *ListAccountsRequest, opts ...grpc.CallOption) (*ListAccountsResponse, error)
 }
 
 type ledgerServiceClient struct {
@@ -188,6 +207,46 @@ func (c *ledgerServiceClient) ApproveAccountChange(ctx context.Context, in *Appr
 	return out, nil
 }
 
+func (c *ledgerServiceClient) CancelAccountChange(ctx context.Context, in *CancelAccountChangeRequest, opts ...grpc.CallOption) (*AccountChange, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AccountChange)
+	err := c.cc.Invoke(ctx, LedgerService_CancelAccountChange_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *ledgerServiceClient) GetBusinessDay(ctx context.Context, in *GetBusinessDayRequest, opts ...grpc.CallOption) (*BusinessDay, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BusinessDay)
+	err := c.cc.Invoke(ctx, LedgerService_GetBusinessDay_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *ledgerServiceClient) CloseBusinessDay(ctx context.Context, in *CloseBusinessDayRequest, opts ...grpc.CallOption) (*BusinessDay, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(BusinessDay)
+	err := c.cc.Invoke(ctx, LedgerService_CloseBusinessDay_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *ledgerServiceClient) ListAccounts(ctx context.Context, in *ListAccountsRequest, opts ...grpc.CallOption) (*ListAccountsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAccountsResponse)
+	err := c.cc.Invoke(ctx, LedgerService_ListAccounts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // LedgerServiceServer is the server API for LedgerService service.
 // All implementations must embed UnimplementedLedgerServiceServer
 // for forward compatibility.
@@ -222,6 +281,21 @@ type LedgerServiceServer interface {
 	// ApproveAccountChange applies a waiting change. The approver must be a
 	// different person from the requester, and not a system actor.
 	ApproveAccountChange(context.Context, *ApproveAccountChangeRequest) (*AccountChange, error)
+	// CancelAccountChange withdraws a change that is waiting for approval, so
+	// it can never be approved. Only the service that requested it may cancel
+	// it. Cancelling a cancelled change returns it as it is.
+	CancelAccountChange(context.Context, *CancelAccountChangeRequest) (*AccountChange, error)
+	// GetBusinessDay returns the open business day, or a given date. Read-only.
+	GetBusinessDay(context.Context, *GetBusinessDayRequest) (*BusinessDay, error)
+	// CloseBusinessDay closes business_date if it is the open day, seals it and
+	// opens the next. Idempotent: if business_date is already closed, returns
+	// it as it is. It never closes any other day: FAILED_PRECONDITION
+	// (DAY_NOT_OPEN) if the open day is earlier, INVALID_ARGUMENT for a date
+	// after today in Asia/Dubai.
+	CloseBusinessDay(context.Context, *CloseBusinessDayRequest) (*BusinessDay, error)
+	// ListAccounts lists accounts by id, one page at a time: ids, codes,
+	// class, currency and status only, never balances.
+	ListAccounts(context.Context, *ListAccountsRequest) (*ListAccountsResponse, error)
 	mustEmbedUnimplementedLedgerServiceServer()
 }
 
@@ -261,6 +335,18 @@ func (UnimplementedLedgerServiceServer) RequestAccountChange(context.Context, *R
 }
 func (UnimplementedLedgerServiceServer) ApproveAccountChange(context.Context, *ApproveAccountChangeRequest) (*AccountChange, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApproveAccountChange not implemented")
+}
+func (UnimplementedLedgerServiceServer) CancelAccountChange(context.Context, *CancelAccountChangeRequest) (*AccountChange, error) {
+	return nil, status.Error(codes.Unimplemented, "method CancelAccountChange not implemented")
+}
+func (UnimplementedLedgerServiceServer) GetBusinessDay(context.Context, *GetBusinessDayRequest) (*BusinessDay, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetBusinessDay not implemented")
+}
+func (UnimplementedLedgerServiceServer) CloseBusinessDay(context.Context, *CloseBusinessDayRequest) (*BusinessDay, error) {
+	return nil, status.Error(codes.Unimplemented, "method CloseBusinessDay not implemented")
+}
+func (UnimplementedLedgerServiceServer) ListAccounts(context.Context, *ListAccountsRequest) (*ListAccountsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAccounts not implemented")
 }
 func (UnimplementedLedgerServiceServer) mustEmbedUnimplementedLedgerServiceServer() {}
 func (UnimplementedLedgerServiceServer) testEmbeddedByValue()                       {}
@@ -463,6 +549,78 @@ func _LedgerService_ApproveAccountChange_Handler(srv interface{}, ctx context.Co
 	return interceptor(ctx, in, info, handler)
 }
 
+func _LedgerService_CancelAccountChange_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CancelAccountChangeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LedgerServiceServer).CancelAccountChange(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LedgerService_CancelAccountChange_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LedgerServiceServer).CancelAccountChange(ctx, req.(*CancelAccountChangeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LedgerService_GetBusinessDay_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetBusinessDayRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LedgerServiceServer).GetBusinessDay(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LedgerService_GetBusinessDay_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LedgerServiceServer).GetBusinessDay(ctx, req.(*GetBusinessDayRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LedgerService_CloseBusinessDay_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CloseBusinessDayRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LedgerServiceServer).CloseBusinessDay(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LedgerService_CloseBusinessDay_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LedgerServiceServer).CloseBusinessDay(ctx, req.(*CloseBusinessDayRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _LedgerService_ListAccounts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAccountsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(LedgerServiceServer).ListAccounts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: LedgerService_ListAccounts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(LedgerServiceServer).ListAccounts(ctx, req.(*ListAccountsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // LedgerService_ServiceDesc is the grpc.ServiceDesc for LedgerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -509,6 +667,22 @@ var LedgerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ApproveAccountChange",
 			Handler:    _LedgerService_ApproveAccountChange_Handler,
+		},
+		{
+			MethodName: "CancelAccountChange",
+			Handler:    _LedgerService_CancelAccountChange_Handler,
+		},
+		{
+			MethodName: "GetBusinessDay",
+			Handler:    _LedgerService_GetBusinessDay_Handler,
+		},
+		{
+			MethodName: "CloseBusinessDay",
+			Handler:    _LedgerService_CloseBusinessDay_Handler,
+		},
+		{
+			MethodName: "ListAccounts",
+			Handler:    _LedgerService_ListAccounts_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
