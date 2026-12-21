@@ -74,9 +74,11 @@ func (s *Service) RecoverStale(ctx context.Context) (int, error) {
 			continue
 		}
 		if p.Kind == store.KindInternal {
-			_, err = s.settle(ctx, id, ref, p)
+			// Recovery has no request, so no step-up answer: a payment it
+			// decides is decided as if none was sent (it can only refuse more).
+			_, err = s.settle(ctx, id, ref, p, nil)
 		} else {
-			_, err = s.runOutbound(ctx, id, ref, p)
+			_, err = s.runOutbound(ctx, id, ref, p, nil)
 		}
 		if err != nil && !isRefusal(err) {
 			s.log.WarnContext(ctx, "recovery: payment not finished", "payment_id", p.ID.String(), "kind", string(p.Kind),

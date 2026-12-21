@@ -54,6 +54,19 @@
 //	                     are stored, not credited. The list is read once at start.
 //	PAYEE_COOLING_OFF    how long after it was added a payee can first be paid, default 1h
 //
+// Fraud rules (internal/fraud, docs/design/fraud-rules.md). They always run;
+// the thresholds are fraud.DefaultConfig() except:
+//
+//	FRAUD_NEW_PAYEE_CAP  most a customer may pay, in minor units, to payees younger
+//	                     than a day, together, default 1000000 (10,000 AED)
+//	FRAUD_STEP_UP_TTL    how long after a step-up refusal its confirmation is
+//	                     accepted, default 10m
+//	FRAUD_MOCK_STEP_UP   "true" wires the mocked step-up (fraud.MockStepUp): the
+//	                     answer to every challenge is FRAUD_MOCK_STEP_UP_CODE.
+//	                     Local runs only; default false, and then step-up refusals
+//	                     cannot be passed.
+//	FRAUD_MOCK_STEP_UP_CODE  4 to 12 digits, required with FRAUD_MOCK_STEP_UP
+//
 // Inbound pacs.008 are recorded, then credited only once the customers
 // service offers an IBAN lookup (docs/design/payments.md, "Needed from
 // customers"); until then this command has no account resolver and leaves
@@ -65,18 +78,21 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
 	"os"
+	"regexp"
 	"strconv"
 	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/credentials"
 
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/fraud"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/railclient"
@@ -116,7 +132,18 @@ type paymentsConfig struct {
 
 	ScreeningUNList string
 	PayeeCoolingOff time.Duration
+
+	Fraud fraudConfig
 }
+
+type fraudConfig struct {
+	Rules     fraud.Config
+	StepUpTTL time.Duration
+	// MockStepUpCode is set only when FRAUD_MOCK_STEP_UP is true.
+	MockStepUpCode string
+}
+
+var stepUpCode = regexp.MustCompile(`^[0-9]{4,12}$`)
 
 type railConfig struct {
 	URL           string
@@ -163,6 +190,22 @@ func loadPaymentsConfig(lookup func(string) (string, bool), readFile func(string
 	c.RecoveryEvery = duration("RECOVERY_INTERVAL", "30s", time.Second)
 	c.ScreeningUNList = l.Optional("SCREENING_UN_LIST", "")
 	c.PayeeCoolingOff = duration("PAYEE_COOLING_OFF", "1h", 0)
+	c.Fraud.Rules = fraud.DefaultConfig()
+	if v, err := strconv.ParseInt(l.Optional("FRAUD_NEW_PAYEE_CAP", "1000000"), 10, 64); err != nil || v <= 0 {
+		problems = append(problems, errors.New("FRAUD_NEW_PAYEE_CAP (want a positive amount in minor units)"))
+	} else {
+		c.Fraud.Rules.NewPayeeCap.Cap = v
+	}
+	if err := c.Fraud.Rules.Validate(); err != nil {
+		problems = append(problems, fmt.Errorf("fraud rules: %w", err))
+	}
+	c.Fraud.StepUpTTL = duration("FRAUD_STEP_UP_TTL", "10m", time.Second)
+	if boolean("FRAUD_MOCK_STEP_UP") {
+		c.Fraud.MockStepUpCode = l.Optional("FRAUD_MOCK_STEP_UP_CODE", "")
+		if !stepUpCode.MatchString(c.Fraud.MockStepUpCode) {
+			problems = append(problems, errors.New("FRAUD_MOCK_STEP_UP_CODE (want 4 to 12 digits with FRAUD_MOCK_STEP_UP)"))
+		}
+	}
 	if c.Rail.URL = l.Optional("RAIL_URL", ""); c.Rail.URL != "" {
 		c.Rail.ServerName = l.Optional("RAIL_SERVER_NAME", "simulators")
 		c.Rail.PeerName = l.Optional("RAIL_PEER_NAME", "simulators")
@@ -260,7 +303,16 @@ func run(ctx context.Context) error {
 		return err
 	}
 	deps := service.Deps{Store: st, Ledger: ledger, Customers: customers, Identity: identity,
-		Logger: log, Lease: pc.Lease, CallTimeout: pc.CallTimeout, PayeeCoolingOff: pc.PayeeCoolingOff}
+		Logger: log, Lease: pc.Lease, CallTimeout: pc.CallTimeout, PayeeCoolingOff: pc.PayeeCoolingOff,
+		StepUpTTL: pc.Fraud.StepUpTTL}
+	if deps.Fraud, deps.StepUp, err = fraudDeps(pc.Fraud, st); err != nil {
+		pool.Close()
+		return err
+	}
+	if deps.StepUp != nil {
+		log.Warn("FRAUD_MOCK_STEP_UP is set: step-up is mocked with a fixed code; never in production")
+	}
+	log.Info("fraud rules loaded", "config_version", pc.Fraud.Rules.Version())
 	if pc.ScreeningUNList != "" {
 		list, err := sanctions.LoadUNFile(pc.ScreeningUNList, screening.DefaultConfig(), screening.DefaultLimits())
 		if err != nil {
@@ -355,6 +407,23 @@ func run(ctx context.Context) error {
 // mutual TLS with the payments certificate: the client verifies the rail's
 // certificate (RAIL_SERVER_NAME), the callback requires a client
 // certificate and the handler accepts only RAIL_PEER_NAME.
+// fraudDeps builds the fraud engine over payments' own history and, when
+// asked, the mocked step-up with a key drawn for this process.
+func fraudDeps(fc fraudConfig, st service.Store) (fraud.Decider, fraud.StepUpVerifier, error) {
+	eng, err := fraud.New(fc.Rules, service.NewFraudHistory(st, fc.Rules.MaxHistory))
+	if err != nil {
+		return nil, nil, err
+	}
+	if fc.MockStepUpCode == "" {
+		return eng, nil, nil
+	}
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, nil, err
+	}
+	return eng, fraud.MockStepUp{Key: key, Code: fc.MockStepUpCode}, nil
+}
+
 func railTransport(rc railConfig) (*railclient.Client, *http.Server, error) {
 	ctls, err := mtls.ClientConfig(rc.TLS, rc.ServerName)
 	if err != nil {

@@ -31,6 +31,7 @@ func TestApprovals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		allow(t, st, p.ID)
 		return p
 	}
 	limits := store.Limits{Single: 700, Daily: 1000, Monthly: 1500}

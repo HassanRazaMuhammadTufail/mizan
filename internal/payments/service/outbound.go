@@ -84,6 +84,7 @@ type outboundIn struct {
 	customerID, debtor, payee uuid.UUID
 	amount                    int64
 	currency, reference       string
+	stepUp                    *stepUpIn
 }
 
 func validateOutbound(req *paymentsv1.CreateOutboundPaymentRequest) (outboundIn, error) {
@@ -115,7 +116,8 @@ func validateOutbound(req *paymentsv1.CreateOutboundPaymentRequest) (outboundIn,
 		strings.IndexFunc(in.reference, unicode.IsControl) >= 0 || strings.TrimSpace(in.reference) != in.reference) {
 		return in, invalid("reference", "must be at most 140 characters with no control characters or surrounding spaces")
 	}
-	return in, nil
+	in.stepUp, err = validateStepUp(req.GetStepUp())
+	return in, err
 }
 
 func outboundHash(req *paymentsv1.CreateOutboundPaymentRequest) ([]byte, error) {
@@ -184,10 +186,10 @@ func (s *Service) CreateOutboundPayment(ctx context.Context, req *paymentsv1.Cre
 	case store.Replay:
 		return s.replayOutbound(ctx, b.Key)
 	case store.InProgress:
-		return s.takeOverOutbound(ctx, who, claim)
+		return s.takeOverOutbound(ctx, who, claim, in.stepUp)
 	}
 	s.log.InfoContext(ctx, "outbound payment accepted", "payment_id", pid.String(), "uetr", uetr, "caller", who.Service)
-	return s.runOutbound(ctx, who.Identity, ref, b.Payment)
+	return s.runOutbound(ctx, who.Identity, ref, b.Payment, in.stepUp)
 }
 
 func errPayeeNotFound() error {
@@ -195,7 +197,7 @@ func errPayeeNotFound() error {
 }
 
 // takeOverOutbound is takeOver for CreateOutboundPayment.
-func (s *Service) takeOverOutbound(ctx context.Context, who Caller, claim store.Claim) (*paymentsv1.CreateOutboundPaymentResponse, error) {
+func (s *Service) takeOverOutbound(ctx context.Context, who Caller, claim store.Claim, su *stepUpIn) (*paymentsv1.CreateOutboundPaymentResponse, error) {
 	k, err := s.store.Reclaim(ctx, who.Identity, claim.KeyRef, s.staleBefore())
 	if errors.Is(err, store.ErrIdempotencyKeyNotInProgress) {
 		b, berr := s.store.Begin(ctx, who.Identity, claim, nil)
@@ -218,7 +220,7 @@ func (s *Service) takeOverOutbound(ctx context.Context, who Caller, claim store.
 		return nil, s.internal(ctx, "read reclaimed payment", err)
 	}
 	s.log.InfoContext(ctx, "outbound payment taken over", "payment_id", p.ID.String(), "state", string(p.State), "caller", who.Service)
-	return s.runOutbound(ctx, who.Identity, claim.KeyRef, p)
+	return s.runOutbound(ctx, who.Identity, claim.KeyRef, p, su)
 }
 
 func errKeyInProgress() error {
@@ -241,12 +243,12 @@ func (s *Service) replayOutbound(ctx context.Context, k store.IdempotencyKey) (*
 // remains is the rail's to decide. A refusal before the hold rejects the
 // payment and fails the key; a dependency that does not answer leaves both
 // for a retry or recovery.
-func (s *Service) runOutbound(ctx context.Context, id db.Identity, ref store.KeyRef, p store.Payment) (*paymentsv1.CreateOutboundPaymentResponse, error) {
+func (s *Service) runOutbound(ctx context.Context, id db.Identity, ref store.KeyRef, p store.Payment, su *stepUpIn) (*paymentsv1.CreateOutboundPaymentResponse, error) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.callTimeout)
 	defer cancel()
 	var err error
 	if p.State == store.StateCreated {
-		if p, err = s.holdOutbound(ctx, id, ref, p); err != nil {
+		if p, err = s.holdOutbound(ctx, id, ref, p, su); err != nil {
 			return nil, err
 		}
 	}
@@ -270,9 +272,9 @@ func (s *Service) runOutbound(ctx context.Context, id db.Identity, ref store.Key
 // holdOutbound decides a created outbound payment if it has no approval,
 // places the hold, and records it: created -> held. A refusal rejects the
 // payment (nothing held, nothing sent).
-func (s *Service) holdOutbound(ctx context.Context, id db.Identity, ref store.KeyRef, p store.Payment) (store.Payment, error) {
+func (s *Service) holdOutbound(ctx context.Context, id db.Identity, ref store.KeyRef, p store.Payment, su *stepUpIn) (store.Payment, error) {
 	if _, err := s.store.GetApproval(ctx, id, p.ID); errors.Is(err, store.ErrNotFound) {
-		r, err := s.decideOutbound(ctx, id, p)
+		r, err := s.decideOutbound(ctx, id, p, su)
 		if err != nil {
 			return p, err
 		}
@@ -316,8 +318,8 @@ func (s *Service) holdOutbound(ctx context.Context, id db.Identity, ref store.Ke
 }
 
 // decideOutbound runs the internal transfer's debtor checks, checks the
-// payee, and records the approval within the limits.
-func (s *Service) decideOutbound(ctx context.Context, id db.Identity, p store.Payment) (*refusal, error) {
+// payee, runs the fraud rules and records the approval within the limits.
+func (s *Service) decideOutbound(ctx context.Context, id db.Identity, p store.Payment, su *stepUpIn) (*refusal, error) {
 	customerID := uuid.UUID(p.CustomerID.Bytes)
 	kyc, err := s.customers.KycStatus(ctx, id.Actor, customerID)
 	if err != nil {
@@ -347,7 +349,7 @@ func (s *Service) decideOutbound(ctx context.Context, id db.Identity, p store.Pa
 			api: paymentsv1.ErrorReason_ERROR_REASON_PAYEE_COOLING_OFF, msg: "the payee was added too recently to be paid",
 			md: map[string]string{"available_at": at.UTC().Format(time.RFC3339)}}, nil
 	}
-	return s.approve(ctx, id, p)
+	return s.approve(ctx, id, p, &payee, su)
 }
 
 func payeeNotScreened(status string) refusal {

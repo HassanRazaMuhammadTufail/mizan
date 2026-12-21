@@ -29,6 +29,7 @@ import (
 	custledger "github.com/HassanRazaMuhammadTufail/mizan/internal/customers/ledgerclient"
 	customerssvc "github.com/HassanRazaMuhammadTufail/mizan/internal/customers/service"
 	customersstore "github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/fraud"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/ledgertest"
 	ledgersvc "github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/service"
 	ledgerstore "github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/store"
@@ -100,6 +101,49 @@ type env struct {
 	// Inbound: make the account lookup, or the rail's pacs.004 endpoint,
 	// unreachable while set.
 	lookupDown, returnsDown atomic.Bool
+	// fraud is the service's fraud decider: the default rules unless a
+	// test switches them (useFraud).
+	fraud *switchDecider
+}
+
+// switchDecider is the fraud.Decider the test services use: def, or the
+// decider a test switched to for its duration.
+type switchDecider struct {
+	def fraud.Decider
+	cur atomic.Pointer[fraud.Decider]
+}
+
+func (s *switchDecider) Decide(ctx context.Context, p fraud.PaymentContext) (fraud.Decision, error) {
+	if d := s.cur.Load(); d != nil {
+		return (*d).Decide(ctx, p)
+	}
+	return s.def.Decide(ctx, p)
+}
+
+// fraudEngine is the fraud engine with cfg over the payments database.
+func (e *env) fraudEngine(t *testing.T, cfg fraud.Config) fraud.Decider {
+	t.Helper()
+	eng, err := fraud.New(cfg, NewFraudHistory(e.store, cfg.MaxHistory))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return eng
+}
+
+// useFraud switches the service to d until the test ends.
+func (e *env) useFraud(t *testing.T, d fraud.Decider) {
+	t.Helper()
+	e.fraud.cur.Store(&d)
+	t.Cleanup(func() { e.fraud.cur.Store(nil) })
+}
+
+// useFraudRules switches the service to the default rules changed by edit
+// until the test ends.
+func (e *env) useFraudRules(t *testing.T, edit func(*fraud.Config)) {
+	t.Helper()
+	cfg := fraud.DefaultConfig()
+	edit(&cfg)
+	e.useFraud(t, e.fraudEngine(t, cfg))
 }
 
 func (e *env) crashPoint(point string) bool {
@@ -208,8 +252,13 @@ func newEnv(t *testing.T, opts ...func(*env, *Deps)) *env {
 	log := logging.New(e.logs, "payments", slog.LevelDebug)
 	// Generous timeouts: the three databases share a loaded test machine,
 	// and a timed-out attempt would be a different test.
+	// The fraud rules as deployed (fraud.DefaultConfig over payments' own
+	// history), behind a switch a test can turn to other rules.
+	e.fraud = &switchDecider{}
+	e.fraud.def = e.fraudEngine(t, fraud.DefaultConfig())
 	deps := Deps{Store: pst, Ledger: e.crash, Customers: pc, Identity: MetadataIdentity{}, Logger: log,
-		Lease: testLease, CallTimeout: time.Minute}
+		Lease: testLease, CallTimeout: time.Minute, Fraud: e.fraud,
+		StepUp: fraud.MockStepUp{Key: []byte("payments-test-step-up-key"), Code: testStepUpCode}}
 	for _, o := range opts {
 		o(e, &deps)
 	}

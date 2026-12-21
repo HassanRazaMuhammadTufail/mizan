@@ -50,6 +50,7 @@ type transferIn struct {
 	customerID, debtor, creditor uuid.UUID
 	amount                       int64
 	currency, reference          string
+	stepUp                       *stepUpIn
 }
 
 // bicPattern is a BIC8 or BIC11.
@@ -108,7 +109,8 @@ func validateTransfer(req *paymentsv1.CreateInternalTransferRequest) (transferIn
 		strings.IndexFunc(in.reference, unicode.IsControl) >= 0) {
 		return in, invalid("reference", "must be at most 140 characters with no control characters")
 	}
-	return in, nil
+	in.stepUp, err = validateStepUp(req.GetStepUp())
+	return in, err
 }
 
 func parseID(field, s string) (uuid.UUID, error) {
@@ -173,10 +175,10 @@ func (s *Service) CreateInternalTransfer(ctx context.Context, req *paymentsv1.Cr
 	case store.Replay:
 		return s.replay(ctx, b.Key)
 	case store.InProgress:
-		return s.takeOver(ctx, who, ref, hash)
+		return s.takeOver(ctx, who, ref, hash, in.stepUp)
 	}
 	s.log.InfoContext(ctx, "transfer accepted", "payment_id", pid.String(), "caller", who.Service)
-	return s.settle(ctx, who.Identity, ref, b.Payment)
+	return s.settle(ctx, who.Identity, ref, b.Payment, in.stepUp)
 }
 
 func (s *Service) beginError(ctx context.Context, err error) error {
@@ -196,7 +198,7 @@ func (s *Service) beginError(ctx context.Context, err error) error {
 // holding it is older than the lease (it crashed, or gave up waiting for
 // another service), this call takes the key over and finishes the payment;
 // otherwise the client is told to come back.
-func (s *Service) takeOver(ctx context.Context, who Caller, ref store.KeyRef, hash []byte) (*paymentsv1.CreateInternalTransferResponse, error) {
+func (s *Service) takeOver(ctx context.Context, who Caller, ref store.KeyRef, hash []byte, su *stepUpIn) (*paymentsv1.CreateInternalTransferResponse, error) {
 	k, err := s.store.Reclaim(ctx, who.Identity, ref, s.staleBefore())
 	if errors.Is(err, store.ErrIdempotencyKeyNotInProgress) {
 		// Still fresh, or it has just become final: look again.
@@ -220,7 +222,7 @@ func (s *Service) takeOver(ctx context.Context, who Caller, ref store.KeyRef, ha
 		return nil, s.internal(ctx, "read reclaimed payment", err)
 	}
 	s.log.InfoContext(ctx, "transfer taken over", "payment_id", p.ID.String(), "caller", who.Service)
-	return s.settle(ctx, who.Identity, ref, p)
+	return s.settle(ctx, who.Identity, ref, p, su)
 }
 
 // replay returns the answer stored on a final key: the response, marked
@@ -266,8 +268,9 @@ type refusal struct {
 // settle finishes a created internal payment whose key this call holds:
 //
 //  1. If the payment has no approval yet, decide: KYC, customer status,
-//     accounts, then the limits, which the database checks while it records
-//     the approval. A refusal rejects the payment and fails the key. Nothing
+//     accounts, the fraud rules (with su, the request's step-up answer, if
+//     any; nil from recovery), then the limits, which the database checks
+//     while it records the approval. A refusal rejects the payment and fails the key. Nothing
 //     has reached the ledger, so deciding again after a crash is safe.
 //  2. Post to the ledger with the payment's derived key. A payment with an
 //     approval is never decided again: it is posted, and a retry after a
@@ -278,7 +281,7 @@ type refusal struct {
 // A dependency that does not answer leaves the key in progress and the
 // payment created; the client's retry after the lease, or RecoverStale,
 // continues from the last committed step.
-func (s *Service) settle(ctx context.Context, id db.Identity, ref store.KeyRef, p store.Payment) (*paymentsv1.CreateInternalTransferResponse, error) {
+func (s *Service) settle(ctx context.Context, id db.Identity, ref store.KeyRef, p store.Payment, su *stepUpIn) (*paymentsv1.CreateInternalTransferResponse, error) {
 	if p.State != store.StateCreated {
 		// The key is in progress but the payment is final: they are always
 		// finished together, so this is a bug.
@@ -288,7 +291,7 @@ func (s *Service) settle(ctx context.Context, id db.Identity, ref store.KeyRef, 
 	defer cancel()
 
 	if _, err := s.store.GetApproval(ctx, id, p.ID); errors.Is(err, store.ErrNotFound) {
-		ref2, err := s.decide(ctx, id, p)
+		ref2, err := s.decide(ctx, id, p, su)
 		if err != nil {
 			return nil, err
 		}
@@ -348,10 +351,10 @@ func (s *Service) finishError(ctx context.Context, id db.Identity, p store.Payme
 	return nil, s.internal(ctx, "record final state", err)
 }
 
-// decide checks the debtor and the accounts and records the approval. It
-// returns a refusal, or an error if a dependency failed (the payment stays
-// created and undecided).
-func (s *Service) decide(ctx context.Context, id db.Identity, p store.Payment) (*refusal, error) {
+// decide checks the debtor and the accounts, runs the fraud rules and
+// records the approval. It returns a refusal, or an error if a dependency
+// failed (the payment stays created and undecided).
+func (s *Service) decide(ctx context.Context, id db.Identity, p store.Payment, su *stepUpIn) (*refusal, error) {
 	customerID := uuid.UUID(p.CustomerID.Bytes)
 	kyc, err := s.customers.KycStatus(ctx, id.Actor, customerID)
 	if err != nil {
@@ -372,12 +375,14 @@ func (s *Service) decide(ctx context.Context, id db.Identity, p store.Payment) (
 		return r, nil
 	}
 
-	return s.approve(ctx, id, p)
+	return s.approve(ctx, id, p, nil, su)
 }
 
-// approve reads the debtor's limits and records the approval, which the
-// database grants only within them.
-func (s *Service) approve(ctx context.Context, id db.Identity, p store.Payment) (*refusal, error) {
+// approve reads the debtor's limits, runs the fraud rules (fraudCheck) and
+// records the approval, which the database grants only within the limits
+// and only after an 'allow'. payee is an outbound payment's payee, nil for
+// an internal transfer.
+func (s *Service) approve(ctx context.Context, id db.Identity, p store.Payment, payee *store.Payee, su *stepUpIn) (*refusal, error) {
 	lim, err := s.customers.Limits(ctx, id.Actor, uuid.UUID(p.CustomerID.Bytes))
 	if err != nil {
 		return s.customersError(ctx, p, err)
@@ -388,21 +393,35 @@ func (s *Service) approve(ctx context.Context, id db.Identity, p store.Payment) 
 			api: paymentsv1.ErrorReason_ERROR_REASON_LIMIT_EXCEEDED, msg: "no limits are configured in this currency",
 			md: map[string]string{"limit": "not_configured"}}, nil
 	}
+	// The single limit needs no history, so it is told before the fraud
+	// rules run; the database checks it again with the others.
+	if p.AmountMinor > limits.Single {
+		return limitRefusal("single_payment"), nil
+	}
+	if r, err := s.fraudCheck(ctx, id, p, limits.Single, payee, su); r != nil || err != nil {
+		return r, err
+	}
 	_, err = s.store.Approve(ctx, id, p.ID, limits)
 	for _, l := range []struct {
 		err  error
 		name string
 	}{{store.ErrSingleLimit, "single_payment"}, {store.ErrDailyLimit, "daily_outflow"}, {store.ErrMonthlyLimit, "monthly_outflow"}} {
 		if errors.Is(err, l.err) {
-			return &refusal{reason: "limit_exceeded_" + strings.TrimSuffix(l.name, "_payment"), code: codes.FailedPrecondition,
-				api: paymentsv1.ErrorReason_ERROR_REASON_LIMIT_EXCEEDED, msg: "the payment exceeds the " +
-					strings.ReplaceAll(l.name, "_", " ") + " limit", md: map[string]string{"limit": l.name}}, nil
+			return limitRefusal(l.name), nil
 		}
 	}
 	if err != nil {
 		return nil, s.internal(ctx, "approve", err)
 	}
 	return nil, nil
+}
+
+// limitRefusal refuses a payment past the named limit (single_payment,
+// daily_outflow, monthly_outflow).
+func limitRefusal(name string) *refusal {
+	return &refusal{reason: "limit_exceeded_" + strings.TrimSuffix(name, "_payment"), code: codes.FailedPrecondition,
+		api: paymentsv1.ErrorReason_ERROR_REASON_LIMIT_EXCEEDED, msg: "the payment exceeds the " +
+			strings.ReplaceAll(name, "_", " ") + " limit", md: map[string]string{"limit": name}}
 }
 
 func (s *Service) customersError(ctx context.Context, p store.Payment, err error) (*refusal, error) {

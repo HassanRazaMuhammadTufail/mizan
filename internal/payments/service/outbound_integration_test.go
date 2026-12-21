@@ -20,6 +20,7 @@ import (
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/fraud"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
@@ -838,6 +839,11 @@ func TestOutboundPayments(t *testing.T) {
 	})
 
 	t.Run("limits apply to outbound payments, and count them", func(t *testing.T) {
+		// 50,000 AED payments to a payee added a moment ago: the fraud
+		// rules for new payees are not what this test is about.
+		e.useFraudRules(t, func(c *fraud.Config) {
+			c.NewPayeeCap.Enabled, c.NewPayeeAmount.Enabled, c.CoolingOffFirst.Enabled = false, false, false
+		})
 		cid, acct, payee := payer(t, 200_000_00)
 		_, err := e.client.CreateOutboundPayment(asCustomer(cid), outReq("out-lim-0", cid, acct, payee, 50_000_01))
 		wantReason(t, err, codes.FailedPrecondition, paymentsv1.ErrorReason_ERROR_REASON_LIMIT_EXCEEDED)

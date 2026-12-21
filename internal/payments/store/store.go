@@ -138,6 +138,8 @@ func mapErr(err error) error {
 			return ErrDuplicatePayee
 		case "payment_approvals_pkey":
 			return ErrAlreadyApproved
+		case "fraud_decisions_step_up_payment_id_key":
+			return ErrStepUpSpent
 		}
 	case "23514", "23503", "23502":
 		// The constraint name says which rule; it never carries row data.
@@ -162,6 +164,8 @@ func mapErr(err error) error {
 		return ErrApprovalNotAllowed
 	case "MP013":
 		return ErrInboundRule
+	case "MP014":
+		return ErrFraudRule
 	}
 	return err
 }

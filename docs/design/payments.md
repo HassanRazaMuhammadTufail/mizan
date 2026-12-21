@@ -1,6 +1,6 @@
 # Payments service: schema, idempotency and state machine
 
-**Status:** proposed, for review at the phase 3 gate · tasks P3.1 (#25), P3.4 (#28), P3.5 (#29)
+**Status:** proposed, for review at the phase 3 gate · tasks P3.1 (#25), P3.4 (#28), P3.5 (#29), P3.8 wiring (#32)
 
 This note covers the first payments migration
 (`migrations/payments/00001_payments_schema.sql`), its bootstrap
@@ -25,7 +25,8 @@ transfers (P3.4), the outbound saga (P3.5), inbound payments and returns
 | `payment_transitions` | Allowed state changes per kind | Seeded; the app reads it, a trigger enforces it |
 | `payment_events` | History: one row per payment created and per change of state or rail status | Written only by a trigger; append-only even for the owner |
 | `payees` | A customer's saved beneficiaries at other banks | IBAN, name, BIC immutable; soft delete; screening; `created_at` set by the database |
-| `payment_approvals` | One row per payment that passed the debtor's limits (00002, P3.4) | Written before the ledger call; limits checked by the insert trigger under a per-customer lock; append-only |
+| `payment_approvals` | One row per payment that passed the debtor's limits (00002, P3.4) | Written before the ledger call; limits checked by the insert trigger under a per-customer lock; append-only; from 00005 only after a fraud `allow` |
+| `fraud_decisions` | One row per internal or outbound payment the fraud rules decided (00005, P3.8) | Outcome, reason codes, numbers-only reasons, config fingerprint, the step-up it spent; first decision wins; append-only |
 | `audit_log` | Hash-chained audit log | `audit.SQL("payments")`, pasted; `TestMigrationAuditBlockIsCurrent` keeps it equal to the package's output |
 
 Money is `bigint` minor units with an ISO 4217 currency, as in the ledger.
@@ -157,7 +158,8 @@ key, then moves to `settled`.
   old. `created_at` is set by the database and cannot be inserted or updated by
   the app, and deleting and re-adding a payee makes a new row, so the window
   cannot be reset or backdated. The velocity rule counts a customer's payments
-  over `payments_customer_recent`.
+  over `payments_customer_recent`. Built as described in "Fraud rules (P3.8)"
+  below (migration 00005).
 - **P3.9 reconciliation.** Joins camt.053 entries to `payments.uetr`, amount
   and currency; breaks are settled payments missing from the statement,
   statement entries with no payment, and amount mismatches. Its own statement
@@ -812,6 +814,151 @@ non-UAE, Mizan IBAN, empty name, bad BIC, no letters); another customer's
 payees invisible, staff list but cannot add or delete; delete idempotent
 and not payable; no names or IBANs in the logs.
 
+## Fraud rules (P3.8)
+
+`internal/fraud` (docs/design/fraud-rules.md) decides every internal
+transfer and outbound payment before money moves. This section is how
+payments calls it (issue #32); the rules themselves are in that note.
+
+### Where
+
+In the decision step (`approve`, `fraud.go`), which runs only while the
+payment has no approval: after KYC, customer status, accounts, the payee's
+screening and cooling-off (outbound), and the customer's limits being read;
+before the approval insert, so before any ledger posting or hold. The single
+limit is told before the rules run (it needs no history; the database
+checks it again with the daily and monthly limits on the insert). A retry or
+recovery that reaches the decision step again reads the recorded decision
+instead of deciding again.
+
+### What the rules see
+
+| `PaymentContext` | From |
+|---|---|
+| `PaymentID`, `CustomerID`, kind, amount, currency | the payment row |
+| `At` | the payment's `created_at` (the database's), so a retry decides at the same time |
+| `Channel` | `app` when the caller is `api`, else `api` (no rule reads it yet) |
+| `CustomerSince` | the debtor ledger account's `created_at` (opened at KYC verification): the tenure the dormancy rule needs |
+| `BalanceMinor` | the debtor account's available balance (ledger `GetAccount`, one extra read per payment) |
+| `SingleLimitMinor` | the single-payment limit from `GetCustomerLimits`, already read |
+| `Payee` (outbound) | the payee row: id, `created_at`, `created_at + PAYEE_COOLING_OFF`, and first use = no other payment to it that is not `rejected` or `voided` |
+| `KYCTier`, `Session` | not set: no rule reads the tier, and the api gateway forwards no device or location yet, so `new_device` and `geo_jump` never fire |
+| `StepUpPassed` | true only with a verified step-up (below) |
+
+History (`FraudHistory`) reads payments' own tables on
+`payments_customer_recent`: the customer's payments created in the window
+before `At`, not `rejected` or `voided` (internal and outbound as money out,
+with the payee's `created_at`; inbound and returns credited to them as money
+in), capped at `MaxHistory + 1` rows so an overflow is an error. Internal
+transfers the customer *received* name no customer on the row and are not
+counted; the last-activity read for dormancy therefore misses a customer
+whose only activity is receiving internal transfers, which can only make the
+dormancy rule fire more (review), never less.
+
+### Outcomes
+
+| Decision | Payment | Error | Metadata |
+|---|---|---|---|
+| allow | approval, then post / hold | | |
+| step-up | `rejected` `fraud_step_up_required` | `FAILED_PRECONDITION FRAUD_STEP_UP_REQUIRED` | `payment_id`, `challenge_id` (absent with no verifier) |
+| review | `rejected` `fraud_review` | `FAILED_PRECONDITION FRAUD_REVIEW` | `payment_id` |
+| block | `rejected` `fraud_blocked` | `FAILED_PRECONDITION FRAUD_BLOCKED` | `payment_id` (the rule is not told) |
+| step-up answer that does not fit | `rejected` `fraud_step_up_invalid` | `FAILED_PRECONDITION FRAUD_STEP_UP_INVALID` | `payment_id` |
+| rules cannot judge (`ErrInvalidContext`, `ErrHistoryTooLarge`) | `rejected` `fraud_check_failed` | `INTERNAL FRAUD_CHECK_FAILED` | `payment_id` |
+| rules did not answer (history read failed, deadline) | stays `created`, key in progress | `UNAVAILABLE DEPENDENCY_UNAVAILABLE` | |
+
+Refusals follow the cooling-off pattern: the payment is rejected and the key
+failed in one transaction, and the same key replays the same error. The
+decision is recorded before it is acted on, so a crash between the two
+replays the same decision. An unknown recorded outcome is refused as a
+block.
+
+### Step-up (mocked)
+
+1. A step-up decision is recorded and the payment rejected; the refusal
+   carries `challenge_id` = `StepUpVerifier.Challenge(customer, binding)`,
+   where the binding is the refused payment's id, kind, the calling service,
+   the API client and idempotency key it was sent with, the amount and
+   currency, the debtor account and the creditor account or payee.
+2. The client sends the same payment again with a **new** idempotency key
+   (the first key is final) and `step_up {payment_id, challenge_id,
+   response}`.
+3. Payments checks the named payment: same customer, kind, amount, currency,
+   debtor, creditor and payee; `rejected` with `fraud_step_up_required`; at
+   most `FRAUD_STEP_UP_TTL` (10 min) older than the new payment; sent by the
+   same service and API client; and the verifier accepts the response for
+   its binding. Anything else is `FRAUD_STEP_UP_INVALID`.
+4. The rules then decide with `StepUpPassed = true`: step-up reasons are
+   satisfied; review and block (escalated review included) stand.
+5. The decision records `step_up_payment_id`, which is unique: a
+   confirmation is spent once, whatever the outcome, and the database also
+   refuses one that does not name a step-up refusal of the same customer
+   (MP014).
+
+`fraud.MockStepUp` (HMAC of the binding under a per-process key, one fixed
+code) is the verifier when `FRAUD_MOCK_STEP_UP=true`; it must never be set
+in production. Without a verifier step-up refusals carry no challenge and
+cannot be passed. Recovery has no request, so a payment it decides is
+decided without a step-up answer (it can only refuse more); the client's own
+retry with the same key carries the answer.
+
+### Migration 00005
+
+`payments.fraud_decisions`: `payment_id` (primary key: decided once),
+`customer_id` (copied by the trigger), `outcome` (`allow`, `step_up`,
+`review`, `block`), `reason_codes` (`FRAUD_*` only, checked), `reasons`
+(JSON array of rule, code, outcome, satisfied, numbers-only detail),
+`escalated`, `config_version` (hex fingerprint), `step_up_payment_id`
+(unique), `service`, `actor`, `decided_at` (trigger). The insert trigger
+accepts only a created internal or outbound payment and a step-up that
+names a payment of the same customer rejected `fraud_step_up_required`
+(MP014). Append-only (MP004). A second trigger on `payment_approvals` refuses
+an approval without an `allow` decision (MP014), so no code path can post or
+hold money the rules did not allow; it fires after the 00002 trigger, so a
+payment that cannot be approved at all is still MP012. Grants: app SELECT and
+INSERT of the decision columns; reader and auditor SELECT (no personal data
+in it). Store: `RecordFraudDecision` (insert, or read back the first),
+`GetFraudDecision`, `ListFraudActivity`, `LastFraudActivity`,
+`PayeePaidBefore`.
+
+### Configuration (cmd/payments)
+
+The rules always run (`fraud.DefaultConfig()`, validated at start; nil
+`Deps.Fraud` is the same). `FRAUD_NEW_PAYEE_CAP` (minor units, default
+1,000,000 = 10,000 AED), `FRAUD_STEP_UP_TTL` (10m), `FRAUD_MOCK_STEP_UP` and
+`FRAUD_MOCK_STEP_UP_CODE` (4 to 12 digits). The fingerprint is logged at
+start and on every decision.
+
+### Logs and personal data
+
+One line per decision: payment id, outcome, reason codes, escalated, config
+fingerprint, whether a step-up was spent. Never amounts, the detail, other
+ids, the challenge or the response. The step-up response is not stored (only
+inside the request hash).
+
+### Tests
+
+`internal/payments/service/fraud_integration_test.go`, on the real ledger,
+customers and rail as the other payments tests: allow recorded and posted;
+the eighth transfer in an hour reviewed, nothing posted, replayed; velocity
+step-up required (challenge, replay), refused for a wrong code, a wrong
+challenge, another amount, another API client or no such payment, then
+passed once (allow, `step_up_payment_id`, reason satisfied, posted, replayed)
+and refused when reused; a passed step-up that meets a review stays
+reviewed; rules that do not answer leave the key in progress and recovery
+finishes the payment once; rules that cannot judge reject
+`fraud_check_failed` with no decision recorded; outbound: the new-payee cap
+blocks past 10,000 AED across new payees (nothing held or sent, metadata
+`payment_id` only, up to the cap allowed), a large first payment to a payee
+added moments ago escalates to review under the default rules, an outbound
+step-up is bound to its payee, passes, and the payee is then no longer new;
+and logs and recorded decisions searched for names, IBANs, references, the
+step-up code and customer, account and payee ids.
+`internal/payments/store/fraud_integration_test.go` checks the 00005 rules.
+The outbound limits test runs with the new-payee rules off (it pays 50,000
+AED to a payee added a moment ago); every other existing test runs under
+the default rules unchanged.
+
 ## Personal data (ADR-007)
 
 Payments must hold some third-party personal data: a pacs.008 carries the
@@ -864,7 +1011,8 @@ MP002 idempotency key final or set-once; MP003 identity missing; MP004
 `payment_events` (and, from 00002, `payment_approvals`) append-only; MP005 key
 not yet expired; MP006 payee not usable; MP007 return not allowed; MP008
 set-once field; MP009, MP010, MP011 single, daily, monthly limit exceeded;
-MP012 approval not allowed, or an internal payment settled without one.
+MP012 approval not allowed, or an internal payment settled without one;
+MP014 fraud decision not allowed, or an approval without a fraud `allow`.
 
 `payment_approvals` (00002): app SELECT and INSERT of the three limits only
 (customer, currency, amount, day and totals are set by the trigger); reader
@@ -1091,3 +1239,43 @@ and auditor SELECT (no personal data in it).
     with a payment possibly in flight).
 55. **`RAIL_ORIGINATOR_NAME`/`RAIL_ORIGINATOR_IBAN` are removed** rather than
     kept as a fallback, so no deployment can quietly send the bank as debtor.
+
+### Added decisions for review (P3.8 wiring, issue #32)
+
+56. **Review is a refusal**, as the fraud note's decision 2 said: the
+    payment is rejected `fraud_review` and the customer pays again once
+    cleared. There is no `under_review` state, analyst RPC or release yet;
+    the decision row is the case record.
+57. **A payment is decided once.** The first recorded decision is read back
+    by any retry or recovery, like an approval, so a decision cannot flip
+    because history changed between a crash and its retry.
+58. **No approval without an `allow`, in the database** (MP014), mirroring
+    00002 and 00003: the rules cannot be skipped by a code path.
+59. **Errors split by cause, never allow.** History or deadline failures are
+    `UNAVAILABLE` and leave the payment for a retry or recovery (like any
+    dependency); a context the rules refuse or a history over `MaxHistory`
+    rejects `fraud_check_failed` (`INTERNAL`), since a retry would fail the
+    same way.
+60. **Step-up is a second request, not a resumed one.** The refused key is
+    final (decision 3), so the answer travels with a new key and names the
+    refused payment. The challenge is bound to that payment, its API client
+    and key, amount, currency, debtor and creditor or payee; the answer is
+    accepted within 10 minutes, from the same client, once (unique column).
+    Alternative: a `step_up_pending` state that keeps the key open, which
+    needs a state-machine change.
+61. **An invalid step-up answer is a refusal of its own**
+    (`FRAUD_STEP_UP_INVALID`, payment rejected), even when the rules would
+    have allowed the payment without it: a wrong code is a signal, and the
+    client asked for this payment to answer that step-up.
+62. **The single limit is told before the rules.** A payment over the single
+    limit gets `LIMIT_EXCEEDED`, not a fraud refusal; daily and monthly stay
+    with the approval insert, after the rules.
+63. **Tenure is the debtor account's age**, and the balance the ledger's
+    available balance; one ledger read per payment. Received internal
+    transfers are not activity for dormancy (the row names no creditor
+    customer).
+64. **Rules always on, mocked step-up opt-in.** No setting turns the rules
+    off; `FRAUD_MOCK_STEP_UP` must be set for step-up to be passable at all,
+    and is local-only. The compose stack is not changed here: without it,
+    step-up refusals there cannot be passed, and the smoke's 100 and 250 AED
+    payments are allowed.

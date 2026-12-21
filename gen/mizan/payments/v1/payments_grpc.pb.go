@@ -57,7 +57,8 @@ const (
 //
 //   - inbound pacs.008 and pacs.004 (P3.6) come from the rail, not from
 //     clients; they appear here only as payments of kind INBOUND and RETURN
-//   - P3.8 fraud rules refuse with their own ErrorReason values
+//   - P3.8 fraud rules refuse with their own ErrorReason values (FRAUD_*)
+//     before anything is held or posted
 //
 // Every money-moving RPC is idempotent per (calling service, API client,
 // idempotency_key): the same request with the same key returns the first
@@ -199,7 +200,8 @@ func (c *paymentServiceClient) DeletePayee(ctx context.Context, in *DeletePayeeR
 //
 //   - inbound pacs.008 and pacs.004 (P3.6) come from the rail, not from
 //     clients; they appear here only as payments of kind INBOUND and RETURN
-//   - P3.8 fraud rules refuse with their own ErrorReason values
+//   - P3.8 fraud rules refuse with their own ErrorReason values (FRAUD_*)
+//     before anything is held or posted
 //
 // Every money-moving RPC is idempotent per (calling service, API client,
 // idempotency_key): the same request with the same key returns the first

@@ -9,11 +9,12 @@
 //
 // Every transfer follows ADR-002: the idempotency key and the payment are
 // committed before anything leaves the service; the decision (KYC, customer
-// status, accounts, limits) is recorded as an approval before the ledger is
-// called; the ledger posting uses a key derived from the payment id; and the
-// key is completed or failed in the same transaction as the payment's final
-// state. A crash anywhere is finished by a retry with the same key or by
-// RecoverStale, with exactly one ledger posting.
+// status, accounts, the fraud rules (fraud.go), limits) is recorded as an
+// approval before the ledger is called; the ledger posting uses a key
+// derived from the payment id; and the key is completed or failed in the
+// same transaction as the payment's final state. A crash anywhere is
+// finished by a retry with the same key or by RecoverStale, with exactly
+// one ledger posting.
 //
 // Logs, errors and ledger requests carry ids and reason codes only: never
 // the payer's reference text, an IBAN or a name.
@@ -32,6 +33,7 @@ import (
 
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/fraud"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
@@ -74,6 +76,13 @@ type Store interface {
 	GetLivePayeeByIBAN(ctx context.Context, id db.Identity, customerID uuid.UUID, iban string) (store.Payee, error)
 	ListPayees(ctx context.Context, id db.Identity, customerID uuid.UUID) ([]store.Payee, error)
 	DeletePayee(ctx context.Context, id db.Identity, customerID, payeeID uuid.UUID) (store.Payee, error)
+
+	// Fraud rules (P3.8).
+	RecordFraudDecision(ctx context.Context, id db.Identity, d store.NewFraudDecision) (store.FraudDecision, error)
+	GetFraudDecision(ctx context.Context, id db.Identity, paymentID uuid.UUID) (store.FraudDecision, error)
+	ListFraudActivity(ctx context.Context, id db.Identity, customerID uuid.UUID, since, before time.Time, maxRows int32) ([]store.FraudActivity, error)
+	LastFraudActivity(ctx context.Context, id db.Identity, customerID uuid.UUID, before time.Time) (time.Time, bool, error)
+	PayeePaidBefore(ctx context.Context, id db.Identity, payeeID, paymentID uuid.UUID) (bool, error)
 }
 
 var _ Store = (*store.Store)(nil)
@@ -192,6 +201,10 @@ type Service struct {
 	accounts  AccountResolver // nil: inbound payments are stored, not credited
 	sanctions NameScreener    // nil: no payees can be added; inbound stored only
 	coolOff   time.Duration
+
+	fraud     fraud.Decider
+	stepUp    fraud.StepUpVerifier // nil: no step-up can be passed
+	stepUpTTL time.Duration
 	// crash, in tests, stops a saga at a named point as if the process
 	// died there: nothing after it runs. Nil in production.
 	crash func(point string) bool
@@ -223,6 +236,17 @@ type Deps struct {
 	// PayeeCoolingOff is how long after it was added a payee can first be
 	// paid. Zero is none.
 	PayeeCoolingOff time.Duration
+	// Fraud decides every internal transfer and outbound payment before its
+	// approval (P3.8). Nil is fraud.DefaultConfig() over payments' own
+	// history (NewFraudHistory); there is no way to run without the rules.
+	Fraud fraud.Decider
+	// StepUp verifies the extra authentication a step-up decision asks for.
+	// Nil: step-up refusals carry no challenge and cannot be passed.
+	// fraud.MockStepUp is for local runs and tests only.
+	StepUp fraud.StepUpVerifier
+	// StepUpTTL is how long after a step-up refusal its confirmation is
+	// accepted; DefaultStepUpTTL if zero.
+	StepUpTTL time.Duration
 }
 
 // New returns the payments service.
@@ -247,6 +271,21 @@ func New(d Deps) (*Service, error) {
 	s := &Service{store: d.Store, ledger: d.Ledger, customers: d.Customers, identity: d.Identity,
 		log: d.Logger, callTimeout: d.CallTimeout, now: time.Now, newID: uuid.NewV7,
 		rail: d.Rail, railCfg: d.RailConfig, accounts: d.Accounts, sanctions: d.Sanctions, coolOff: d.PayeeCoolingOff}
+	if d.StepUpTTL == 0 {
+		d.StepUpTTL = DefaultStepUpTTL
+	}
+	if d.StepUpTTL < 0 {
+		return nil, errors.New("payments service: the step-up TTL cannot be negative")
+	}
+	if d.Fraud == nil {
+		cfg := fraud.DefaultConfig()
+		eng, err := fraud.New(cfg, NewFraudHistory(d.Store, cfg.MaxHistory))
+		if err != nil {
+			return nil, err
+		}
+		d.Fraud = eng
+	}
+	s.fraud, s.stepUp, s.stepUpTTL = d.Fraud, d.StepUp, d.StepUpTTL
 	if d.PayeeCoolingOff < 0 {
 		return nil, errors.New("payments service: the payee cooling-off period cannot be negative")
 	}
