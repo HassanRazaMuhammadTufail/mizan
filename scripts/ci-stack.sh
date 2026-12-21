@@ -43,9 +43,9 @@ prepare)
 logs)
   name=${2:?usage: ci-stack.sh logs NAME}
   mkdir -p bin/stack-logs
-  docker compose --profile core --profile cards --profile jobs --profile events --profile edge \
+  docker compose --profile core --profile cards --profile jobs --profile events --profile ai --profile edge \
     ps -a > "bin/stack-logs/$name.ps.txt" 2>&1 || true
-  docker compose --profile core --profile cards --profile jobs --profile events --profile edge \
+  docker compose --profile core --profile cards --profile jobs --profile events --profile ai --profile edge \
     logs --no-color --timestamps > "bin/stack-logs/$name.log" 2>&1 || true
   docker stats --no-stream > "bin/stack-logs/$name.stats.txt" 2>&1 || true
   free -m >> "bin/stack-logs/$name.stats.txt" 2>&1 || true
