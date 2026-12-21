@@ -337,6 +337,9 @@ func (s *Service) ListScreeningCases(ctx context.Context, req *customersv1.ListS
 	if err != nil {
 		return nil, err
 	}
+	if err := notCustomer(id); err != nil {
+		return nil, err
+	}
 	f := store.CaseFilter{Limit: req.GetPageSize()}
 	if f.Limit < 0 || f.Limit > 100 {
 		return nil, invalid("page_size", "1 to 100")

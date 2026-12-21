@@ -48,7 +48,7 @@ const (
 //	RPC                 onboarding console payments aml prove
 //	CreateCustomer           x         -       -      -    x
 //	GetCustomer (masked)     x         x       -      -    x
-//	RevealCustomerPii        -         x       -      -    x
+//	RevealCustomerPii        -         x       -      -    -
 //	SubmitKyc                x         -       -      -    x
 //	GetKycStatus             x         x       x      x    x
 //	GetCustomerLimits        x         x       x      -    x
@@ -66,9 +66,11 @@ const (
 // is there.
 func CustomersPolicy() Policy {
 	return Policy{
-		customersv1.CustomerService_CreateCustomer_FullMethodName:    {Onboarding, Prove},
-		customersv1.CustomerService_GetCustomer_FullMethodName:       {Onboarding, Console, Prove},
-		customersv1.CustomerService_RevealCustomerPii_FullMethodName: {Console, Prove},
+		customersv1.CustomerService_CreateCustomer_FullMethodName: {Onboarding, Prove},
+		customersv1.CustomerService_GetCustomer_FullMethodName:    {Onboarding, Console, Prove},
+		// Full personal data, by a person (the handler refuses any actor but
+		// user:), audited and capped per day (P2.8).
+		customersv1.CustomerService_RevealCustomerPii_FullMethodName: {Console},
 		customersv1.CustomerService_SubmitKyc_FullMethodName:         {Onboarding, Prove},
 		customersv1.CustomerService_GetKycStatus_FullMethodName:      {Onboarding, Console, Payments, AML, Prove},
 		customersv1.CustomerService_GetCustomerLimits_FullMethodName: {Onboarding, Console, Payments, Prove},

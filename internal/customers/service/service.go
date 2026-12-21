@@ -1,7 +1,7 @@
 // Package service is the customers service's gRPC API
-// (proto/mizan/customers/v1, docs/design/customers.md). CreateCustomer,
-// GetCustomer and (P2.5) SubmitKyc, GetKycStatus and GetCustomerLimits work
-// end to end; RevealCustomerPii returns UNIMPLEMENTED until P2.8.
+// (proto/mizan/customers/v1, docs/design/customers.md). Every RPC in the
+// contract works end to end. A customer actor may act only on the customer
+// bound to their identity subject (scope.go).
 //
 // Personal data is handled here and in the store only. It is never logged,
 // never put in an error message or audit detail, and leaves the service
@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
@@ -35,7 +36,17 @@ type Store interface {
 	CustomerIDByIdempotencyKey(ctx context.Context, id db.Identity, key string) (uuid.UUID, error)
 	CreateCustomer(ctx context.Context, id db.Identity, p store.NewCustomer, dupIndexes []envelope.Index) (store.Created, error)
 	GetCustomer(ctx context.Context, id db.Identity, customerID uuid.UUID) (store.Customer, error)
+	CustomerIDBySubject(ctx context.Context, id db.Identity, subject string) (uuid.UUID, error)
 }
+
+// PiiStore is the part of *store.Store that reveals and anonymises personal
+// data (P2.8).
+type PiiStore interface {
+	RevealCustomer(ctx context.Context, id db.Identity, r store.Reveal) (store.CustomerPii, int, error)
+	AnonymiseContact(ctx context.Context, id db.Identity, customerID uuid.UUID) error
+}
+
+var _ PiiStore = (*store.Store)(nil)
 
 var _ Store = (*store.Store)(nil)
 
@@ -60,6 +71,7 @@ type Service struct {
 	kyc      KycStore
 	screen   ScreeningStore
 	changes  ChangeStore
+	pii      PiiStore
 	lists    *Lists
 	ledger   Ledger
 	verifier IDVerifier
@@ -72,6 +84,7 @@ type Service struct {
 	newID    func() (uuid.UUID, error)
 
 	changeTTL time.Duration
+	revealCap int
 }
 
 // Deps are what New needs.
@@ -82,6 +95,12 @@ type Deps struct {
 	Screening ScreeningStore
 	// Changes records maker-checker change requests; *store.Store.
 	Changes ChangeStore
+	// Pii reveals (audited, capped) and anonymises personal data;
+	// *store.Store.
+	Pii PiiStore
+	// RevealDailyCap is how many RevealCustomerPii calls one person may make
+	// per day (Asia/Dubai). Default DefaultRevealDailyCap; 1 to MaxRevealDailyCap.
+	RevealDailyCap int
 	// ChangeTTL is how long a change request waits for a checker before it
 	// expires. Default DefaultChangeTTL; at most MaxChangeTTL.
 	ChangeTTL time.Duration
@@ -102,9 +121,15 @@ type Deps struct {
 
 // New returns the customers service.
 func New(d Deps) (*Service, error) {
-	if d.Store == nil || d.Kyc == nil || d.Screening == nil || d.Changes == nil || d.Lists == nil || d.Ledger == nil || d.Verifier == nil ||
+	if d.Store == nil || d.Kyc == nil || d.Screening == nil || d.Changes == nil || d.Pii == nil || d.Lists == nil || d.Ledger == nil || d.Verifier == nil ||
 		d.Sealer == nil || d.Hasher == nil || d.Identity == nil {
-		return nil, errors.New("customers service: store, kyc store, screening store, change store, lists, ledger, verifier, sealer, hasher and identity are required")
+		return nil, errors.New("customers service: store, kyc store, screening store, change store, pii store, lists, ledger, verifier, sealer, hasher and identity are required")
+	}
+	if d.RevealDailyCap == 0 {
+		d.RevealDailyCap = DefaultRevealDailyCap
+	}
+	if d.RevealDailyCap < 1 || d.RevealDailyCap > MaxRevealDailyCap {
+		return nil, errors.New("customers service: RevealDailyCap must be between 1 and 1000")
 	}
 	if d.ChangeTTL == 0 {
 		d.ChangeTTL = DefaultChangeTTL
@@ -121,7 +146,7 @@ func New(d Deps) (*Service, error) {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	return &Service{store: d.Store, kyc: d.Kyc, screen: d.Screening, changes: d.Changes, changeTTL: d.ChangeTTL, lists: d.Lists, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
+	return &Service{store: d.Store, kyc: d.Kyc, screen: d.Screening, changes: d.Changes, pii: d.Pii, revealCap: d.RevealDailyCap, changeTTL: d.ChangeTTL, lists: d.Lists, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
 		sealer: d.Sealer, hasher: d.Hasher, identity: d.Identity,
 		log: d.Logger, now: time.Now, newID: uuid.NewV7}, nil
 }
@@ -143,6 +168,18 @@ func (s *Service) CreateCustomer(ctx context.Context, req *customersv1.CreateCus
 	// A replay is answered before anything is encrypted or written.
 	if resp, done, err := s.replay(ctx, id, req, in.emiratesID); done {
 		return resp, err
+	}
+	// A customer actor creates their own record, once: it is bound to their
+	// identity subject (see scope.go).
+	subject, isCustomer := customerSubject(id.Actor)
+	if isCustomer {
+		_, err := s.store.CustomerIDBySubject(ctx, id, subject)
+		switch {
+		case err == nil:
+			return nil, alreadyOnboarded()
+		case !errors.Is(err, store.ErrNotFound):
+			return nil, s.storeError("customer by subject", err)
+		}
 	}
 
 	latest, err := envelope.EmiratesIDIndex(ctx, s.hasher, in.emiratesID)
@@ -192,9 +229,10 @@ func (s *Service) CreateCustomer(ctx context.Context, req *customersv1.CreateCus
 		EmiratesIDIndexMac:     latest.MAC,
 		CreateIdempotencyKey:   req.GetIdempotencyKey(),
 		CreateRequestHash:      hash,
+		IdentitySubject:        pgtype.Text{String: subject, Valid: isCustomer},
 	}, dup)
 	switch {
-	case errors.Is(err, store.ErrIdempotencyKeyExists), errors.Is(err, store.ErrDuplicateEmiratesID):
+	case errors.Is(err, store.ErrIdempotencyKeyExists), errors.Is(err, store.ErrDuplicateEmiratesID), errors.Is(err, store.ErrSubjectBound):
 		// A concurrent request with the same key may have won the race, and
 		// then also holds this number: answer it as a replay if it is one.
 		if resp, done, err := s.replay(ctx, id, req, in.emiratesID); done {
@@ -202,6 +240,9 @@ func (s *Service) CreateCustomer(ctx context.Context, req *customersv1.CreateCus
 		}
 		if errors.Is(err, store.ErrIdempotencyKeyExists) {
 			return nil, s.internal("idempotency key vanished", err)
+		}
+		if errors.Is(err, store.ErrSubjectBound) {
+			return nil, alreadyOnboarded()
 		}
 		return nil, customerserr.New(codes.AlreadyExists, customersv1.ErrorReason_ERROR_REASON_DUPLICATE_EMIRATES_ID,
 			"another customer has this Emirates ID number")
@@ -242,6 +283,14 @@ func (s *Service) replay(ctx context.Context, id db.Identity, req *customersv1.C
 	if err != nil {
 		return nil, true, s.storeError("read replayed customer", err)
 	}
+	// Keys are per calling service, so many customers' keys share one space
+	// through onboarding. A customer actor replays only a customer bound to
+	// their own subject; anyone else's is a reused key, and nothing about
+	// that customer is returned or compared.
+	if sub, ok := customerSubject(id.Actor); ok && (!c.IdentitySubject.Valid || c.IdentitySubject.String != sub) {
+		return nil, true, customerserr.New(codes.AlreadyExists, customersv1.ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_REUSED,
+			"idempotency key was used for a different request")
+	}
 	ix, err := envelope.EmiratesIDIndexAt(ctx, s.hasher, emiratesID, int(c.EmiratesIDIndexVersion))
 	if err != nil {
 		return nil, true, s.keyError("blind index", err)
@@ -269,6 +318,9 @@ func (s *Service) GetCustomer(ctx context.Context, req *customersv1.GetCustomerR
 	}
 	cid, err := parseID("customer_id", req.GetCustomerId())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.ownCustomer(ctx, id, cid); err != nil {
 		return nil, err
 	}
 	c, err := s.store.GetCustomer(ctx, id, cid)
@@ -356,6 +408,11 @@ func kycState(s string) customersv1.KycState {
 
 func customerNotFound() error {
 	return customerserr.New(codes.NotFound, customersv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND, "no such customer")
+}
+
+func alreadyOnboarded() error {
+	return customerserr.New(codes.AlreadyExists, customersv1.ErrorReason_ERROR_REASON_CUSTOMER_ALREADY_ONBOARDED,
+		"this identity already has a customer record")
 }
 
 func errInternal() error {

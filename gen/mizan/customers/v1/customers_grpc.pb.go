@@ -62,12 +62,20 @@ type CustomerServiceClient interface {
 	// refuses a second customer with the same number (DUPLICATE_EMIRATES_ID).
 	// Replaying the same request with the same key returns the same customer
 	// with replayed = true; a different request with that key is refused.
+	//
+	// When the actor is a customer (`customer:<subject>`, the subject of the
+	// customer's token as Kong forwards it), the new customer is bound to that
+	// subject: one customer per subject (a second is CUSTOMER_ALREADY_ONBOARDED),
+	// and every later call by that actor may name only the bound customer.
 	CreateCustomer(ctx context.Context, in *CreateCustomerRequest, opts ...grpc.CallOption) (*CreateCustomerResponse, error)
 	// GetCustomer returns a customer with personal data masked.
 	GetCustomer(ctx context.Context, in *GetCustomerRequest, opts ...grpc.CallOption) (*GetCustomerResponse, error)
 	// RevealCustomerPii returns a customer's full personal data, including the
-	// decrypted Emirates ID number, for a stated purpose. Every call writes an
-	// audit row naming the caller, the actor and the purpose. Staff only.
+	// decrypted Emirates ID number, for a stated purpose and case reference.
+	// Every call writes an audit row naming the caller, the actor, the purpose
+	// and the case reference before anything is returned. Staff only, a person
+	// only (`user:<id>`), and capped per person per day (Asia/Dubai):
+	// PII_REVEAL_LIMIT_REACHED once the cap is used.
 	RevealCustomerPii(ctx context.Context, in *RevealCustomerPiiRequest, opts ...grpc.CallOption) (*RevealCustomerPiiResponse, error)
 	// SubmitKyc opens a KYC record, runs the ID document check on it and
 	// returns the record in its decided state: VERIFIED or REJECTED (or
@@ -276,12 +284,20 @@ type CustomerServiceServer interface {
 	// refuses a second customer with the same number (DUPLICATE_EMIRATES_ID).
 	// Replaying the same request with the same key returns the same customer
 	// with replayed = true; a different request with that key is refused.
+	//
+	// When the actor is a customer (`customer:<subject>`, the subject of the
+	// customer's token as Kong forwards it), the new customer is bound to that
+	// subject: one customer per subject (a second is CUSTOMER_ALREADY_ONBOARDED),
+	// and every later call by that actor may name only the bound customer.
 	CreateCustomer(context.Context, *CreateCustomerRequest) (*CreateCustomerResponse, error)
 	// GetCustomer returns a customer with personal data masked.
 	GetCustomer(context.Context, *GetCustomerRequest) (*GetCustomerResponse, error)
 	// RevealCustomerPii returns a customer's full personal data, including the
-	// decrypted Emirates ID number, for a stated purpose. Every call writes an
-	// audit row naming the caller, the actor and the purpose. Staff only.
+	// decrypted Emirates ID number, for a stated purpose and case reference.
+	// Every call writes an audit row naming the caller, the actor, the purpose
+	// and the case reference before anything is returned. Staff only, a person
+	// only (`user:<id>`), and capped per person per day (Asia/Dubai):
+	// PII_REVEAL_LIMIT_REACHED once the cap is used.
 	RevealCustomerPii(context.Context, *RevealCustomerPiiRequest) (*RevealCustomerPiiResponse, error)
 	// SubmitKyc opens a KYC record, runs the ID document check on it and
 	// returns the record in its decided state: VERIFIED or REJECTED (or
