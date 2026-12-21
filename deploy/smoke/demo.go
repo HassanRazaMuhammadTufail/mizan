@@ -78,7 +78,7 @@ func (s *staffPlane) as(ctx context.Context, user string) (context.Context, erro
 func demo(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 6*time.Minute)
 	defer cancel()
-	settlement, every, err := env()
+	settlement, err := env()
 	if err != nil {
 		return err
 	}
@@ -129,7 +129,7 @@ func demo(ctx context.Context) error {
 	// 2. Payments.
 	section(2, "An internal transfer, and an outbound payment settled over the rail")
 	say("Everything that touches the rail settlement account happens in one business day D, so recon can match it later.")
-	day, err := pickDay(ctx, c, every)
+	day, err := pickDay(ctx, c, 1)
 	if err != nil {
 		return err
 	}
@@ -216,11 +216,11 @@ func demo(ctx context.Context) error {
 		}
 	}
 
-	// 5, first half: the ledger closes D.
+	// 5, first half: D is still open; the eod job closes it.
 	section(5, "End of day closes the business day; reconciliation matches the rail's statement")
-	say("The ledger closes D itself on the demo's short day (LEDGER_DAY_CLOSE_EVERY=%s) and signs the day's seal.", every)
-	say("(The end-of-day job cannot close the day itself yet, #158: it waits for the ledger to.)")
-	if err := waitClosed(ctx, c, day, every); err != nil {
+	say("The ledger does not close D on its own: the end-of-day job runs the product engine for D, then closes D")
+	say("and the ledger signs the day's seal.")
+	if err := stillOpen(ctx, c, day); err != nil {
 		return err
 	}
 	return writeState(st)
@@ -400,7 +400,8 @@ func demoFinish(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	say("The end-of-day job's report for %s (it reconciles the day; its product step reports NOT BUILT, as it is):", st.BusinessDate)
+	say("The end-of-day job's report for %s (the demo's book has no product contracts, so the product step posts nothing;", st.BusinessDate)
+	say("make smoke shows a Wakala contract accruing profit):")
 	if err := verifyEOD(st); err != nil {
 		return err
 	}

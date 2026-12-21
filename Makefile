@@ -51,12 +51,15 @@ goose = PGPASSWORD="$$(cat .secrets/$(1)_migrate_password)" \
 	go run -tags '$(GOOSE_TAGS)' $(GOOSE_PKG) -dir /migrations/$(1) postgres \
 	'host=localhost port=5432 dbname=$(1) user=mizan_$(1)_migrate sslmode=verify-full sslrootcert=/ca.crt'
 
-# The ledger's demo business day (compose.yaml): the ledger closes a day once
-# it has been open this long, checking every 30s. Exported so compose and
-# make smoke agree; LEDGER_DAY_CLOSE_EVERY= (empty) means the real 24:00
-# Asia/Dubai cut-off.
-LEDGER_DAY_CLOSE_EVERY ?= 30s
-export LEDGER_DAY_CLOSE_EVERY
+# How the local ledger closes business days (compose.yaml). Manual (the
+# default): only end of day closes a day (the eod job, which also runs the
+# product engine first). LEDGER_DAY_CLOSE_MANUAL=false gives the real 24:00
+# Asia/Dubai cut-off, or with LEDGER_DAY_CLOSE_EVERY=30s a day that closes
+# itself after 30 to 60s. Exported so compose and make smoke agree; make
+# smoke refuses anything but manual.
+LEDGER_DAY_CLOSE_MANUAL ?= true
+LEDGER_DAY_CLOSE_EVERY ?=
+export LEDGER_DAY_CLOSE_MANUAL LEDGER_DAY_CLOSE_EVERY
 
 .PHONY: ready help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up up-core down \
@@ -251,9 +254,12 @@ recon-run: ## Run reconciliation: ARGS='run -date YYYY-MM-DD' (or show, suspense
 # listen (loopback only) and the compose network's names resolve. It
 # presents, for each call, the certificate of the service that would make it
 # in production. Then the jobs, as docker compose run would in production:
-# eod and recon for the business day the smoke paid in, statements for the
-# last month that is over; then deploy/smoke checks their output. Each step
-# prints its result; any mismatch fails the target.
+# eod for the business day the smoke paid in, which runs the product engine
+# over the smoke's book (bin/smoke/book.json: one Wakala contract, which
+# accrues profit that day) and then closes the day; recon for that day;
+# statements for the last month that is over. Then deploy/smoke checks their
+# output and the accrual in the ledger. Each step prints its result; any
+# mismatch fails the target.
 SMOKE_BASE = docker run --rm --network "container:$$(docker compose --profile core ps -q rail)" \
 	  -v "$(CURDIR)":/src:ro -w /src -v "$(CURDIR)/.certs:/certs:ro" \
 	  -v "$(CURDIR)/bin/smoke:/state" -v "$(CURDIR)/bin/statements:/statements:ro" \
@@ -263,7 +269,7 @@ SMOKE_BASE = docker run --rm --network "container:$$(docker compose --profile co
 	  -v "$(CURDIR)/.secrets/customer_idp_rsa.key:/run/secrets/demo/customer_idp_rsa.key:ro" \
 	  -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build \
 	  --env-file .secrets/payments.env --env-file .secrets/cards.env \
-	  -e PAYEE_COOLING_OFF=$(PAYEE_COOLING_OFF) -e LEDGER_DAY_CLOSE_EVERY -e GOFLAGS=-buildvcs=false
+	  -e PAYEE_COOLING_OFF=$(PAYEE_COOLING_OFF) -e LEDGER_DAY_CLOSE_MANUAL -e LEDGER_DAY_CLOSE_EVERY -e GOFLAGS=-buildvcs=false
 SMOKE = $(SMOKE_BASE) $(GO_IMAGE) go run ./deploy/smoke
 JOB = docker compose --profile jobs run --rm --no-deps -T
 smoke: ## Smoke the whole platform: payments, rail, AML over Kafka, cards, eod, recon, statements
@@ -271,7 +277,7 @@ smoke: ## Smoke the whole platform: payments, rail, AML over Kafka, cards, eod, 
 	@$(SMOKE) run
 	@. bin/smoke/state.env && \
 	  printf "\n== %s\n" "eod run -date $$SMOKE_DATE (job)" && \
-	  { $(JOB) eod run -date "$$SMOKE_DATE" -statements-dir /out > bin/smoke/eod.json 2> bin/smoke/eod.log || \
+	  { PRODUCT_BOOK=./bin/smoke/book.json $(JOB) eod run -date "$$SMOKE_DATE" -statements-dir /out > bin/smoke/eod.json 2> bin/smoke/eod.log || \
 	    { cat bin/smoke/eod.json bin/smoke/eod.log; echo "smoke: FAILED: eod run"; exit 1; }; } && \
 	  echo "eod: done" && \
 	  printf "\n== %s\n" "recon run -date $$SMOKE_DATE (job)" && \

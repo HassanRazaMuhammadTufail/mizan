@@ -118,13 +118,16 @@ services:
       TLS_KEY_FILE: /certs/ledger.key
       TLS_CA_FILE: /certs/ca.crt
       GRPC_REFLECTION: "false"
-      # A short business day, so a day close and its signed seal show up in the
-      # logs within a minute and `make smoke` can run end of day and
-      # reconciliation for the day it paid in (the worker checks every 30s, so
-      # a day lasts 30 to 60s). Export LEDGER_DAY_CLOSE_EVERY= (empty) to get
-      # the real 24:00 Asia/Dubai cut-off; make smoke then stops before end of
-      # day and says why.
-      DAY_CLOSE_EVERY: ${LEDGER_DAY_CLOSE_EVERY-30s}
+      # The business day closes only when end of day closes it (the eod job,
+      # with the "eod" certificate): no cut-off and no timer, so the product
+      # engine can run for a day before it closes and nothing races eod. Days
+      # then run ahead of the calendar as eod closes them, which the ledger
+      # allows in this mode. LEDGER_DAY_CLOSE_MANUAL=false gives the real
+      # 24:00 Asia/Dubai cut-off, or with LEDGER_DAY_CLOSE_EVERY=30s a day that
+      # closes itself after 30 to 60s (the worker checks every 30s); make smoke
+      # refuses both, as the ledger would then close days under it.
+      DAY_CLOSE_MANUAL: ${LEDGER_DAY_CLOSE_MANUAL-true}
+      DAY_CLOSE_EVERY: ${LEDGER_DAY_CLOSE_EVERY-}
       OPENBAO_ADDR: http://openbao:8200
       # OpenBao here is the dev server, plain HTTP on the compose network.
       OPENBAO_ALLOW_PLAINTEXT: "true"
@@ -446,8 +449,9 @@ services:
       - ./bin/statements:/out
 
   # product: the product engine for one business date (RUN_DATE, which must
-  # be the ledger's open day), over the contracts in deploy/product/book.json
-  # (empty by default), as the "product" certificate.
+  # be the ledger's open day), as the "product" certificate, over the book
+  # PRODUCT_BOOK names (default deploy/product/book.json, which holds no
+  # contracts; make smoke points it at the book it writes, bin/smoke/book.json).
   product:
     profiles: [jobs]
     image: mizan/product:${MIZAN_TAG:-dev}
@@ -469,7 +473,7 @@ services:
       TLS_KEY_FILE: /certs/product.key
       TLS_CA_FILE: /certs/ca.crt
     volumes:
-      - ./deploy/product/book.json:/etc/product/book.json:ro
+      - ${PRODUCT_BOOK:-./deploy/product/book.json}:/etc/product/book.json:ro
       - ./.certs/product.crt:/certs/product.crt:ro
       - ./.certs/product.key:/certs/product.key:ro
       - ./.certs/ca.crt:/certs/ca.crt:ro
@@ -487,6 +491,13 @@ services:
   # RAIL_SETTLEMENT_ACCOUNT_ID and SUSPENSE_ACCOUNT_ID come from
   # .secrets/recon.env (`make service-env`). The recon job below can re-run a
   # day; a re-run that finds the same thing writes nothing.
+  #
+  # It closes the day itself (#158) with the "eod" certificate, the only one
+  # the ledger lets call CloseBusinessDay, and its product step runs the
+  # product engine for the day before the close, with the "product"
+  # certificate, over the same book as the product job (PRODUCT_BOOK, default
+  # deploy/product/book.json with no contracts: the step then runs and posts
+  # nothing).
   eod:
     profiles: [jobs]
     image: mizan/eod:${MIZAN_TAG:-dev}
@@ -519,6 +530,11 @@ services:
       RAIL_TLS_CERT_FILE: /certs/recon.crt
       RAIL_TLS_KEY_FILE: /certs/recon.key
       RAIL_TLS_CA_FILE: /certs/ca.crt
+      EOD_TLS_CERT_FILE: /certs/eod.crt
+      EOD_TLS_KEY_FILE: /certs/eod.key
+      PRODUCT_BOOK_FILE: /etc/product/book.json
+      PRODUCT_TLS_CERT_FILE: /certs/product.crt
+      PRODUCT_TLS_KEY_FILE: /certs/product.key
     secrets:
       - eod_database_url
       - eod_ledger_database_url
@@ -528,7 +544,12 @@ services:
       - ./.certs/statements.key:/certs/statements.key:ro
       - ./.certs/recon.crt:/certs/recon.crt:ro
       - ./.certs/recon.key:/certs/recon.key:ro
+      - ./.certs/eod.crt:/certs/eod.crt:ro
+      - ./.certs/eod.key:/certs/eod.key:ro
+      - ./.certs/product.crt:/certs/product.crt:ro
+      - ./.certs/product.key:/certs/product.key:ro
       - ./.certs/ca.crt:/certs/ca.crt:ro
+      - ${PRODUCT_BOOK:-./deploy/product/book.json}:/etc/product/book.json:ro
       - ./bin/statements:/out
 
   # recon: reconciles the rail position for one closed business date

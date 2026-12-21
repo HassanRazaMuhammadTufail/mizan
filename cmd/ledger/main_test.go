@@ -88,6 +88,35 @@ func TestConfigDayCloseAndSealer(t *testing.T) {
 	}
 }
 
+func TestConfigManualDayClose(t *testing.T) {
+	c, err := loadLedgerConfig(env(with(tlsEnv, "DAY_CLOSE_MANUAL", "true")), noFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := c.DayClose.(worker.Manual); !ok || !c.CloseAhead {
+		t.Errorf("manual: day close = %#v, close ahead %t", c.DayClose, c.CloseAhead)
+	}
+	// A demo day is not tied to the calendar either.
+	c, err = loadLedgerConfig(env(with(tlsEnv, "DAY_CLOSE_EVERY", "30s", "DAY_CLOSE_MANUAL", "false")), noFiles)
+	if _, ok := c.DayClose.(worker.Every); err != nil || !ok || !c.CloseAhead {
+		t.Errorf("every: day close = %#v, close ahead %t, %v", c.DayClose, c.CloseAhead, err)
+	}
+	// The wall-clock cut-off keeps CloseBusinessDay to today or earlier.
+	c, err = loadLedgerConfig(env(with(tlsEnv, "DAY_CLOSE_MANUAL", "")), noFiles)
+	if _, ok := c.DayClose.(worker.Cutoff); err != nil || !ok || c.CloseAhead {
+		t.Errorf("cut-off: day close = %#v, close ahead %t, %v", c.DayClose, c.CloseAhead, err)
+	}
+	for name, kv := range map[string][]string{
+		"manual and every":  {"DAY_CLOSE_MANUAL", "true", "DAY_CLOSE_EVERY", "30s"},
+		"manual and cutoff": {"DAY_CLOSE_MANUAL", "true", "DAY_CLOSE_CUTOFF", "18:00"},
+		"bad manual":        {"DAY_CLOSE_MANUAL", "sometimes"},
+	} {
+		if _, err := loadLedgerConfig(env(with(tlsEnv, kv...)), noFiles); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
 func TestTransport(t *testing.T) {
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	ca := mtlstest.NewCA(t, "test CA")

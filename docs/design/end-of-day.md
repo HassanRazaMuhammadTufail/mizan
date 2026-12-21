@@ -12,7 +12,8 @@ orchestrator runs D at a time.
 
 The ledger binary runs its own background jobs (`internal/ledger/worker`):
 the business-day close at a cut-off in Asia/Dubai (`DAY_CLOSE_CUTOFF`, or
-`DAY_CLOSE_EVERY` for demos, or `Manual`), which calls
+`DAY_CLOSE_EVERY` for demos, or `Manual` with `DAY_CLOSE_MANUAL=true`, where
+only `CloseBusinessDay` closes a day), which calls
 `ledger.close_business_day()`. That call seals the day, opens D+1 and then
 signs the seal through OpenBao. The jobs also void expired holds and fold
 hot-account deltas. None of this is an RPC. The orchestrator does not do the
@@ -78,6 +79,18 @@ environment configures:
 A setting that is half given (a book without the product certificate, one
 `EOD_TLS_*` file without the other) fails the run rather than doing less
 than it says.
+
+**In compose** (`make up`) eod is configured with all three. The ledger runs
+the `Manual` schedule (`LEDGER_DAY_CLOSE_MANUAL=true`, the default), so eod's
+close is the only one and nothing closes D under the product step. Without
+a wall-clock cut-off the ledger lets `CloseBusinessDay` close an open day
+dated after today in Asia/Dubai (with a cut-off it refuses: a day is never
+closed before it has begun), so business dates run ahead of the calendar as
+eod closes them. The product step runs over the book `PRODUCT_BOOK` names,
+by default `deploy/product/book.json` with no contracts: the engine runs and
+posts nothing, and the step reports what it did rather than `NOT BUILT`.
+`make smoke` points it at a book with one Wakala savings contract and checks
+the accrual eod posts for D (docs/runbooks/services.md).
 
 ## Run log
 
@@ -251,8 +264,9 @@ message ListAccountsResponse {
 whatever day is open, so a close triggered by "no date" races the ledger's
 own cut-off and could close D+1. The worker already has
 `closeIfStillOpen(want)`. The RPC is that call plus the seal signing, inside
-the ledger. With it, run the ledger with a `Manual` schedule in a deployment
-where the orchestrator owns the close.
+the ledger. With it, run the ledger with a `Manual` schedule
+(`DAY_CLOSE_MANUAL=true`) in a deployment where the orchestrator owns the
+close, as compose does.
 
 Policy change (`internal/ledger/service/authz.go`): a new service `eod`
 gets `GetBusinessDay`, `CloseBusinessDay` and `ListAccounts` only. It cannot

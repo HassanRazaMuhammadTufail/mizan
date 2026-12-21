@@ -50,6 +50,9 @@ type Service struct {
 	now      func() time.Time
 	newID    func() (uuid.UUID, error)
 	seal     SealFunc
+	// closeAhead lets CloseBusinessDay close a date after today in Asia/Dubai
+	// (AllowCloseAhead).
+	closeAhead bool
 }
 
 // New returns the ledger service over st, taking callers' identities from

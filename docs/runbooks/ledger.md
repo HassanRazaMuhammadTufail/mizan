@@ -165,19 +165,25 @@ on 127.0.0.1 and has no authentication; do not publish port 8080 more widely.
 
 ## Day close and seal signing
 
-The local stack sets `DAY_CLOSE_EVERY=2m`, so each business day lasts two
-minutes of wall time and a close happens soon after start. (The real setting
-is the 24:00 Asia/Dubai cut-off: `export LEDGER_DAY_CLOSE_EVERY=` with an empty
-value before `make up` selects it.) Watch for it:
+The local stack sets `DAY_CLOSE_MANUAL=true` (`LEDGER_DAY_CLOSE_MANUAL`, the
+default): the ledger never closes a day itself, and a day closes when end of
+day closes it (`make eod-run`, or make smoke's eod job), through
+`CloseBusinessDay` with the `eod` certificate. With no cut-off the ledger lets
+it close an open day dated after today in Asia/Dubai, so business dates run
+ahead of the calendar. `LEDGER_DAY_CLOSE_MANUAL=false make up` selects the
+real setting, the 24:00 Asia/Dubai cut-off, and adding
+`LEDGER_DAY_CLOSE_EVERY=2m` a day that closes itself after two minutes. Watch
+for a close:
 
 ```bash
 docker compose --profile core logs ledger | grep -v 'grpc call'
 ```
 
-After about two minutes:
+After `make eod-run` (the job's own close; with a cut-off or a timer the line
+carries `"job":"day-close"` instead):
 
 ```text
-"msg":"business day closed","job":"day-close","business_date":"2026-12-20"
+"msg":"business day closed","business_date":"2026-12-20","service":"eod","actor":"system:eod"
 "msg":"day seal signed","business_date":"2026-12-20","key_id":"ledger-seal:v1"
 ```
 
