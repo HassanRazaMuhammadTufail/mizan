@@ -12,6 +12,13 @@
 #                                   the blind index key, separate from the
 #                                   encryption key so neither can stand in for
 #                                   the other
+#   transit/keys/cards-pan          aes256-gcm96, not exportable, no plaintext
+#                                   backup: wraps the per-card data keys of the
+#                                   card token vault (internal/cards/tokens)
+#   transit/keys/cards-index        hmac, not exportable, no plaintext backup:
+#                                   the card number blind index key. The cards
+#                                   policies and tokens come with the cards
+#                                   service (P7.4)
 #   policy ledger-seal              sign and verify with ledger-seal, nothing else
 #   policy customers-pii            datakey, decrypt and rewrap with
 #                                   customers-pii and hmac with customers-index,
@@ -64,6 +71,8 @@ service_token() { # token policy display-name
 transit_key ledger-seal ed25519
 transit_key customers-pii aes256-gcm96
 transit_key customers-index hmac key_size=32
+transit_key cards-pan aes256-gcm96
+transit_key cards-index hmac key_size=32
 
 bao policy write ledger-seal "$DIR/ledger-seal-policy.hcl" >/dev/null
 echo "openbao: policy ledger-seal written"
