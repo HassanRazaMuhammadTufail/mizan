@@ -1,0 +1,318 @@
+-- Consumer inbox for schema {{.Schema}}, rendered by inbox.SQL (internal/platform/inbox).
+-- Design: ADR-003. A consumer records each event it applies in the same
+-- transaction as the change the event causes, through {{.Schema}}.inbox_apply(),
+-- which also keeps a high-water mark per stream, so applying an event and
+-- recording it are one atomic unit and a redelivered event is recognised.
+--
+-- Expects the schema to exist, owned by the role running this migration, and
+-- the roles mizan_{{.Schema}}_app and mizan_{{.Schema}}_auditor to exist.
+--
+-- SQLSTATEs: ML017 identity missing (as the audit log and the outbox), MI001
+-- inbox row change not allowed, MI002 invalid inbox call.
+
+-- The last sequence applied per stream and consumer group. A stream is one
+-- producer's aggregate (the envelope's producer, aggregate_type and
+-- aggregate_id); the group is part of the key because two groups of one
+-- service apply the same stream independently. Rows are never deleted and
+-- last_sequence only moves forward: one step at a time through inbox_apply,
+-- or further through inbox_skip, the operator's way past a lost event.
+CREATE TABLE {{.Schema}}.inbox_position (
+  consumer_group text        NOT NULL CHECK (length(consumer_group) BETWEEN 1 AND 249),
+  producer       text        NOT NULL CHECK (length(producer) BETWEEN 1 AND 63),
+  aggregate_type text        NOT NULL CHECK (aggregate_type ~ '^[a-z][a-z0-9_]{0,62}$'),
+  aggregate_id   text        NOT NULL CHECK (length(aggregate_id) BETWEEN 1 AND 128),
+  last_sequence  bigint      NOT NULL CHECK (last_sequence >= 0),  -- 0: nothing applied yet
+  last_event_id  uuid,
+  updated_at     timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (consumer_group, producer, aggregate_type, aggregate_id)
+);
+
+-- Every event a group applied or dead-lettered, by event id.
+CREATE TABLE {{.Schema}}.inbox (
+  consumer_group text        NOT NULL,
+  event_id       uuid        NOT NULL,
+  producer       text        NOT NULL,
+  aggregate_type text        NOT NULL,
+  aggregate_id   text        NOT NULL,
+  sequence       bigint      NOT NULL CHECK (sequence > 0),
+  event_type     text        NOT NULL CHECK (length(event_type) BETWEEN 1 AND 200),
+  outcome        text        NOT NULL CHECK (outcome IN ('applied', 'dead_lettered')),
+  topic          text        NOT NULL CHECK (topic ~ '^[a-zA-Z0-9._-]{1,249}$'),
+  kafka_partition integer    NOT NULL CHECK (kafka_partition >= 0),
+  kafka_offset   bigint      NOT NULL CHECK (kafka_offset >= 0),
+  consumer       text        NOT NULL,             -- mizan.service of the applying transaction
+  applied_at     timestamptz NOT NULL DEFAULT now(),
+  PRIMARY KEY (consumer_group, event_id),
+  UNIQUE (consumer_group, producer, aggregate_type, aggregate_id, sequence)
+);
+CREATE INDEX inbox_applied_at ON {{.Schema}}.inbox (applied_at);
+
+-- Records the consumer could not apply: undecodable or invalid envelopes,
+-- and events whose handler failed permanently. Never silently dropped: a row
+-- stays until an operator resolves it (inbox_resolve_dead_letter).
+CREATE TABLE {{.Schema}}.inbox_dead_letter (
+  id             bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  consumer_group text        NOT NULL,
+  topic          text        NOT NULL,
+  kafka_partition integer    NOT NULL,
+  kafka_offset   bigint      NOT NULL,
+  record_key     bytea,
+  record_value   bytea,                            -- the envelope as received: ids only (ADR-007)
+  event_id       uuid,                             -- NULL when the envelope could not be decoded
+  producer       text,
+  aggregate_type text,
+  aggregate_id   text,
+  sequence       bigint,
+  event_type     text,
+  reason         text        NOT NULL CHECK (reason IN ('undecodable', 'invalid', 'handler')),
+  error          text        NOT NULL CHECK (length(error) <= 2000),
+  consumer       text        NOT NULL,
+  received_at    timestamptz NOT NULL DEFAULT now(),
+  resolved_at    timestamptz,
+  resolution     text        CHECK (length(resolution) <= 2000),
+  UNIQUE (consumer_group, topic, kafka_partition, kafka_offset)
+);
+CREATE INDEX inbox_dead_letter_open ON {{.Schema}}.inbox_dead_letter (id) WHERE resolved_at IS NULL;
+
+-- What an operator did to get a stream past an event that will never come.
+CREATE TABLE {{.Schema}}.inbox_skip (
+  id             bigint      GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  consumer_group text        NOT NULL,
+  producer       text        NOT NULL,
+  aggregate_type text        NOT NULL,
+  aggregate_id   text        NOT NULL,
+  from_sequence  bigint      NOT NULL,
+  to_sequence    bigint      NOT NULL CHECK (to_sequence > from_sequence),
+  reason         text        NOT NULL CHECK (length(reason) BETWEEN 1 AND 2000),
+  skipped_by     text        NOT NULL DEFAULT session_user,
+  skipped_at     timestamptz NOT NULL DEFAULT now()
+);
+
+-- Guards. Positions move forward only and are never deleted; the inbox is
+-- append-only (rows older than 7 days may be reaped, by then Kafka no longer
+-- holds the record); dead letters are kept, and only their resolution may
+-- be set, once; skips are permanent.
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.inbox_guard() RETURNS trigger
+LANGUAGE plpgsql SET search_path = pg_catalog, {{.Schema}} AS $$
+BEGIN
+  IF TG_OP = 'TRUNCATE' THEN
+    RAISE EXCEPTION USING ERRCODE = 'MI001', MESSAGE = format('%s cannot be truncated', TG_TABLE_NAME);
+  END IF;
+  IF TG_TABLE_NAME = 'inbox_position' THEN
+    IF TG_OP = 'DELETE' THEN
+      RAISE EXCEPTION USING ERRCODE = 'MI001', MESSAGE = 'inbox positions cannot be deleted';
+    END IF;
+    IF (NEW.consumer_group, NEW.producer, NEW.aggregate_type, NEW.aggregate_id)
+       IS DISTINCT FROM (OLD.consumer_group, OLD.producer, OLD.aggregate_type, OLD.aggregate_id)
+       OR NEW.last_sequence <= OLD.last_sequence THEN
+      RAISE EXCEPTION USING ERRCODE = 'MI001',
+        MESSAGE = format('inbox position %s/%s: only moving last_sequence forward is allowed', OLD.aggregate_type, OLD.aggregate_id);
+    END IF;
+    RETURN NEW;
+  ELSIF TG_TABLE_NAME = 'inbox' THEN
+    IF TG_OP = 'DELETE' AND OLD.applied_at < now() - interval '7 days' THEN
+      RETURN OLD;
+    END IF;
+    RAISE EXCEPTION USING ERRCODE = 'MI001', MESSAGE = 'inbox rows are immutable (reaping only after 7 days)';
+  ELSIF TG_TABLE_NAME = 'inbox_dead_letter' THEN
+    IF TG_OP = 'DELETE' THEN
+      RAISE EXCEPTION USING ERRCODE = 'MI001', MESSAGE = 'dead letters cannot be deleted';
+    END IF;
+    IF OLD.resolved_at IS NOT NULL OR NEW.resolved_at IS NULL OR NEW.resolution IS NULL
+       OR (NEW.id, NEW.consumer_group, NEW.topic, NEW.kafka_partition, NEW.kafka_offset, NEW.record_key,
+           NEW.record_value, NEW.event_id, NEW.producer, NEW.aggregate_type, NEW.aggregate_id, NEW.sequence,
+           NEW.event_type, NEW.reason, NEW.error, NEW.consumer, NEW.received_at)
+          IS DISTINCT FROM
+          (OLD.id, OLD.consumer_group, OLD.topic, OLD.kafka_partition, OLD.kafka_offset, OLD.record_key,
+           OLD.record_value, OLD.event_id, OLD.producer, OLD.aggregate_type, OLD.aggregate_id, OLD.sequence,
+           OLD.event_type, OLD.reason, OLD.error, OLD.consumer, OLD.received_at) THEN
+      RAISE EXCEPTION USING ERRCODE = 'MI001',
+        MESSAGE = format('dead letter %s: only resolving it once is allowed', OLD.id);
+    END IF;
+    RETURN NEW;
+  END IF;
+  RAISE EXCEPTION USING ERRCODE = 'MI001', MESSAGE = format('%s rows are immutable', TG_TABLE_NAME);
+END $$;
+-- +goose StatementEnd
+CREATE TRIGGER inbox_position_guard BEFORE UPDATE OR DELETE ON {{.Schema}}.inbox_position
+  FOR EACH ROW EXECUTE FUNCTION {{.Schema}}.inbox_guard();
+CREATE TRIGGER inbox_position_no_truncate BEFORE TRUNCATE ON {{.Schema}}.inbox_position
+  FOR EACH STATEMENT EXECUTE FUNCTION {{.Schema}}.inbox_guard();
+CREATE TRIGGER inbox_guard BEFORE UPDATE OR DELETE ON {{.Schema}}.inbox
+  FOR EACH ROW EXECUTE FUNCTION {{.Schema}}.inbox_guard();
+CREATE TRIGGER inbox_no_truncate BEFORE TRUNCATE ON {{.Schema}}.inbox
+  FOR EACH STATEMENT EXECUTE FUNCTION {{.Schema}}.inbox_guard();
+CREATE TRIGGER inbox_dead_letter_guard BEFORE UPDATE OR DELETE ON {{.Schema}}.inbox_dead_letter
+  FOR EACH ROW EXECUTE FUNCTION {{.Schema}}.inbox_guard();
+CREATE TRIGGER inbox_dead_letter_no_truncate BEFORE TRUNCATE ON {{.Schema}}.inbox_dead_letter
+  FOR EACH STATEMENT EXECUTE FUNCTION {{.Schema}}.inbox_guard();
+CREATE TRIGGER inbox_skip_guard BEFORE UPDATE OR DELETE ON {{.Schema}}.inbox_skip
+  FOR EACH ROW EXECUTE FUNCTION {{.Schema}}.inbox_guard();
+CREATE TRIGGER inbox_skip_no_truncate BEFORE TRUNCATE ON {{.Schema}}.inbox_skip
+  FOR EACH STATEMENT EXECUTE FUNCTION {{.Schema}}.inbox_guard();
+
+-- The consumer's way in, called in the transaction that applies the event.
+-- Locks the stream's position row (so two consumers of one group that both
+-- hold the event, as during a rebalance, serialise here) and decides:
+--   sequence <= last applied      'duplicate': nothing written
+--   sequence >  last applied + 1  'gap': nothing written; wait for redelivery
+--   sequence =  last applied + 1  records the event with p_outcome ('applied'
+--                                 or 'dead_lettered') and moves the position
+-- o_last_sequence is the position after the call. An event id already
+-- recorded at another position of the group is refused (MI002): event ids
+-- are unique per event, so that is a producer bug, not a redelivery.
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.inbox_apply(
+  p_consumer_group text, p_event_id uuid, p_producer text, p_aggregate_type text,
+  p_aggregate_id text, p_sequence bigint, p_event_type text, p_topic text,
+  p_partition integer, p_offset bigint, p_outcome text,
+  OUT o_outcome text, OUT o_last_sequence bigint)
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, {{.Schema}} AS $$
+DECLARE
+  v_service text := nullif(current_setting('mizan.service', true), '');
+  v_last    bigint;
+BEGIN
+  IF v_service IS NULL OR v_service !~ '^[a-z][a-z0-9-]{1,30}$' THEN
+    RAISE EXCEPTION USING ERRCODE = 'ML017', MESSAGE = 'mizan.service is not set or invalid';
+  END IF;
+  IF p_outcome IS NULL OR p_outcome NOT IN ('applied', 'dead_lettered') OR p_sequence IS NULL OR p_sequence < 1 THEN
+    RAISE EXCEPTION USING ERRCODE = 'MI002', MESSAGE = 'inbox_apply: outcome must be applied or dead_lettered and sequence at least 1';
+  END IF;
+  INSERT INTO {{.Schema}}.inbox_position (consumer_group, producer, aggregate_type, aggregate_id, last_sequence)
+  VALUES (p_consumer_group, p_producer, p_aggregate_type, p_aggregate_id, 0)
+  ON CONFLICT DO NOTHING;
+  SELECT p.last_sequence INTO v_last FROM {{.Schema}}.inbox_position p
+  WHERE p.consumer_group = p_consumer_group AND p.producer = p_producer
+    AND p.aggregate_type = p_aggregate_type AND p.aggregate_id = p_aggregate_id
+  FOR UPDATE;
+  IF p_sequence <= v_last THEN
+    o_outcome := 'duplicate';
+    o_last_sequence := v_last;
+    RETURN;
+  END IF;
+  IF p_sequence > v_last + 1 THEN
+    o_outcome := 'gap';
+    o_last_sequence := v_last;
+    RETURN;
+  END IF;
+  IF EXISTS (SELECT 1 FROM {{.Schema}}.inbox i WHERE i.consumer_group = p_consumer_group AND i.event_id = p_event_id) THEN
+    RAISE EXCEPTION USING ERRCODE = 'MI002',
+      MESSAGE = format('inbox_apply: event %s was already recorded at another stream position', p_event_id);
+  END IF;
+  INSERT INTO {{.Schema}}.inbox (consumer_group, event_id, producer, aggregate_type, aggregate_id, sequence,
+    event_type, outcome, topic, kafka_partition, kafka_offset, consumer)
+  VALUES (p_consumer_group, p_event_id, p_producer, p_aggregate_type, p_aggregate_id, p_sequence,
+    p_event_type, p_outcome, p_topic, p_partition, p_offset, v_service);
+  UPDATE {{.Schema}}.inbox_position p SET last_sequence = p_sequence, last_event_id = p_event_id, updated_at = now()
+  WHERE p.consumer_group = p_consumer_group AND p.producer = p_producer
+    AND p.aggregate_type = p_aggregate_type AND p.aggregate_id = p_aggregate_id;
+  o_outcome := p_outcome;
+  o_last_sequence := p_sequence;
+END $$;
+-- +goose StatementEnd
+
+-- Records a record the consumer could not apply. Idempotent per Kafka
+-- position: re-reading the same record after a crash records it once.
+-- Returns the dead letter's id, or NULL if that record was already recorded.
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.inbox_dead_letter(
+  p_consumer_group text, p_topic text, p_partition integer, p_offset bigint,
+  p_key bytea, p_value bytea, p_event_id uuid, p_producer text, p_aggregate_type text,
+  p_aggregate_id text, p_sequence bigint, p_event_type text, p_reason text, p_error text)
+RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, {{.Schema}} AS $$
+DECLARE
+  v_service text := nullif(current_setting('mizan.service', true), '');
+  v_id      bigint;
+BEGIN
+  IF v_service IS NULL OR v_service !~ '^[a-z][a-z0-9-]{1,30}$' THEN
+    RAISE EXCEPTION USING ERRCODE = 'ML017', MESSAGE = 'mizan.service is not set or invalid';
+  END IF;
+  INSERT INTO {{.Schema}}.inbox_dead_letter (consumer_group, topic, kafka_partition, kafka_offset, record_key,
+    record_value, event_id, producer, aggregate_type, aggregate_id, sequence, event_type, reason, error, consumer)
+  VALUES (p_consumer_group, p_topic, p_partition, p_offset, p_key, p_value, p_event_id, p_producer,
+    p_aggregate_type, p_aggregate_id, p_sequence, p_event_type, p_reason, left(p_error, 2000), v_service)
+  ON CONFLICT (consumer_group, topic, kafka_partition, kafka_offset) DO NOTHING
+  RETURNING id INTO v_id;
+  RETURN v_id;
+END $$;
+-- +goose StatementEnd
+
+-- Operator only (not granted to the app): moves a stream that waits on a
+-- gap past events that will never arrive, and records who did it and why.
+-- Run it as the schema owner after confirming in the producer's outbox that
+-- the missing events do not exist; then restart the group's consumers, which
+-- re-read from the held offset and apply what follows.
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.inbox_skip(
+  p_consumer_group text, p_producer text, p_aggregate_type text, p_aggregate_id text,
+  p_to_sequence bigint, p_reason text)
+RETURNS bigint LANGUAGE plpgsql SET search_path = pg_catalog, {{.Schema}} AS $$
+DECLARE
+  v_last bigint;
+BEGIN
+  INSERT INTO {{.Schema}}.inbox_position (consumer_group, producer, aggregate_type, aggregate_id, last_sequence)
+  VALUES (p_consumer_group, p_producer, p_aggregate_type, p_aggregate_id, 0)
+  ON CONFLICT DO NOTHING;
+  SELECT p.last_sequence INTO v_last FROM {{.Schema}}.inbox_position p
+  WHERE p.consumer_group = p_consumer_group AND p.producer = p_producer
+    AND p.aggregate_type = p_aggregate_type AND p.aggregate_id = p_aggregate_id
+  FOR UPDATE;
+  IF p_to_sequence IS NULL OR p_to_sequence <= v_last THEN
+    RAISE EXCEPTION USING ERRCODE = 'MI002', MESSAGE = format('inbox_skip: stream is already at %s', v_last);
+  END IF;
+  INSERT INTO {{.Schema}}.inbox_skip (consumer_group, producer, aggregate_type, aggregate_id, from_sequence, to_sequence, reason)
+  VALUES (p_consumer_group, p_producer, p_aggregate_type, p_aggregate_id, v_last, p_to_sequence, p_reason);
+  UPDATE {{.Schema}}.inbox_position p SET last_sequence = p_to_sequence, last_event_id = NULL, updated_at = now()
+  WHERE p.consumer_group = p_consumer_group AND p.producer = p_producer
+    AND p.aggregate_type = p_aggregate_type AND p.aggregate_id = p_aggregate_id;
+  RETURN v_last;
+END $$;
+-- +goose StatementEnd
+
+-- Operator only: marks a dead letter handled (replayed, or judged harmless).
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.inbox_resolve_dead_letter(p_id bigint, p_resolution text)
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog, {{.Schema}} AS $$
+BEGIN
+  UPDATE {{.Schema}}.inbox_dead_letter SET resolved_at = now(), resolution = p_resolution WHERE id = p_id;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION USING ERRCODE = 'MI002', MESSAGE = format('dead letter %s does not exist', p_id);
+  END IF;
+END $$;
+-- +goose StatementEnd
+
+-- Deletes inbox rows older than p_older_than, at least 7 days (the topics'
+-- retention): positions alone still refuse every redelivery after that.
+-- Returns the number deleted.
+-- +goose StatementBegin
+CREATE FUNCTION {{.Schema}}.inbox_reap(p_older_than interval)
+RETURNS bigint LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, {{.Schema}} AS $$
+DECLARE
+  v_n bigint;
+BEGIN
+  IF p_older_than < interval '7 days' THEN
+    RAISE EXCEPTION USING ERRCODE = 'MI002', MESSAGE = 'inbox_reap: keep inbox rows at least 7 days';
+  END IF;
+  DELETE FROM {{.Schema}}.inbox WHERE applied_at < now() - p_older_than;
+  GET DIAGNOSTICS v_n = ROW_COUNT;
+  RETURN v_n;
+END $$;
+-- +goose StatementEnd
+
+-- Grants. The app role writes only through inbox_apply, inbox_dead_letter
+-- and inbox_reap and cannot touch the tables; the auditor reads everything.
+-- inbox_skip and inbox_resolve_dead_letter stay with the owner.
+REVOKE EXECUTE ON FUNCTION {{.Schema}}.inbox_guard(),
+  {{.Schema}}.inbox_apply(text, uuid, text, text, text, bigint, text, text, integer, bigint, text),
+  {{.Schema}}.inbox_dead_letter(text, text, integer, bigint, bytea, bytea, uuid, text, text, text, bigint, text, text, text),
+  {{.Schema}}.inbox_skip(text, text, text, text, bigint, text),
+  {{.Schema}}.inbox_resolve_dead_letter(bigint, text),
+  {{.Schema}}.inbox_reap(interval) FROM PUBLIC;
+GRANT USAGE ON SCHEMA {{.Schema}} TO mizan_{{.Schema}}_app, mizan_{{.Schema}}_auditor;
+GRANT EXECUTE ON FUNCTION
+  {{.Schema}}.inbox_apply(text, uuid, text, text, text, bigint, text, text, integer, bigint, text),
+  {{.Schema}}.inbox_dead_letter(text, text, integer, bigint, bytea, bytea, uuid, text, text, text, bigint, text, text, text),
+  {{.Schema}}.inbox_reap(interval) TO mizan_{{.Schema}}_app;
+GRANT SELECT ON {{.Schema}}.inbox_position, {{.Schema}}.inbox, {{.Schema}}.inbox_dead_letter,
+  {{.Schema}}.inbox_skip TO mizan_{{.Schema}}_auditor;

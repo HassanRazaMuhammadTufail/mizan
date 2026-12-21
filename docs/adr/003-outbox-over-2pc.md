@@ -1,6 +1,6 @@
 # ADR-003 — Outbox pattern over two-phase commit
 
-**Status:** proposed (revised) · **Date:** 2026-12-17 · Revised 2026-12-19
+**Status:** proposed (revised) · **Date:** 2026-12-17 · Revised 2026-12-21
 
 ## Context
 
@@ -101,9 +101,29 @@ order is not commit order across the table. What consumers need is order per
 aggregate (per account or payment). Writes to one aggregate are serialised by
 its row lock and the outbox row is written after the lock is taken, so one
 aggregate's events are committed in order; one publisher sends them in order
-to one Kafka partition (same key). Consumers still check the aggregate's
-version and ignore anything older than what they have seen, so a republished
-or late event cannot move them backwards.
+to one Kafka partition (same key).
+
+That order can still break on the way: a batch that fails part-way is resent
+from each aggregate's first unacknowledged event, so a consumer can read
+`1 2 4 3 4`; a lease handover can deliver duplicates. "Ignore anything older
+than what you have seen" is therefore wrong: it applies 4 on first sight and
+then drops 3 as old, losing it for good. The consumer rule
+(`internal/platform/inbox`) is exact. Per consumer group and stream
+(producer, aggregate type, aggregate id), with `n` the last sequence applied:
+
+- sequence `n+1`: apply it, in the same database transaction that records it
+  in the inbox and moves `n`;
+- sequence `<= n`: a duplicate; skip it (counted);
+- sequence `> n+1`: a gap; do not apply it and do not commit the Kafka offset
+  past it. Keep reading the partition, because the resend that fills the gap
+  comes after it, and close the gap once `n` reaches the highest sequence
+  seen. A gap open longer than a bounded wait is reported (log and metric)
+  for an operator, and is never skipped automatically.
+
+Kafka offsets are committed only after the database commit, so a consumer
+that dies in between re-reads records the inbox already holds and skips
+them: the handler's effect happens once per group (effectively once), on top
+of at-least-once delivery.
 
 **Bad.** Added latency — events appear downstream after the publisher polls,
 not at commit. Polling every 100ms bounds this acceptably for AML and
