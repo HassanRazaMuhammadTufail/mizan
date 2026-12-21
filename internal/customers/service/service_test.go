@@ -98,6 +98,9 @@ func (f *fakeStore) CreateCustomer(_ context.Context, id db.Identity, p store.Ne
 		return store.Created{}, f.failWith
 	}
 	for _, c := range f.customers {
+		if p.IdentitySubject.Valid && c.IdentitySubject == p.IdentitySubject {
+			return store.Created{}, store.ErrSubjectBound
+		}
 		for _, ix := range dup {
 			if int(c.EmiratesIDIndexVersion) == ix.KeyVersion && bytes.Equal(c.EmiratesIDIndexMac, ix.MAC) {
 				return store.Created{}, store.ErrDuplicateEmiratesID
@@ -119,7 +122,18 @@ func (f *fakeStore) GetCustomer(_ context.Context, _ db.Identity, cid uuid.UUID)
 	}
 	return store.Customer{ID: cid, Status: "pending", Tier: "basic", FullName: c.FullName, DateOfBirth: c.DateOfBirth,
 		Nationality: c.Nationality, Mobile: c.Mobile, Email: c.Email, ScreeningStatus: "not_screened",
-		EmiratesIDIndexVersion: c.EmiratesIDIndexVersion, CreateRequestHash: c.CreateRequestHash}, nil
+		EmiratesIDIndexVersion: c.EmiratesIDIndexVersion, CreateRequestHash: c.CreateRequestHash, IdentitySubject: c.IdentitySubject}, nil
+}
+
+func (f *fakeStore) CustomerIDBySubject(_ context.Context, _ db.Identity, subject string) (uuid.UUID, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for cid, c := range f.customers {
+		if c.IdentitySubject.Valid && c.IdentitySubject.String == subject {
+			return cid, nil
+		}
+	}
+	return uuid.Nil, store.ErrNotFound
 }
 
 type unit struct {
@@ -139,7 +153,7 @@ func newUnit(t *testing.T) unit {
 	}
 	logs := &bytes.Buffer{}
 	st := newFakeStore()
-	svc, err := New(Deps{Store: st, Kyc: (*store.Store)(nil), Screening: fakeScreen{}, Changes: (*store.Store)(nil), Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{},
+	svc, err := New(Deps{Store: st, Kyc: (*store.Store)(nil), Screening: fakeScreen{}, Changes: (*store.Store)(nil), Pii: (*store.Store)(nil), Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{},
 		Logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {
 		t.Fatal(err)

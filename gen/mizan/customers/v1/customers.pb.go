@@ -695,7 +695,8 @@ const (
 	// ALREADY_EXISTS. The idempotency key was used before for a different
 	// request.
 	ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_REUSED ErrorReason = 4
-	// NOT_FOUND. No such customer.
+	// NOT_FOUND. No such customer, or (for a customer actor) not the actor's
+	// own customer: the two are not told apart.
 	ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND ErrorReason = 5
 	// ALREADY_EXISTS. Another customer has this Emirates ID number.
 	ErrorReason_ERROR_REASON_DUPLICATE_EMIRATES_ID ErrorReason = 6
@@ -743,6 +744,12 @@ const (
 	// example closed, not active for a tier change, no confirmed screening case
 	// for a freeze lift, no enhanced due diligence flag to clear).
 	ErrorReason_ERROR_REASON_CHANGE_NOT_ALLOWED ErrorReason = 22
+	// ALREADY_EXISTS. The customer actor's identity subject is already bound to
+	// a customer: one customer per subject.
+	ErrorReason_ERROR_REASON_CUSTOMER_ALREADY_ONBOARDED ErrorReason = 23
+	// RESOURCE_EXHAUSTED. This person has used today's allowance of
+	// RevealCustomerPii calls. Nothing was revealed or recorded.
+	ErrorReason_ERROR_REASON_PII_REVEAL_LIMIT_REACHED ErrorReason = 24
 )
 
 // Enum value maps for ErrorReason.
@@ -771,6 +778,8 @@ var (
 		20: "ERROR_REASON_CHANGE_REQUEST_EXPIRED",
 		21: "ERROR_REASON_CHANGE_ALREADY_PENDING",
 		22: "ERROR_REASON_CHANGE_NOT_ALLOWED",
+		23: "ERROR_REASON_CUSTOMER_ALREADY_ONBOARDED",
+		24: "ERROR_REASON_PII_REVEAL_LIMIT_REACHED",
 	}
 	ErrorReason_value = map[string]int32{
 		"ERROR_REASON_UNSPECIFIED":                      0,
@@ -796,6 +805,8 @@ var (
 		"ERROR_REASON_CHANGE_REQUEST_EXPIRED":           20,
 		"ERROR_REASON_CHANGE_ALREADY_PENDING":           21,
 		"ERROR_REASON_CHANGE_NOT_ALLOWED":               22,
+		"ERROR_REASON_CUSTOMER_ALREADY_ONBOARDED":       23,
+		"ERROR_REASON_PII_REVEAL_LIMIT_REACHED":         24,
 	}
 )
 
@@ -1133,9 +1144,12 @@ type CustomerPii struct {
 	Mobile string `protobuf:"bytes,5,opt,name=mobile,proto3" json:"mobile,omitempty"`
 	Email  string `protobuf:"bytes,6,opt,name=email,proto3" json:"email,omitempty"`
 	// 15 digits, written 784-YYYY-NNNNNNN-C.
-	EmiratesId    string `protobuf:"bytes,7,opt,name=emirates_id,json=emiratesId,proto3" json:"emirates_id,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	EmiratesId string `protobuf:"bytes,7,opt,name=emirates_id,json=emiratesId,proto3" json:"emirates_id,omitempty"`
+	// True if the customer is closed and their mobile and email were replaced
+	// by placeholders (data retention); mobile and email are then those.
+	ContactAnonymised bool `protobuf:"varint,8,opt,name=contact_anonymised,json=contactAnonymised,proto3" json:"contact_anonymised,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
 }
 
 func (x *CustomerPii) Reset() {
@@ -1215,6 +1229,13 @@ func (x *CustomerPii) GetEmiratesId() string {
 		return x.EmiratesId
 	}
 	return ""
+}
+
+func (x *CustomerPii) GetContactAnonymised() bool {
+	if x != nil {
+		return x.ContactAnonymised
+	}
+	return false
 }
 
 // KycRecord is one KYC submission and its outcome.
@@ -2287,10 +2308,12 @@ func (x *RevealCustomerPiiRequest) GetCaseRef() string {
 }
 
 type RevealCustomerPiiResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Pii           *CustomerPii           `protobuf:"bytes,1,opt,name=pii,proto3" json:"pii,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Pii   *CustomerPii           `protobuf:"bytes,1,opt,name=pii,proto3" json:"pii,omitempty"`
+	// How many more reveals this person may make today.
+	RevealsRemainingToday int32 `protobuf:"varint,2,opt,name=reveals_remaining_today,json=revealsRemainingToday,proto3" json:"reveals_remaining_today,omitempty"`
+	unknownFields         protoimpl.UnknownFields
+	sizeCache             protoimpl.SizeCache
 }
 
 func (x *RevealCustomerPiiResponse) Reset() {
@@ -2328,6 +2351,13 @@ func (x *RevealCustomerPiiResponse) GetPii() *CustomerPii {
 		return x.Pii
 	}
 	return nil
+}
+
+func (x *RevealCustomerPiiResponse) GetRevealsRemainingToday() int32 {
+	if x != nil {
+		return x.RevealsRemainingToday
+	}
+	return 0
 }
 
 type SubmitKycRequest struct {
@@ -3511,7 +3541,7 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"approvedBy\x12;\n" +
 	"\vapproved_at\x18\f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
 	"approvedAt\x12#\n" +
-	"\rledger_synced\x18\r \x01(\bR\fledgerSynced\"\xf3\x01\n" +
+	"\rledger_synced\x18\r \x01(\bR\fledgerSynced\"\xa2\x02\n" +
 	"\vCustomerPii\x12\x1f\n" +
 	"\vcustomer_id\x18\x01 \x01(\tR\n" +
 	"customerId\x12\x1b\n" +
@@ -3521,7 +3551,8 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\x06mobile\x18\x05 \x01(\tR\x06mobile\x12\x14\n" +
 	"\x05email\x18\x06 \x01(\tR\x05email\x12\x1f\n" +
 	"\vemirates_id\x18\a \x01(\tR\n" +
-	"emiratesId\"\xca\x03\n" +
+	"emiratesId\x12-\n" +
+	"\x12contact_anonymised\x18\b \x01(\bR\x11contactAnonymised\"\xca\x03\n" +
 	"\tKycRecord\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1f\n" +
 	"\vcustomer_id\x18\x02 \x01(\tR\n" +
@@ -3613,9 +3644,10 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\vcustomer_id\x18\x01 \x01(\tR\n" +
 	"customerId\x12;\n" +
 	"\apurpose\x18\x02 \x01(\x0e2!.mizan.customers.v1.RevealPurposeR\apurpose\x12\x19\n" +
-	"\bcase_ref\x18\x03 \x01(\tR\acaseRef\"N\n" +
+	"\bcase_ref\x18\x03 \x01(\tR\acaseRef\"\x86\x01\n" +
 	"\x19RevealCustomerPiiResponse\x121\n" +
-	"\x03pii\x18\x01 \x01(\v2\x1f.mizan.customers.v1.CustomerPiiR\x03pii\"\xd6\x01\n" +
+	"\x03pii\x18\x01 \x01(\v2\x1f.mizan.customers.v1.CustomerPiiR\x03pii\x126\n" +
+	"\x17reveals_remaining_today\x18\x02 \x01(\x05R\x15revealsRemainingToday\"\xd6\x01\n" +
 	"\x10SubmitKycRequest\x12'\n" +
 	"\x0fidempotency_key\x18\x01 \x01(\tR\x0eidempotencyKey\x12\x1f\n" +
 	"\vcustomer_id\x18\x02 \x01(\tR\n" +
@@ -3752,7 +3784,7 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\x19REVEAL_PURPOSE_KYC_REVIEW\x10\x01\x12#\n" +
 	"\x1fREVEAL_PURPOSE_SANCTIONS_REVIEW\x10\x02\x12#\n" +
 	"\x1fREVEAL_PURPOSE_CUSTOMER_SUPPORT\x10\x03\x12%\n" +
-	"!REVEAL_PURPOSE_REGULATORY_REQUEST\x10\x04*\xa0\a\n" +
+	"!REVEAL_PURPOSE_REGULATORY_REQUEST\x10\x04*\xf8\a\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cERROR_REASON_INVALID_REQUEST\x10\x01\x12!\n" +
@@ -3777,7 +3809,9 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"-ERROR_REASON_CHANGE_REQUEST_STATE_NOT_ALLOWED\x10\x13\x12'\n" +
 	"#ERROR_REASON_CHANGE_REQUEST_EXPIRED\x10\x14\x12'\n" +
 	"#ERROR_REASON_CHANGE_ALREADY_PENDING\x10\x15\x12#\n" +
-	"\x1fERROR_REASON_CHANGE_NOT_ALLOWED\x10\x162\xe8\v\n" +
+	"\x1fERROR_REASON_CHANGE_NOT_ALLOWED\x10\x16\x12+\n" +
+	"'ERROR_REASON_CUSTOMER_ALREADY_ONBOARDED\x10\x17\x12)\n" +
+	"%ERROR_REASON_PII_REVEAL_LIMIT_REACHED\x10\x182\xe8\v\n" +
 	"\x0fCustomerService\x12g\n" +
 	"\x0eCreateCustomer\x12).mizan.customers.v1.CreateCustomerRequest\x1a*.mizan.customers.v1.CreateCustomerResponse\x12^\n" +
 	"\vGetCustomer\x12&.mizan.customers.v1.GetCustomerRequest\x1a'.mizan.customers.v1.GetCustomerResponse\x12p\n" +

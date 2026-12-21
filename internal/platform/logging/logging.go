@@ -34,7 +34,10 @@ var sensitive = map[string]bool{
 	"iban":          true,
 	"dateofbirth":   true,
 	"phone":         true,
+	"mobile":        true,
+	"msisdn":        true,
 	"email":         true,
+	"fullname":      true,
 }
 
 // IsSensitive reports whether an attribute with this key is masked.

@@ -28,6 +28,7 @@ sql:
       - migrations/customers/00002_account_numbers.sql
       - migrations/customers/00003_screening.sql
       - migrations/customers/00004_change_requests.sql
+      - migrations/customers/00005_identity_and_pii.sql
     queries: internal/customers/store/queries
     gen:
       go:

@@ -103,6 +103,11 @@ func (s *Service) SubmitKyc(ctx context.Context, req *customersv1.SubmitKycReque
 	if err != nil {
 		return nil, err
 	}
+	// Before the idempotency lookup: a replay must not reach another
+	// customer's record either.
+	if err := s.ownCustomer(ctx, id, cid); err != nil {
+		return nil, err
+	}
 	if req.GetMethod() != customersv1.KycMethod_KYC_METHOD_EMIRATES_ID_MOCK {
 		return nil, invalid("method", "must be KYC_METHOD_EMIRATES_ID_MOCK")
 	}
@@ -293,6 +298,9 @@ func (s *Service) GetKycStatus(ctx context.Context, req *customersv1.GetKycStatu
 	if err != nil {
 		return nil, err
 	}
+	if err := s.ownCustomer(ctx, id, cid); err != nil {
+		return nil, err
+	}
 	c, err := s.store.GetCustomer(ctx, id, cid)
 	if errors.Is(err, store.ErrNotFound) {
 		return nil, customerNotFound()
@@ -329,6 +337,9 @@ func (s *Service) GetCustomerLimits(ctx context.Context, req *customersv1.GetCus
 	}
 	cid, err := parseID("customer_id", req.GetCustomerId())
 	if err != nil {
+		return nil, err
+	}
+	if err := s.ownCustomer(ctx, id, cid); err != nil {
 		return nil, err
 	}
 	c, err := s.store.GetCustomer(ctx, id, cid)

@@ -13,7 +13,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/status"
 
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerstest"
@@ -60,7 +59,7 @@ func TestCustomersEndToEnd(t *testing.T) {
 	}
 	logs := &syncBuffer{}
 	log := logging.New(logs, "customers", slog.LevelDebug)
-	svc, err := New(Deps{Store: st, Kyc: st, Screening: st, Changes: st, Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{}, Logger: log})
+	svc, err := New(Deps{Store: st, Kyc: st, Screening: st, Changes: st, Pii: st, Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{}, Logger: log})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -207,16 +206,9 @@ func TestCustomersEndToEnd(t *testing.T) {
 		wantStatus(t, err, codes.PermissionDenied, "RPC_NOT_ALLOWED")
 	})
 
-	t.Run("RevealCustomerPii is UNIMPLEMENTED until P2.8", func(t *testing.T) {
-		console := as(Console, "user:staff-7")
-		_, err := client.RevealCustomerPii(console, &customersv1.RevealCustomerPiiRequest{CustomerId: cid.String()})
-		wantCode := func(err error) {
-			t.Helper()
-			if status.Code(err) != codes.Unimplemented {
-				t.Fatalf("got %v", err)
-			}
-		}
-		wantCode(err)
+	t.Run("RevealCustomerPii needs a purpose and a case reference", func(t *testing.T) {
+		_, err := client.RevealCustomerPii(as(Console, "user:staff-7"), &customersv1.RevealCustomerPiiRequest{CustomerId: cid.String()})
+		wantStatus(t, err, codes.InvalidArgument, "INVALID_REQUEST")
 	})
 
 	t.Run("one audit row per customer created, chain intact", func(t *testing.T) {

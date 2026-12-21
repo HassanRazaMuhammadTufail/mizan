@@ -507,6 +507,8 @@ type CustomersCustomer struct {
 	CreatedAt              pgtype.Timestamptz
 	UpdatedAt              pgtype.Timestamptz
 	EnhancedDueDiligence   bool
+	IdentitySubject        pgtype.Text
+	ContactAnonymisedAt    pgtype.Timestamptz
 }
 
 type CustomersCustomerAccount struct {

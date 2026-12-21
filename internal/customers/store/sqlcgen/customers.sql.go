@@ -13,6 +13,35 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const anonymiseContact = `-- name: AnonymiseContact :one
+SELECT customers.anonymise_contact($1)::boolean AS found
+`
+
+func (q *Queries) AnonymiseContact(ctx context.Context, customerID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, anonymiseContact, customerID)
+	var found bool
+	err := row.Scan(&found)
+	return found, err
+}
+
+const countPiiReveals = `-- name: CountPiiReveals :one
+SELECT count(*) FROM customers.audit_log
+WHERE action = 'pii.revealed' AND actor = $1 AND at >= $2
+`
+
+type CountPiiRevealsParams struct {
+	Actor string
+	Since pgtype.Timestamptz
+}
+
+// How many reveals this person has made since the start of the day.
+func (q *Queries) CountPiiReveals(ctx context.Context, arg CountPiiRevealsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countPiiReveals, arg.Actor, arg.Since)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const findCustomerByEmiratesIDIndex = `-- name: FindCustomerByEmiratesIDIndex :many
 SELECT id FROM customers.customers
 WHERE emirates_id_index_version = $1 AND emirates_id_index_mac = $2
@@ -46,7 +75,7 @@ func (q *Queries) FindCustomerByEmiratesIDIndex(ctx context.Context, arg FindCus
 const getCustomer = `-- name: GetCustomer :one
 SELECT c.id, c.status, c.tier, c.full_name, c.date_of_birth, c.nationality, c.mobile, c.email,
        c.screening_status, c.enhanced_due_diligence, c.emirates_id_index_version, c.create_request_hash,
-       c.created_at, c.updated_at,
+       c.created_at, c.updated_at, c.identity_subject,
        coalesce(k.state::text, '')::text AS kyc_state
 FROM customers.customers c
 LEFT JOIN LATERAL (
@@ -71,6 +100,7 @@ type GetCustomerRow struct {
 	CreateRequestHash      []byte
 	CreatedAt              pgtype.Timestamptz
 	UpdatedAt              pgtype.Timestamptz
+	IdentitySubject        pgtype.Text
 	KycState               string
 }
 
@@ -93,6 +123,7 @@ func (q *Queries) GetCustomer(ctx context.Context, id uuid.UUID) (GetCustomerRow
 		&i.CreateRequestHash,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IdentitySubject,
 		&i.KycState,
 	)
 	return i, err
@@ -113,6 +144,53 @@ func (q *Queries) GetCustomerIDByIdempotencyKey(ctx context.Context, arg GetCust
 	var id uuid.UUID
 	err := row.Scan(&id)
 	return id, err
+}
+
+const getCustomerIDBySubject = `-- name: GetCustomerIDBySubject :one
+SELECT id FROM customers.customers WHERE identity_subject = $1
+`
+
+// The customer a customer identity subject is bound to (customer actors).
+func (q *Queries) GetCustomerIDBySubject(ctx context.Context, subject pgtype.Text) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getCustomerIDBySubject, subject)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
+}
+
+const getCustomerPii = `-- name: GetCustomerPii :one
+SELECT id, full_name, date_of_birth, nationality, mobile, email, emirates_id_envelope,
+       contact_anonymised_at
+FROM customers.customers WHERE id = $1
+`
+
+type GetCustomerPiiRow struct {
+	ID                  uuid.UUID
+	FullName            string
+	DateOfBirth         time.Time
+	Nationality         string
+	Mobile              string
+	Email               string
+	EmiratesIDEnvelope  []byte
+	ContactAnonymisedAt pgtype.Timestamptz
+}
+
+// The full personal data RevealCustomerPii returns, with the Emirates ID
+// envelope the service opens.
+func (q *Queries) GetCustomerPii(ctx context.Context, id uuid.UUID) (GetCustomerPiiRow, error) {
+	row := q.db.QueryRow(ctx, getCustomerPii, id)
+	var i GetCustomerPiiRow
+	err := row.Scan(
+		&i.ID,
+		&i.FullName,
+		&i.DateOfBirth,
+		&i.Nationality,
+		&i.Mobile,
+		&i.Email,
+		&i.EmiratesIDEnvelope,
+		&i.ContactAnonymisedAt,
+	)
+	return i, err
 }
 
 const getEmiratesIDEnvelope = `-- name: GetEmiratesIDEnvelope :one
@@ -157,11 +235,11 @@ const insertCustomer = `-- name: InsertCustomer :one
 INSERT INTO customers.customers (
   id, full_name, date_of_birth, nationality, mobile, email,
   emirates_id_envelope, emirates_id_index_version, emirates_id_index_mac,
-  create_idempotency_key, create_request_hash
+  create_idempotency_key, create_request_hash, identity_subject
 ) VALUES (
   $1, $2, $3, $4, $5, $6,
   $7, $8, $9,
-  $10, $11
+  $10, $11, $12
 )
 RETURNING status, tier, screening_status, created_at, updated_at
 `
@@ -178,6 +256,7 @@ type InsertCustomerParams struct {
 	EmiratesIDIndexMac     []byte
 	CreateIdempotencyKey   string
 	CreateRequestHash      []byte
+	IdentitySubject        pgtype.Text
 }
 
 type InsertCustomerRow struct {
@@ -203,6 +282,7 @@ func (q *Queries) InsertCustomer(ctx context.Context, arg InsertCustomerParams) 
 		arg.EmiratesIDIndexMac,
 		arg.CreateIdempotencyKey,
 		arg.CreateRequestHash,
+		arg.IdentitySubject,
 	)
 	var i InsertCustomerRow
 	err := row.Scan(
@@ -213,4 +293,16 @@ func (q *Queries) InsertCustomer(ctx context.Context, arg InsertCustomerParams) 
 		&i.UpdatedAt,
 	)
 	return i, err
+}
+
+const lockPiiReveals = `-- name: LockPiiReveals :exec
+SELECT pg_advisory_xact_lock(5573769143106612689)
+`
+
+// Serialises reveals so the daily count below cannot be raced: the audit
+// log's own chain lock (audit.LockKey("customers")), which the audit row
+// written in the same transaction takes anyway.
+func (q *Queries) LockPiiReveals(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockPiiReveals)
+	return err
 }
