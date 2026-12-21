@@ -19,6 +19,7 @@ browser ── https://staff.localhost:8443 ──> Kong ──┬─ "/" "/app.
 | Sign-in, sign-out, acting person and role in the header | (Keycloak) | Built |
 | Customer lookup: masked profile, KYC, accounts, limits | GetCustomer, GetKycStatus, GetCustomerLimits | Built |
 | Sanctions screening queue; confirm (freeze) or request dismissal; approve a dismissal | ListScreeningCases, ResolveScreeningMatch, ApproveScreeningDismissal | Built |
+| Payments to check for a suspended customer (open or confirmed case; shown after a confirm): outbound payments from 15 minutes before the case opened that may have left (issue #169, payments.md decision 66) | ListPayments | Built |
 | Change request (maker), from the customer screen; only the kinds the role may make | RequestCustomerChange | Built |
 | Approvals queue (checker): approve or reject | ListCustomerChanges, ApproveCustomerChange, RejectCustomerChange | Built |
 | Payment lookup; a customer's payments | GetPayment, ListPayments | Built |

@@ -5,6 +5,8 @@ import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 const C1 = "0198c000-0000-7000-8000-0000000000c1";
+const C2 = "0198c000-0000-7000-8000-0000000000c2";
+const P_SLIPPED = "0198d000-0000-7000-8000-0000000000d2";
 const EXPIRED_CHANGE = "0198f100-0000-7000-8000-000000000062";
 const AL_OPEN = "0198aa00-0000-7000-8000-0000000000e1";
 const AL_REVIEW = "0198aa00-0000-7000-8000-0000000000e2";
@@ -162,6 +164,25 @@ test("role-gated actions are hidden or disabled for each role", async ({ page })
   await page.locator("#screening-state").selectOption({ label: "dismissal requested" });
   await page.getByRole("button", { name: "Approve dismissal" }).click();
   await expect(page.locator("#messages .notice")).toHaveText("Dismissal approved.");
+  expect(w.problems).toEqual([]);
+});
+
+test("a sanctions freeze lists the customer's payments that may have left (issue #169)", async ({ page }) => {
+  const w = watch(page);
+  await login(page, "compliance1");
+  await page.locator("nav button[data-route=screening]").click();
+  // The open case's customer is suspended since the case opened: staff can check before deciding.
+  await page.getByRole("button", { name: "Payments to check" }).click();
+  await expect(page.locator("#payments-to-check tbody tr")).toHaveCount(1);
+  // Confirming shows the list again, for the frozen customer.
+  await page.locator("#payments-to-check").evaluate((el) => el.replaceChildren());
+  await page.getByRole("button", { name: "Confirm match (freeze)" }).click();
+  await page.getByRole("button", { name: "Yes, freeze now" }).click();
+  await expect(page.locator("#messages .notice")).toHaveText("Match confirmed. The customer and their accounts are frozen.");
+  // Only the payment sent after the case opened: not the voided one, not the one an hour before.
+  await expect(page.locator("#payments-to-check tbody tr")).toHaveCount(1);
+  await expect(page.locator("#payments-to-check tbody tr")).toContainText(P_SLIPPED);
+  await expect(page.locator("#payments-to-check")).toContainText(C2);
   expect(w.problems).toEqual([]);
 });
 

@@ -351,6 +351,9 @@ dismissal_requested --confirm (2nd person disagrees)--> confirmed
   account is **frozen** with reason `sanctions`. A freeze needs no second
   person, so a confirmed match is stopped without delay. Lifting a confirmed
   freeze is a P2.7 change request (`freeze_lift`, see below).
+  A payment whose originator was read just before the suspension can still
+  be sent (payments.md, "A suspension racing the send", decision 66); the
+  console's "Payments to check" lists those for staff.
 * **Dismiss** (`ResolveScreeningMatch`): with no ledger account, one person's
   decision restores the customer at once. With an account the decision commits
   as `dismissal_requested` and customers asks the ledger to lift the block as

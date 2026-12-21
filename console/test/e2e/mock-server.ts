@@ -614,6 +614,7 @@ const staffImpl = {
   },
   listPayments(req: { customerId: string }, ctx: HandlerContext) {
     caller(ctx, "ListPayments");
+    if (req.customerId === C2) return { payments: suspendedPayments(), nextPageToken: "" };
     return { payments: req.customerId === C1 ? [payment()] : [], nextPageToken: "" };
   },
   getAccount(req: { accountId: string }, ctx: HandlerContext) {
@@ -646,6 +647,23 @@ function decidable(id: string, sub: string): CustomerChange {
   if (c.expiresAt && Number(c.expiresAt.seconds) * 1000 <= Date.now()) throw refused(Code.FailedPrecondition, "CHANGE_REQUEST_EXPIRED", "change request expired");
   if (c.requestedBy === `user:${sub}`) throw refused(Code.PermissionDenied, "SAME_MAKER_AND_CHECKER", "the approver made the request");
   return c;
+}
+
+// C2's outbound payments around the opening of its case (two hours ago,
+// fixtures): one sent a minute after (may have left: listed), one voided
+// (stopped: not listed), one an hour before (outside the window: not listed).
+export const P_SLIPPED = "0198d000-0000-7000-8000-0000000000d2";
+function suspendedPayments() {
+  const opened = Date.now() - 2 * 3600_000;
+  const out = (id: string, st: PaymentState, minutes: number) => ({
+    id, kind: PaymentKind.OUTBOUND, state: st, amountMinor: 75_000n, currency: "AED", customerId: C2,
+    createdAt: timestampFromDate(new Date(opened + minutes * 60_000)),
+  });
+  return [
+    out(P_SLIPPED, PaymentState.SENT, 1),
+    out("0198d000-0000-7000-8000-0000000000d3", PaymentState.VOIDED, 0),
+    out("0198d000-0000-7000-8000-0000000000d4", PaymentState.SETTLED, -60),
+  ];
 }
 
 function payment() {

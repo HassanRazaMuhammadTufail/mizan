@@ -594,6 +594,61 @@ is outside Mizan. Every resubmission rebuilds the same message: the name is
 not changeable through any RPC and the IBAN belongs to the account, and the
 rail's duplicate fingerprint uses IBANs, not names, anyway.
 
+### A suspension racing the send (issue #169, item 2)
+
+The originator read and the send are two steps. customers checks the
+customer's status in the read's own transaction and commits; payments then
+builds the pacs.008 and submits it with no second check. A sanctions case
+that opens (customer `suspended`, accounts `debit_blocked`) or a freeze that
+commits **after the read commits and before the rail takes the message**
+does not stop that payment. The window is one request's time between the
+two calls: milliseconds normally, up to the rail client's timeout when the
+submission hangs. Recovery and resubmission ask for the originator again, so
+a payment that did not leave in that first attempt is refused (`voided`, or
+`unknown` with incident `resubmission_originator_refused`); only the first
+send can slip. One case looks stopped but is not: a crash right after the
+send (`after_send` in the failure table) leaves the payment `held` although
+the rail has it, and recovery's second read, refused after the freeze, voids
+it (`originator_<cause>`) while the money still leaves.
+
+**Accepted, not closed** (decision 66). Closing it needs a lease that
+customers honours until payments reports the send (customers refuses to
+suspend a customer with a payment in flight, or the freeze waits for it),
+or a re-check after the send that can no longer unsend. Either ties every
+outbound payment, and every freeze, to the other service being up and
+answering: a freeze must apply at once (customers.md, "Tamper evidence"),
+and payments must not stall on customers' locks. The exposure is one
+payment per customer per race, of an amount already approved under the
+limits before the freeze.
+
+**After the race.** What happens to a slipped payment depends on when the
+rail's ACSC arrives. If it settles while the accounts are only
+`debit_blocked` (case open), the hold settles normally and the payment is
+`settled`. If the freeze (`frozen`) is already in place, the ledger refuses
+to settle the hold (ledger-schema.md, R13) and the payment stays `sent`
+(ACSC recorded) with its hold, retried by recovery until a person acts;
+the money has left at the rail either way.
+
+**Recovery path.** Staff list the payments to check: the console's
+screening queue has "Payments to check" on every open or confirmed case, and
+shows it after "Confirm match" (console.md). It reads the customer's
+payments through the staff API's ListPayments (no new RPC) and lists the
+**outbound** payments created from **15 minutes** before the case opened
+(when the customer was suspended) onwards that may have left: every state
+but `created` and `rejected`, and `voided` only with an `originator_*`
+reason (the crash case above). 15 minutes is far wider than the window,
+so clock differences and a slow submission are covered; a list longer than
+10 pages of 100 says so. For each payment that left, compliance asks the
+beneficiary bank to return the funds. Mizan has no outgoing recall message
+(camt.056); the request goes out of band. The bank's answer is a pacs.004,
+which `ApplyPaymentReturn` already books ("Returns of our outbound
+payments"): the original becomes `returned` and the money is credited to the
+customer's account, which a freeze accepts (inflows are allowed). A return
+for a payment still `sent` because its settle was refused is an incident
+(`return_for_unsettled_payment`, decision 43) and needs a person in the
+ledger and payments both. Not built: an automatic flag or incident from the
+freeze flow itself (customers would have to call payments).
+
 ## Inbound payments and returns (P3.6)
 
 ### Flow
@@ -1357,3 +1412,15 @@ and auditor SELECT (no personal data in it).
     whole payment as before. Inbound payments name the receiving customer, so
     they are unaffected; returns name the original sender, who receives them.
     Tested in `TestInternalTransfers` ("the recipient sees no sender ids").
+66. **A freeze that races the send is accepted, and staff are given the
+    list** (issue #169, item 2, option A). The originator read and the
+    pacs.008 send are separate steps, so a suspension or freeze committing
+    between them does not stop that one payment ("A suspension racing the
+    send"). A cross-service lease or lock would make every payment and every
+    freeze depend on the other service. The console's screening queue lists
+    the customer's outbound payments from 15 minutes before the case opened
+    that may have left (not `created` or `rejected`; `voided` only for an
+    originator refusal) (staff API ListPayments, filtered in the console:
+    `console/src/api/freeze.ts`, tested in `test/unit/freeze.test.ts` and the
+    e2e test "a sanctions freeze lists ..."); staff ask the beneficiary bank
+    for a return, booked as a pacs.004.
