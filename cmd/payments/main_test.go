@@ -90,3 +90,32 @@ func TestConfigRejectsBadValues(t *testing.T) {
 		t.Fatalf("a call timeout longer than the lease was accepted: %v", err)
 	}
 }
+
+func TestConfigRailOptional(t *testing.T) {
+	c, err := loadPaymentsConfig(env(base), noFiles)
+	if err != nil || c.Rail.URL != "" {
+		t.Fatalf("rail configured without RAIL_URL: %+v %v", c.Rail, err)
+	}
+	_, err = loadPaymentsConfig(env(with(map[string]string{"RAIL_URL": "https://rail:8443"})), noFiles)
+	for _, name := range []string{"RAIL_BIC", "RAIL_ORIGINATOR_IBAN", "RAIL_SETTLEMENT_ACCOUNT_ID"} {
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("err = %v, want it to name %s", err, name)
+		}
+	}
+	c, err = loadPaymentsConfig(env(with(map[string]string{"RAIL_URL": "https://rail:8443", "RAIL_BIC": "MIZNAEA0XXX",
+		"RAIL_ORIGINATOR_IBAN": "AE070331234567890123456", "RAIL_SETTLEMENT_ACCOUNT_ID": "01890a5d-ac96-774b-bcce-b302099a8057"})), noFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Rail.ServerName != "simulators" || c.Rail.PeerName != "simulators" || c.Rail.CallbackAddr != ":8443" ||
+		c.Rail.SubmitTimeout != 5*time.Second || c.Rail.TLS != c.TLS || c.Rail.Service.OriginatorName != "Mizan Bank" {
+		t.Fatalf("rail config %+v", c.Rail)
+	}
+	_, err = loadPaymentsConfig(env(with(map[string]string{"RAIL_URL": "https://rail:8443", "RAIL_BIC": "MIZNAEA0XXX",
+		"RAIL_ORIGINATOR_IBAN": "AE070331234567890123456", "RAIL_SETTLEMENT_ACCOUNT_ID": "nope", "RAIL_SUBMIT_TIMEOUT": "20s"})), noFiles)
+	for _, name := range []string{"RAIL_SETTLEMENT_ACCOUNT_ID", "RAIL_SUBMIT_TIMEOUT"} {
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("err = %v, want it to name %s", err, name)
+		}
+	}
+}

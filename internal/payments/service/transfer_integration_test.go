@@ -89,6 +89,20 @@ type env struct {
 	logs       *syncBuffer
 	settlement string
 	n          atomic.Int64
+	// crashAt names the saga point the next payment stops at, as if the
+	// process died there; "" for none. It fires once.
+	crashAt atomic.Pointer[string]
+	// Outbound only (newOutboundEnv).
+	store *store.Store
+	rail  *railEnv
+}
+
+func (e *env) crashPoint(point string) bool {
+	p := e.crashAt.Load()
+	if p == nil || *p != point {
+		return false
+	}
+	return e.crashAt.CompareAndSwap(p, nil)
 }
 
 func listen(t *testing.T) net.Listener {
@@ -113,7 +127,7 @@ func dial(t *testing.T, addr string) *grpc.ClientConn {
 // newEnv runs the real ledger and the real customers service in process,
 // each on its own migrated Postgres, with their per-RPC policies, and the
 // payments service over gRPC with its policy, all as their app roles.
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T, opts ...func(*env, *Deps)) *env {
 	t.Helper()
 	e := &env{ldb: ledgertest.New(t), cdb: customerstest.New(t), pdb: paymentstest.New(t), logs: &syncBuffer{}}
 	ctx := context.Background()
@@ -161,6 +175,14 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { csrv.Stop(ctx) })
 	e.customers = customersv1.NewCustomerServiceClient(dial(t, cln.Addr().String()))
 
+	a, err := e.ledger.OpenAccount(callAs("prove", "system:test", ""), &ledgerv1.OpenAccountRequest{
+		Code: "settlement:test-aani:AED", Type: ledgerv1.AccountType_ACCOUNT_TYPE_ASSET,
+		AccountClass: ledgerv1.AccountClass_ACCOUNT_CLASS_SETTLEMENT, Currency: "AED"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.settlement = a.GetId()
+
 	// Payments.
 	pl, pconn, err := ledgerclient.Dial(lln.Addr().String(), nil)
 	if err != nil {
@@ -177,27 +199,25 @@ func newEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.store = pst
 	log := logging.New(e.logs, "payments", slog.LevelDebug)
 	// Generous timeouts: the three databases share a loaded test machine,
 	// and a timed-out attempt would be a different test.
-	e.svc, err = New(Deps{Store: pst, Ledger: e.crash, Customers: pc, Identity: MetadataIdentity{}, Logger: log,
-		Lease: testLease, CallTimeout: time.Minute})
+	deps := Deps{Store: pst, Ledger: e.crash, Customers: pc, Identity: MetadataIdentity{}, Logger: log,
+		Lease: testLease, CallTimeout: time.Minute}
+	for _, o := range opts {
+		o(e, &deps)
+	}
+	e.svc, err = New(deps)
 	if err != nil {
 		t.Fatal(err)
 	}
+	e.svc.crash = e.crashPoint
 	psrv := NewGRPCServer(e.svc, ServerOptions{Policy: PaymentsPolicy(), Caller: MetadataService, Logger: log})
 	pln := listen(t)
 	go func() { _ = psrv.Serve(pln) }()
 	t.Cleanup(func() { psrv.Stop(ctx) })
 	e.client = paymentsv1.NewPaymentServiceClient(dial(t, pln.Addr().String()))
-
-	a, err := e.ledger.OpenAccount(callAs("prove", "system:test", ""), &ledgerv1.OpenAccountRequest{
-		Code: "settlement:test-aani:AED", Type: ledgerv1.AccountType_ACCOUNT_TYPE_ASSET,
-		AccountClass: ledgerv1.AccountClass_ACCOUNT_CLASS_SETTLEMENT, Currency: "AED"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	e.settlement = a.GetId()
 	return e
 }
 

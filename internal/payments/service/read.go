@@ -17,6 +17,7 @@ import (
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store/sqlcgen"
 )
 
 const (
@@ -164,8 +165,8 @@ func decodePageToken(tok string) (store.PageCursor, error) {
 	return store.PageCursor{CreatedAt: time.Unix(0, n).UTC(), ID: u}, nil
 }
 
-// toPayment is the API form of a payment. Counterparty details would be
-// the masked columns; internal payments have none.
+// toPayment is the API form of a payment. Counterparty details are the
+// masked columns; internal payments have none.
 func toPayment(p store.Payment) *paymentsv1.Payment {
 	out := &paymentsv1.Payment{
 		Id:                  p.ID.String(),
@@ -179,6 +180,17 @@ func toPayment(p store.Payment) *paymentsv1.Payment {
 		Reference:           p.RemittanceInfo.String,
 		LedgerTransactionId: uuidString(p.LedgerTxnID),
 		RejectReason:        p.Reason.String,
+		// Counterparty details are the masked columns only.
+		PayeeId:                uuidString(p.PayeeID),
+		CounterpartyIbanMasked: p.CounterpartyIbanMasked.String,
+		CounterpartyNameMasked: p.CounterpartyNameMasked.String,
+		CounterpartyAgentBic:   p.CounterpartyAgentBic.String,
+		Uetr:                   p.Uetr.String,
+		EndToEndId:             p.EndToEndID.String,
+		RailStatus:             railStatus(p.RailStatus),
+		RailReasonCode:         p.RailReasonCode.String,
+		LedgerHoldId:           uuidString(p.LedgerHoldID),
+		LedgerVoidId:           uuidString(p.LedgerVoidID),
 	}
 	if p.CreatedAt.Valid {
 		out.CreatedAt = timestamppb.New(p.CreatedAt.Time)
@@ -230,4 +242,21 @@ func paymentState(s store.PaymentState) paymentsv1.PaymentState {
 		return paymentsv1.PaymentState_PAYMENT_STATE_RETURNED
 	}
 	return paymentsv1.PaymentState_PAYMENT_STATE_UNSPECIFIED
+}
+
+func railStatus(r sqlcgen.NullPaymentsRailStatus) paymentsv1.RailStatus {
+	if !r.Valid {
+		return paymentsv1.RailStatus_RAIL_STATUS_UNSPECIFIED
+	}
+	switch r.PaymentsRailStatus {
+	case store.RailACCP:
+		return paymentsv1.RailStatus_RAIL_STATUS_ACCP
+	case store.RailPDNG:
+		return paymentsv1.RailStatus_RAIL_STATUS_PDNG
+	case store.RailACSC:
+		return paymentsv1.RailStatus_RAIL_STATUS_ACSC
+	case store.RailRJCT:
+		return paymentsv1.RailStatus_RAIL_STATUS_RJCT
+	}
+	return paymentsv1.RailStatus_RAIL_STATUS_UNSPECIFIED
 }

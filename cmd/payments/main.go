@@ -1,7 +1,9 @@
-// Command payments runs the payments service: the gRPC API on GRPC_ADDR and
-// the health endpoints on HTTP_ADDR. It moves money between Mizan customers
-// (internal transfers) through the ledger, after checking KYC, status and
-// limits with the customers service.
+// Command payments runs the payments service: the gRPC API on GRPC_ADDR,
+// the health endpoints on HTTP_ADDR and, when a rail is configured, the
+// rail's callback endpoint on RAIL_CALLBACK_ADDR. It moves money between
+// Mizan customers (internal transfers) through the ledger, after checking
+// KYC, status and limits with the customers service, and pays saved payees
+// at other banks over the instant rail (the outbound saga).
 //
 // Configuration (environment):
 //
@@ -24,7 +26,24 @@
 //	IDEMPOTENCY_LEASE    how long an attempt holds a key before a retry or recovery
 //	                     may take it over, default 30s
 //	CALL_TIMEOUT         bound on a transfer's work after its key is claimed, default 15s
-//	RECOVERY_INTERVAL    how often stale transfers are finished, default 30s
+//	RECOVERY_INTERVAL    how often stale payments are finished and unresolved outbound
+//	                     payments are polled, default 30s
+//
+// Outbound payments (all optional; without RAIL_URL, CreateOutboundPayment
+// answers RAIL_NOT_CONFIGURED). The rail is always reached over mutual TLS,
+// with the TLS_* files above, also under GRPC_INSECURE_FOR_TESTS:
+//
+//	RAIL_URL             the rail's participant API, https://host:port
+//	RAIL_SERVER_NAME     the name the rail's certificate must carry, default "simulators"
+//	RAIL_BIC             Mizan's BIC as a rail participant (required with RAIL_URL)
+//	RAIL_SETTLEMENT_ACCOUNT_ID  the ledger account of Mizan's position at the rail
+//	                     (settlement:aani:AED), a UUID (required with RAIL_URL)
+//	RAIL_ORIGINATOR_NAME the pacs.008 debtor name, default "Mizan Bank"
+//	RAIL_ORIGINATOR_IBAN the pacs.008 debtor account: the bank's own (required with RAIL_URL)
+//	RAIL_SUBMIT_TIMEOUT  how long one pacs.008 submission may take before its outcome
+//	                     is unknown, default 5s
+//	RAIL_CALLBACK_ADDR   mutual-TLS listen address for the rail's pacs.002, default :8443
+//	RAIL_PEER_NAME       the certificate name the callback accepts, default "simulators"
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s
 package main
@@ -35,14 +54,17 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"strconv"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/railclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/service"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
@@ -71,6 +93,19 @@ type paymentsConfig struct {
 	Lease         time.Duration
 	CallTimeout   time.Duration
 	RecoveryEvery time.Duration
+
+	// Rail is zero when RAIL_URL is unset: no outbound payments.
+	Rail railConfig
+}
+
+type railConfig struct {
+	URL           string
+	ServerName    string
+	PeerName      string
+	CallbackAddr  string
+	SubmitTimeout time.Duration
+	TLS           mtls.Files
+	Service       service.RailConfig
 }
 
 func loadPaymentsConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (paymentsConfig, error) {
@@ -106,6 +141,32 @@ func loadPaymentsConfig(lookup func(string) (string, bool), readFile func(string
 	c.Lease = duration("IDEMPOTENCY_LEASE", "30s", time.Second)
 	c.CallTimeout = duration("CALL_TIMEOUT", "15s", time.Second)
 	c.RecoveryEvery = duration("RECOVERY_INTERVAL", "30s", time.Second)
+	if c.Rail.URL = l.Optional("RAIL_URL", ""); c.Rail.URL != "" {
+		c.Rail.ServerName = l.Optional("RAIL_SERVER_NAME", "simulators")
+		c.Rail.PeerName = l.Optional("RAIL_PEER_NAME", "simulators")
+		c.Rail.CallbackAddr = l.Optional("RAIL_CALLBACK_ADDR", ":8443")
+		c.Rail.SubmitTimeout = duration("RAIL_SUBMIT_TIMEOUT", "5s", 100*time.Millisecond)
+		if c.Insecure {
+			c.Rail.TLS = mtls.LoadFiles(l)
+		} else {
+			c.Rail.TLS = c.TLS
+		}
+		c.Rail.Service = service.RailConfig{
+			BIC:            l.Required("RAIL_BIC"),
+			OriginatorName: l.Optional("RAIL_ORIGINATOR_NAME", "Mizan Bank"),
+			OriginatorIBAN: l.Required("RAIL_ORIGINATOR_IBAN"),
+		}
+		if s := l.Required("RAIL_SETTLEMENT_ACCOUNT_ID"); s != "" {
+			id, err := uuid.Parse(s)
+			if err != nil || id == uuid.Nil {
+				problems = append(problems, errors.New("RAIL_SETTLEMENT_ACCOUNT_ID (want a UUID)"))
+			}
+			c.Rail.Service.SettlementAccountID = id
+		}
+		if c.Rail.SubmitTimeout >= c.CallTimeout && c.CallTimeout >= time.Second {
+			problems = append(problems, errors.New("RAIL_SUBMIT_TIMEOUT (must be shorter than CALL_TIMEOUT)"))
+		}
+	}
 	if c.CallTimeout >= c.Lease && c.Lease >= time.Second {
 		problems = append(problems, errors.New("CALL_TIMEOUT (must be shorter than IDEMPOTENCY_LEASE, or a slow attempt could be taken over while it runs)"))
 	}
@@ -171,11 +232,26 @@ func run(ctx context.Context) error {
 		pool.Close()
 		return err
 	}
-	svc, err := service.New(service.Deps{Store: st, Ledger: ledger, Customers: customers, Identity: identity,
-		Logger: log, Lease: pc.Lease, CallTimeout: pc.CallTimeout})
+	deps := service.Deps{Store: st, Ledger: ledger, Customers: customers, Identity: identity,
+		Logger: log, Lease: pc.Lease, CallTimeout: pc.CallTimeout}
+	var callback *http.Server
+	if pc.Rail.URL != "" {
+		rc, cb, err := railTransport(pc.Rail)
+		if err != nil {
+			pool.Close()
+			return err
+		}
+		deps.Rail, deps.RailConfig, callback = rc, pc.Rail.Service, cb
+	} else {
+		log.Warn("RAIL_URL is not set: outbound payments are disabled")
+	}
+	svc, err := service.New(deps)
 	if err != nil {
 		pool.Close()
 		return err
+	}
+	if callback != nil {
+		callback.Handler = svc.RailCallbackHandler(pc.Rail.PeerName)
 	}
 	go svc.RunRecovery(ctx, pc.RecoveryEvery)
 	opts.Reflection, opts.Logger = pc.Reflection, log
@@ -190,6 +266,30 @@ func run(ctx context.Context) error {
 			ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", pc.GRPCAddr)
 			if err != nil {
 				return err
+			}
+			callbackErr := make(chan error, 1)
+			if callback != nil {
+				cln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", callback.Addr)
+				if err != nil {
+					_ = ln.Close()
+					return err
+				}
+				log.Info("rail callback listening", "addr", cln.Addr().String())
+				go func() { callbackErr <- callback.ServeTLS(cln, "", "") }()
+				go func() {
+					<-ctx.Done()
+					sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cfg.ShutdownTimeout)
+					defer cancel()
+					_ = callback.Shutdown(sctx)
+				}()
+				go func() {
+					// A callback server that dies stops the gRPC server too, so
+					// lifecycle sees the failure.
+					if err := <-callbackErr; err != nil && !errors.Is(err, http.ErrServerClosed) {
+						log.Error("rail callback server failed", "error", err)
+						srv.Server.Stop()
+					}
+				}()
 			}
 			log.Info("grpc listening", "addr", ln.Addr().String(), "reflection", pc.Reflection, "mtls", !pc.Insecure)
 			stopped := make(chan struct{})
@@ -211,6 +311,27 @@ func run(ctx context.Context) error {
 			func(context.Context) error { pool.Close(); return nil },
 		},
 	})
+}
+
+// railTransport builds the rail client and the callback server, both
+// mutual TLS with the payments certificate: the client verifies the rail's
+// certificate (RAIL_SERVER_NAME), the callback requires a client
+// certificate and the handler accepts only RAIL_PEER_NAME.
+func railTransport(rc railConfig) (*railclient.Client, *http.Server, error) {
+	ctls, err := mtls.ClientConfig(rc.TLS, rc.ServerName)
+	if err != nil {
+		return nil, nil, err
+	}
+	client, err := railclient.New(rc.URL, ctls, rc.SubmitTimeout)
+	if err != nil {
+		return nil, nil, err
+	}
+	stls, err := mtls.ServerConfig(rc.TLS)
+	if err != nil {
+		return nil, nil, err
+	}
+	return client, &http.Server{Addr: rc.CallbackAddr, TLSConfig: stls, ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout: 10 * time.Second, WriteTimeout: 10 * time.Second}, nil
 }
 
 // clientTransport is how payments calls the ledger and the customers

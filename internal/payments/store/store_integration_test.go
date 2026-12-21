@@ -199,6 +199,10 @@ func TestPaymentsSchema(t *testing.T) {
 		if err != nil || b.Outcome != store.Claimed {
 			t.Fatalf("begin %v %v", b.Outcome, err)
 		}
+		// An outbound payment is held only once approved (migration 00003).
+		if _, err := st.Approve(ctx, svc, b.Payment.ID, store.Limits{Single: 1 << 40, Daily: 1 << 40, Monthly: 1 << 40}); err != nil {
+			t.Fatal(err)
+		}
 		return b.Payment
 	}
 	move := func(p store.Payment, from, to sqlcgen.PaymentsPaymentState, set func(*store.Transition)) (store.Payment, error) {
@@ -208,6 +212,32 @@ func TestPaymentsSchema(t *testing.T) {
 		}
 		return st.TransitionPayment(ctx, svc, tr, nil)
 	}
+
+	t.Run("outbound: held only once approved (00003)", func(t *testing.T) {
+		// Screened clear directly, so the audit log keeps the actions the
+		// audit subtest expects.
+		if _, err := d.Super.Exec(ctx, `UPDATE payments.payees SET screening_status = 'clear', screened_at = now(),
+			screening_list_version = 'test' WHERE id = $1`, payee.ID); err != nil {
+			t.Fatal(err)
+		}
+		np := store.NewPayment{ID: uuid.New(), Kind: store.KindOutbound, AmountMinor: 10000, Currency: "AED",
+			CustomerID: id(cust), DebtorAccountID: id(acct), PayeeID: id(payee.ID),
+			Uetr: txt(mustUETR(t)), EndToEndID: txt("E2E-unapproved")}
+		p, err := st.CreatePayment(ctx, svc, np)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = move(p, store.StateCreated, store.StateHeld, func(tr *store.Transition) { tr.LedgerHoldID = id(uuid.New()) })
+		wantErr(t, err, store.ErrApprovalNotAllowed)
+		if _, err := move(p, store.StateCreated, store.StateRejected, func(tr *store.Transition) { tr.Reason = txt("test") }); err != nil {
+			t.Fatal(err)
+		}
+		// Back to unscreened for the next subtest's checks.
+		if _, err := d.Super.Exec(ctx, `UPDATE payments.payees SET screening_status = 'not_screened', screened_at = NULL,
+			screening_list_version = NULL WHERE id = $1`, payee.ID); err != nil {
+			t.Fatal(err)
+		}
+	})
 
 	t.Run("outbound: counterparty copied from the payee; screened before the hold; unknown keeps the hold", func(t *testing.T) {
 		p := newOutbound(t, "out-1")
@@ -486,7 +516,7 @@ func TestPaymentsSchema(t *testing.T) {
 		_, err = st.TransitionPayment(ctx, svc, store.Transition{ID: winner, FromState: store.StateCreated,
 			ToState: store.StateSettled, LedgerTxnID: id(uuid.New())}, nil)
 		wantErr(t, err, store.ErrApprovalNotAllowed)
-		if _, err := st.Approve(ctx, svc, winner, store.Limits{Single: 1000, Daily: 1000, Monthly: 1000}); err != nil {
+		if _, err := st.Approve(ctx, svc, winner, store.Limits{Single: 1 << 40, Daily: 1 << 40, Monthly: 1 << 40}); err != nil {
 			t.Fatal(err)
 		}
 		_, err = st.TransitionPayment(ctx, svc, store.Transition{ID: winner, FromState: store.StateCreated,

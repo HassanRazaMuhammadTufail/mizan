@@ -1,8 +1,10 @@
 // Package service is the payments service's gRPC API
 // (proto/mizan/payments/v1, docs/design/payments.md). This version moves
-// money between Mizan customers (CreateInternalTransfer) and reads payments
-// (GetPayment, ListPayments); outbound payments, payees, inbound payments
-// and returns come in later tasks.
+// money between Mizan customers (CreateInternalTransfer), pays saved payees
+// at other banks over the instant rail (CreateOutboundPayment, the saga in
+// outbound.go, with the rail's pacs.002 callbacks in railcallback.go) and
+// reads payments (GetPayment, ListPayments); payees, inbound payments and
+// returns come in later tasks.
 //
 // Every transfer follows ADR-002: the idempotency key and the payment are
 // committed before anything leaves the service; the decision (KYC, customer
@@ -32,6 +34,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/railclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
@@ -46,6 +49,11 @@ type Store interface {
 	GetApproval(ctx context.Context, id db.Identity, paymentID uuid.UUID) (store.Approval, error)
 	TransitionPayment(ctx context.Context, id db.Identity, t store.Transition, f *store.Finish) (store.Payment, error)
 	ListOpenPayments(ctx context.Context, id db.Identity, before time.Time, limit int32) ([]store.Payment, error)
+	ListStaleKeys(ctx context.Context, id db.Identity, staleBefore time.Time, limit int32) ([]store.IdempotencyKey, error)
+	Complete(ctx context.Context, id db.Identity, ref store.KeyRef, r store.Response) (store.IdempotencyKey, error)
+	GetPaymentByUETR(ctx context.Context, id db.Identity, uetr string) (store.Payment, error)
+	SetRailStatus(ctx context.Context, id db.Identity, u store.RailStatusUpdate) (store.Payment, error)
+	GetPayee(ctx context.Context, id db.Identity, payeeID uuid.UUID) (store.Payee, error)
 	ListCustomerPayments(ctx context.Context, id db.Identity, customerID uuid.UUID, accountIDs []uuid.UUID,
 		after store.PageCursor, limit int32) ([]store.Payment, error)
 }
@@ -56,6 +64,9 @@ var _ Store = (*store.Store)(nil)
 type Ledger interface {
 	PostTransfer(ctx context.Context, actor string, t ledgerclient.Transfer) (uuid.UUID, error)
 	GetAccount(ctx context.Context, actor string, accountID uuid.UUID) (ledgerclient.Account, error)
+	CreateHold(ctx context.Context, actor string, h ledgerclient.Hold) (uuid.UUID, error)
+	SettleHold(ctx context.Context, actor string, r ledgerclient.Resolve) (uuid.UUID, error)
+	VoidHold(ctx context.Context, actor string, r ledgerclient.Resolve) (uuid.UUID, error)
 }
 
 var _ Ledger = (*ledgerclient.Client)(nil)
@@ -68,6 +79,28 @@ type Customers interface {
 }
 
 var _ Customers = (*customersclient.Client)(nil)
+
+// Rail submits pacs.008 messages; *railclient.Client.
+type Rail interface {
+	Submit(ctx context.Context, pacs008 []byte) (railclient.Outcome, error)
+}
+
+var _ Rail = (*railclient.Client)(nil)
+
+// RailConfig is how Mizan appears on the rail.
+type RailConfig struct {
+	// BIC is Mizan's BIC as a rail participant (the debtor agent).
+	BIC string
+	// SettlementAccountID is the ledger account of Mizan's position at the
+	// rail (settlement:aani:AED): outbound holds are credited to it.
+	SettlementAccountID uuid.UUID
+	// OriginatorName and OriginatorIBAN are the pacs.008 debtor. Payments
+	// cannot read the customer's name or full IBAN (ADR-007), so the bank
+	// is named as the originator until the customers service offers
+	// payments a way to (docs/design/payments.md, decision 23).
+	OriginatorName string
+	OriginatorIBAN string
+}
 
 // Defaults for Deps.
 const (
@@ -96,6 +129,12 @@ type Service struct {
 	callTimeout time.Duration
 	now         func() time.Time
 	newID       func() (uuid.UUID, error)
+
+	rail    Rail // nil: outbound payments are not configured
+	railCfg RailConfig
+	// crash, in tests, stops a saga at a named point as if the process
+	// died there: nothing after it runs. Nil in production.
+	crash func(point string) bool
 }
 
 // Deps are what New needs.
@@ -109,6 +148,10 @@ type Deps struct {
 	Lease time.Duration
 	// CallTimeout is DefaultCallTimeout if zero.
 	CallTimeout time.Duration
+	// Rail and RailConfig enable outbound payments; with no Rail,
+	// CreateOutboundPayment answers RAIL_NOT_CONFIGURED.
+	Rail       Rail
+	RailConfig RailConfig
 }
 
 // New returns the payments service.
@@ -125,8 +168,14 @@ func New(d Deps) (*Service, error) {
 	if d.CallTimeout == 0 {
 		d.CallTimeout = DefaultCallTimeout
 	}
+	if d.Rail != nil {
+		if err := d.RailConfig.validate(); err != nil {
+			return nil, err
+		}
+	}
 	s := &Service{store: d.Store, ledger: d.Ledger, customers: d.Customers, identity: d.Identity,
-		log: d.Logger, callTimeout: d.CallTimeout, now: time.Now, newID: uuid.NewV7}
+		log: d.Logger, callTimeout: d.CallTimeout, now: time.Now, newID: uuid.NewV7,
+		rail: d.Rail, railCfg: d.RailConfig}
 	s.lease.Store(int64(d.Lease))
 	return s, nil
 }

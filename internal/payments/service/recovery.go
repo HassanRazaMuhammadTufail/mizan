@@ -5,7 +5,10 @@ import (
 	"errors"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/railclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
@@ -13,15 +16,18 @@ import (
 // recoveryBatch is how many open payments one RecoverStale pass looks at.
 const recoveryBatch = 100
 
-// RecoverStale finishes internal transfers whose attempt stopped (a crash,
-// a dependency that did not answer, a client that gave up) and that nobody
-// has touched for longer than the lease. For each it takes the key over,
-// as the service that claimed it (the database scopes keys by service),
-// with actor RecoveryActor, and runs the same settle step a client retry
-// runs: decide if undecided, post with the derived key, record. It returns
-// how many it finished (settled or rejected).
+// RecoverStale finishes payments whose attempt stopped (a crash, a
+// dependency that did not answer, a client that gave up) and that nobody
+// has touched for longer than the lease. It returns how many it moved on.
 //
-// Outbound payments are left to the P3.5 saga's recovery.
+//   - internal created, outbound created or held: it takes the key over, as
+//     the service that claimed it (the database scopes keys by service),
+//     with actor RecoveryActor, and runs the same step a client retry runs:
+//     decide if undecided, then post (internal) or hold and send (outbound),
+//     with the same ledger keys and the same UETR.
+//   - outbound sent or unknown: polls the rail (poll), which needs no key.
+//   - an outbound key left in progress after its payment moved past held
+//     (a crash between the two): completes it with the payment.
 func (s *Service) RecoverStale(ctx context.Context) (int, error) {
 	sys := db.Identity{Service: "payments", Actor: RecoveryActor}
 	open, err := s.store.ListOpenPayments(ctx, sys, s.staleBefore(), recoveryBatch)
@@ -30,30 +36,136 @@ func (s *Service) RecoverStale(ctx context.Context) (int, error) {
 	}
 	done := 0
 	for _, p := range open {
-		if p.Kind != store.KindInternal || p.State != store.StateCreated {
+		switch {
+		case p.Kind == store.KindOutbound && (p.State == store.StateSent || p.State == store.StateUnknown):
+			if s.rail == nil {
+				continue
+			}
+			moved, err := s.poll(ctx, sys, p)
+			if err != nil {
+				s.log.WarnContext(ctx, "recovery: outbound payment not resolved", "payment_id", p.ID.String(), "error", safeError(err))
+			}
+			if moved {
+				done++
+			}
+			continue
+		case p.Kind == store.KindInternal && p.State == store.StateCreated:
+		case p.Kind == store.KindOutbound && (p.State == store.StateCreated || p.State == store.StateHeld):
+			if s.rail == nil {
+				continue
+			}
+		default:
 			continue
 		}
-		k, err := s.store.KeyForPayment(ctx, sys, p.ID)
-		if err != nil {
-			s.log.ErrorContext(ctx, "recovery: no key for payment", "payment_id", p.ID.String(), "error", safeError(err))
+		id, ref, ok := s.reclaimFor(ctx, sys, p.ID)
+		if !ok {
 			continue
+		}
+		if p.Kind == store.KindInternal {
+			_, err = s.settle(ctx, id, ref, p)
+		} else {
+			_, err = s.runOutbound(ctx, id, ref, p)
+		}
+		if err != nil && !isRefusal(err) {
+			s.log.WarnContext(ctx, "recovery: payment not finished", "payment_id", p.ID.String(), "kind", string(p.Kind),
+				"error", safeError(err))
+			continue
+		}
+		s.log.InfoContext(ctx, "recovery: payment finished", "payment_id", p.ID.String(), "kind", string(p.Kind))
+		done++
+	}
+	n, err := s.completeStaleOutboundKeys(ctx, sys)
+	return done + n, err
+}
+
+// reclaimFor takes over the key a payment was created with, as the service
+// that claimed it. ok is false if someone else holds it or it is final.
+func (s *Service) reclaimFor(ctx context.Context, sys db.Identity, paymentID uuid.UUID) (db.Identity, store.KeyRef, bool) {
+	k, err := s.store.KeyForPayment(ctx, sys, paymentID)
+	if err != nil {
+		s.log.ErrorContext(ctx, "recovery: no key for payment", "payment_id", paymentID.String(), "error", safeError(err))
+		return db.Identity{}, store.KeyRef{}, false
+	}
+	id := db.Identity{Service: k.Service, Actor: RecoveryActor}
+	ref := store.KeyRef{ClientID: k.ClientID, Key: k.Key}
+	if _, err := s.store.Reclaim(ctx, id, ref, s.staleBefore()); err != nil {
+		if !errors.Is(err, store.ErrIdempotencyKeyNotInProgress) {
+			s.log.ErrorContext(ctx, "recovery: reclaim", "payment_id", paymentID.String(), "error", safeError(err))
+		}
+		return db.Identity{}, store.KeyRef{}, false
+	}
+	return id, ref, true
+}
+
+// completeStaleOutboundKeys completes outbound keys whose payment is past
+// held but whose attempt stopped before answering.
+func (s *Service) completeStaleOutboundKeys(ctx context.Context, sys db.Identity) (int, error) {
+	keys, err := s.store.ListStaleKeys(ctx, sys, s.staleBefore(), recoveryBatch)
+	if err != nil {
+		return 0, err
+	}
+	done := 0
+	for _, k := range keys {
+		if k.Operation != OpCreateOutbound || !k.PaymentID.Valid {
+			continue
+		}
+		p, err := s.store.GetPayment(ctx, sys, k.PaymentID.Bytes)
+		if err != nil || p.State == store.StateCreated || p.State == store.StateHeld {
+			continue // the payments pass above drives those
 		}
 		id := db.Identity{Service: k.Service, Actor: RecoveryActor}
 		ref := store.KeyRef{ClientID: k.ClientID, Key: k.Key}
 		if _, err := s.store.Reclaim(ctx, id, ref, s.staleBefore()); err != nil {
-			if !errors.Is(err, store.ErrIdempotencyKeyNotInProgress) {
-				s.log.ErrorContext(ctx, "recovery: reclaim", "payment_id", p.ID.String(), "error", safeError(err))
-			}
-			continue // someone else holds it, or it is finished
-		}
-		if _, err := s.settle(ctx, id, ref, p); err != nil && !isRefusal(err) {
-			s.log.WarnContext(ctx, "recovery: transfer not finished", "payment_id", p.ID.String(), "error", safeError(err))
 			continue
 		}
-		s.log.InfoContext(ctx, "recovery: transfer finished", "payment_id", p.ID.String())
+		if _, err := s.completeOutbound(ctx, id, ref, p); err != nil {
+			s.log.WarnContext(ctx, "recovery: outbound key not completed", "payment_id", p.ID.String(), "error", safeError(err))
+			continue
+		}
 		done++
 	}
 	return done, nil
+}
+
+// poll resolves an outbound payment in sent or unknown that has had no
+// final status for longer than the lease. The rail has no status query; a
+// status is asked for by submitting the same pacs.008 again, which the rail
+// answers idempotently by UETR (re-delivering a final pacs.002 by callback,
+// or processing a transfer it dropped). It reports whether the payment
+// moved. The hold is never released here except by a recorded RJCT.
+//
+//	rail status ACSC or RJCT recorded   settle or void (a crash after recording)
+//	sent                                -> unknown: no status report in time
+//	unknown, resubmission answered 202  -> sent: the rail has it; wait for its pacs.002
+//	unknown, no answer                  stays unknown
+//	unknown, refused (4xx)              stays unknown, logged as an incident:
+//	                                    the rail may have the first submission
+func (s *Service) poll(ctx context.Context, id db.Identity, p store.Payment) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.callTimeout)
+	defer cancel()
+	if finalRailStatus(p) {
+		_, err := s.finishOnRail(ctx, id, p)
+		return err == nil, err
+	}
+	if p.State == store.StateSent {
+		s.log.WarnContext(ctx, "no status report in time; outbound payment unknown, hold kept", "payment_id", p.ID.String(),
+			"uetr", p.Uetr.String)
+		q, err := s.move(ctx, id, p, store.StateUnknown)
+		return err == nil && q.State != p.State, err
+	}
+	outcome, _, err := s.submit(ctx, p)
+	switch outcome {
+	case railclient.Accepted:
+		s.log.InfoContext(ctx, "outbound payment resubmitted; rail has it", "payment_id", p.ID.String(), "uetr", p.Uetr.String)
+		q, err := s.move(ctx, id, p, store.StateSent)
+		return err == nil && q.State != p.State, err
+	case railclient.Refused:
+		s.incident(ctx, "resubmission_refused", p, "")
+		return false, nil
+	}
+	s.log.WarnContext(ctx, "outbound payment still unknown; rail did not answer", "payment_id", p.ID.String(),
+		"uetr", p.Uetr.String, "error", safeError(err))
+	return false, nil
 }
 
 // isRefusal reports whether err is a payment refusal that settle recorded

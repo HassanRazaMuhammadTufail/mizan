@@ -1,6 +1,6 @@
 # Payments service: schema, idempotency and state machine
 
-**Status:** proposed, for review at the phase 3 gate · tasks P3.1 (#25), P3.4 (#28)
+**Status:** proposed, for review at the phase 3 gate · tasks P3.1 (#25), P3.4 (#28), P3.5 (#29)
 
 This note covers the first payments migration
 (`migrations/payments/00001_payments_schema.sql`), its bootstrap
@@ -8,7 +8,10 @@ This note covers the first payments migration
 `internal/payments/store` and the test helper `internal/payments/paymentstest`.
 P3.4 adds the gRPC contract (`proto/mizan/payments/v1/payments.proto`), the
 service (`internal/payments/service`, `cmd/payments`) and internal transfers
-end to end; see "Internal transfers (P3.4)" below. The schema is built so that internal
+end to end; see "Internal transfers (P3.4)" below. P3.5 adds the outbound
+payment saga (`CreateOutboundPayment`, the rail client
+`internal/payments/railclient`, the rail's pacs.002 callback and recovery);
+see "Outbound payments (P3.5)". The schema is built so that internal
 transfers (P3.4), the outbound saga (P3.5), inbound payments and returns
 (P3.6), payees and screening (P3.7), fraud rules (P3.8) and reconciliation
 (P3.9) can be added without reshaping it.
@@ -120,9 +123,8 @@ camt.053 statement in reconciliation. `ACSC` → settle the hold → `settled`;
 makes the unsafe move impossible: there is no path from `unknown` to `voided`
 without `RJCT`.
 
-Because the ledger voids expired holds by itself (`hold_expiry`), the saga must
-create outbound holds without an expiry, or with one far beyond the rail's
-resolution window; P3.5 decides which (decision 4).
+Because the ledger voids expired holds by itself (`hold_expiry`), outbound
+holds are created **without an expiry** (decision 4, settled by P3.5).
 
 The two-step settle (rail ACSC, then the ledger `SettleHold`) is crash-safe:
 `SetRailStatus` records `ACSC` first if needed; recovery sees `sent` (or
@@ -305,6 +307,195 @@ IBAN before Begin (a read), store the creditor account id, and put the IBAN in
 neither the payment row (internal payments have no counterparty columns) nor
 the logs.
 
+## Outbound payments (P3.5)
+
+### Contract
+
+`CreateOutboundPayment(idempotency_key, customer_id, debtor_account_id,
+payee_id, amount_minor, currency, reference)`, callers `api` (as
+`customer:<id>`) and `prove`, like `CreateInternalTransfer`. The issue calls
+it CreateOutboundTransfer; the contract had already announced
+`CreateOutboundPayment`, so that name is used. Additions to `payments.proto`
+are additive only: `Payment` fields 14 to 23 (payee id, masked counterparty
+IBAN and name, BIC, UETR, end-to-end id, `RailStatus` enum, rail reason
+code, ledger hold and void ids; 24 to 29 stay free), `ErrorReason`
+`PAYEE_NOT_FOUND` (21), `PAYEE_NOT_SCREENED` (22), `RAIL_NOT_CONFIGURED`
+(23).
+
+Refusals before the hold (validation, authz, KYC, status, account, payee,
+limits, insufficient funds at the hold) are errors, exactly as for internal
+transfers: the payment is `rejected` and the key `failed`. Once the money is
+held the call answers OK with the payment as it stands when the send step
+ends, usually `SENT`, or `UNKNOWN` (answer lost), or `VOIDED` (the rail
+refused the message outright), rarely already `SETTLED`. The key is
+completed with that answer and replays it verbatim (decision 3); the
+current state is `GetPayment`.
+
+### Payees (P3.7 not built)
+
+Outbound needs a payee, and `payments.payees` with its screening columns has
+existed since 00001. No payee RPC is added here: the tests create payees
+through the store (`AddPayee`, then `RecordPayeeScreening`), which is what
+P3.7's RPCs will call. The saga uses payees minimally: `Begin` inserts the
+payment and the 00001 trigger refuses a payee that is unknown, another
+customer's or deleted (`PAYEE_NOT_FOUND`, nothing written, no key); the
+decision refuses a payee not screened `clear` (`PAYEE_NOT_SCREENED`, metadata
+`screening`); and the database refuses `created -> held` unless the payee is
+live and clear (MP006). If that last check fails after the ledger hold was
+made (the payee changed in between), the hold is voided under `pay:<id>:void`
+and the payment rejected. AddPayee, ListPayees, DeletePayee, the IBAN check
+and the screening flow remain P3.7.
+
+### The rail, as checked in `internal/rail`
+
+- Participant API over mutual TLS; payments is the participant named
+  `payments`, the rail presents `simulators`.
+- `POST /v1/pacs008` answers 202 and processes asynchronously. The pacs.002
+  comes **only by callback** (the rail POSTs to the participant's callback
+  URL, also mutual TLS). There is **no status query**: the documented way to
+  ask again is to resubmit the same pacs.008.
+- **The rail dedupes by UETR** (checked: `Rail.submit`). A known UETR with
+  the same content (end-to-end id, amount, IBANs, BICs; not the message id)
+  is never settled twice: final → 202 and the final pacs.002 re-delivered;
+  in flight → 202 only; dropped → processed again. Different content → 409.
+  Payments builds the same message for every attempt (message id and
+  creation time derive from the payment), so a retry is never a 409.
+- Callbacks are not retried by the rail; a lost callback is resolved by the
+  poll below.
+- Fault modes as used by the tests: `fail` (RJCT), `timeout` (no HTTP answer,
+  settles silently, no pacs.002), `duplicate` (pacs.002 twice), `out_of_order`
+  (PDNG after the final status), `drop` (202, never settled or answered
+  until resubmitted), `late_acsc` (ACSC after a delay), `delay`.
+
+### Saga state table
+
+Every step is committed before the next external call. Ledger keys are
+`pay:<id>:hold`, `:settle`, `:void`; the UETR is generated once and stored
+with the payment in `Begin`.
+
+| State | What is true | Next step (who) | Outcome |
+|---|---|---|---|
+| `created`, no approval | key claimed, payment row committed | KYC, status, account, payee clear, limits → approval (request, retry, recovery) | refusal → `rejected` + key `failed` |
+| `created`, approved | approval committed (00003: no hold without it) | `CreateHold` (no `expires_at`), then record `held` | funds/frozen → `rejected` + key `failed`; ok → `held` |
+| `held` | hold in the ledger, maybe at the rail (crash after send) | submit pacs.008 | 202 → `sent`; no answer/5xx/408/429/409 → `unknown`; other 4xx or unbuildable → `VoidHold` → `voided` (`rail_refused` / `message_invalid`) |
+| `held`/`sent`/`unknown` + ACSC recorded | rail settled | `SettleHold` into the settlement account → `settled` (callback, retry, recovery) | `settled` |
+| `held`/`sent`/`unknown` + RJCT recorded | rail rejected | `VoidHold` → `voided` (`rail_rejected`) | `voided` |
+| `sent` | rail acknowledged | wait for pacs.002; after the lease with no final status → `unknown` (recovery) | |
+| `unknown` | outcome not known; **hold kept** | resubmit the same pacs.008 each recovery pass | 202 → `sent` (rail re-delivers or produces the pacs.002); no answer → stays; 4xx → stays, incident |
+| `settled`, `voided`, `rejected` | final for the saga (`settled → returned` is P3.6) | none | |
+
+The key is completed (OK, payment as it stands) as soon as the payment is
+past `held`. Nothing ever voids from `sent` or `unknown` without RJCT (the
+schema refuses it), nothing voids after ACSC, and the hold never expires.
+
+### pacs.002 handling
+
+`ApplyStatusReport` (from `RailCallbackHandler`; only the `simulators`
+certificate is heard) finds the payment by UETR, checks the end-to-end id,
+and acts on (current state, current rail status, reported status). A
+status is recorded with `SetRailStatus` (compare-and-set on the state)
+before any ledger call; ACSC and RJCT are set once by the database (MP008),
+so two concurrent reports serialise and the loser re-reads.
+
+| Current | Reported ACSC | Reported RJCT | Reported ACCP / PDNG |
+|---|---|---|---|
+| `created`, `rejected` (never sent) | incident | incident | incident |
+| `held` / `sent` / `unknown`, no final status | record, settle → `settled` (late ACSC after `unknown` settles) | record, void → `voided` | record; `held`/`unknown` → `sent` |
+| same, ACSC recorded | duplicate; finish the settle if a crash left it | **incident** (conflicting final), not applied | stale, ignored |
+| same, RJCT recorded | **incident**, not applied | duplicate; finish the void if left | stale, ignored |
+| `settled` / `returned` | duplicate, ignored | **incident: RJCT after ACSC**, refused and logged | stale (out of order), ignored |
+| `voided` after RJCT | **incident: ACSC after void** | duplicate | stale |
+| `voided` after an outright refusal | incident | ignored | ignored |
+| no payment with the UETR | ignored, logged | ignored, logged | ignored, logged |
+
+Incidents are logged at error level with `"incident":"<kind>"`, the payment
+id, UETR, state and statuses (no PII) and change nothing; they need a person
+(and P3.9's reconciliation). Answers to the rail: 200 with the result, 400
+unreadable, 403 not the rail, 500 not applied (left to recovery), 501 for
+inbound pacs.008/pacs.004 (P3.6).
+
+### Recovery
+
+`RecoverStale` (every `RECOVERY_INTERVAL`) takes payments untouched for
+longer than the lease:
+
+- outbound `created`/`held`: take the key over as the service that claimed it
+  (as for internal) and run the same steps a retry runs, with the same ledger
+  keys and UETR;
+- outbound `sent`/`unknown`: `poll` (no key needed): a recorded final status
+  is finished; `sent` becomes `unknown`; `unknown` is resubmitted;
+- outbound keys still in progress whose payment is past `held` (crash between
+  the payment step and completing the key): completed with the payment.
+
+P3.9 owns reconciliation against camt.053; the poll here is the status
+inquiry the rail offers (resubmission).
+
+### Failure table
+
+| Crash or failure after | Left behind | Retry (same key) or recovery | Holds | At the rail |
+|---|---|---|---|---|
+| validation / authz / payee not the customer's | nothing (no key) | same refusal | 0 | 0 |
+| Begin committed | key in progress, `created` | decide, hold, send | 1 | 1 |
+| a check or limit refuses | `rejected`, key `failed` | stored error | 0 | 0 |
+| approval committed | approval, `created` | hold (no new decision), send | 1 | 1 |
+| ledger hold made, not recorded (test point `after_hold`) | hold in ledger, `created` | `CreateHold` replays the same hold, then `held`, send | 1 | 1 |
+| ledger refuses the hold (funds, frozen) | `rejected`, key `failed` | stored error | 0 | 0 |
+| `held` recorded, not sent (`before_send`) | `held`, key in progress | recovery or retry sends once | 1 | 1 |
+| sent, answer not recorded (`after_send`) | `held`; rail has the UETR | resubmits the same UETR: rail answers 202 without processing again; its pacs.002 settles | 1 | 1 (one record, position debited once) |
+| submission timed out / 5xx | `unknown`, hold kept | poll resubmits until the rail answers | 1 | ≤1 |
+| rail refused the message (4xx, not 409) from `held` | `voided` | answer replayed | 1 (voided) | 0 |
+| pacs.002 recorded, ledger step not done | final rail status in `held`/`sent`/`unknown` | callback re-delivery, retry or recovery finishes with the same settle/void key | 1 | 1 |
+| ledger settled, not recorded | as above | `SettleHold` replays, then `settled` | 1 settle | 1 |
+| payment past `held`, key not completed | key in progress | retry or recovery completes it | 1 | 1 |
+| hold-expiry worker runs while `unknown` | nothing changes: the hold has no `expires_at` | | 1 | |
+
+### Tests
+
+`internal/payments/service/outbound_integration_test.go` runs the real ledger
+and customers in process (each on its own Postgres) as P3.4 does, payments on
+a third, and the **real rail simulator** in process over mutual TLS (test CA,
+`payments` and `simulators` certificates) calling the real callback handler.
+Cases: happy path (one hold, one settle, debtor and rail position, hold has
+no expiry, replay); RJCT (void, funds back; repeated RJCT duplicate, ACSC
+after it an incident); timeout (`UNKNOWN`, the rail settled silently, the
+hold is kept while `ledger.expire_holds` releases a control hold with an
+expiry, recovery resubmits and the re-delivered ACSC settles once);
+duplicate pacs.002 (applied once); out of order (PDNG after ACSC ignored;
+RJCT after ACSC refused and logged); late ACSC after `unknown` settles; drop
+(`sent` → `unknown` with the hold → resubmission settles, one record);
+crashes before the send, after the ledger hold and after the send (one hold,
+one rail record, position debited once); insufficient funds (rejected,
+nothing at the rail); limits (single, and outbound counted in the daily
+total); payee unscreened / potential match / another customer's; authz,
+including the callback refusing a non-rail certificate; and the logs
+searched for payee and customer IBANs, names and the reference. The store
+test checks the 00003 rule.
+
+### Configuration (cmd/payments)
+
+Optional: without `RAIL_URL` outbound answers `RAIL_NOT_CONFIGURED`, so
+existing deployments start unchanged (compose is not touched here).
+`RAIL_URL`, `RAIL_SERVER_NAME` (simulators), `RAIL_BIC`,
+`RAIL_SETTLEMENT_ACCOUNT_ID` (the ledger id of `settlement:aani:AED`; the
+ledger seeds it with a random id, so it is configuration),
+`RAIL_ORIGINATOR_NAME` (Mizan Bank), `RAIL_ORIGINATOR_IBAN`,
+`RAIL_SUBMIT_TIMEOUT` (5s, below `CALL_TIMEOUT`), `RAIL_CALLBACK_ADDR`
+(:8443, mutual TLS), `RAIL_PEER_NAME` (simulators). The rail is always mutual
+TLS, also under `GRPC_INSECURE_FOR_TESTS`.
+
+### Needed from customers (additive, not made here)
+
+A payments-only originator lookup, so the pacs.008 can name the customer
+(decision 23):
+
+```proto
+rpc GetPaymentOriginator(GetPaymentOriginatorRequest) returns (GetPaymentOriginatorResponse);
+message GetPaymentOriginatorRequest { string customer_id = 1; string ledger_account_id = 2; }
+message GetPaymentOriginatorResponse { string full_name = 1; string iban = 2; }
+```
+
+policy `{payments}`, audited as a PII read.
+
 ## Personal data (ADR-007)
 
 Payments must hold some third-party personal data: a pacs.008 carries the
@@ -434,3 +625,48 @@ and auditor SELECT (no personal data in it).
     field exists and answers UNIMPLEMENTED until then.
 21. **`IDEMPOTENCY_KEY_REUSED` is INVALID_ARGUMENT** (the design's 422), where
     the ledger and customers use ALREADY_EXISTS.
+
+### Added decisions for review (P3.5)
+
+22. **Outbound holds have no expiry** (decision 4 settled). `HoldRequest`
+    never sets `expires_at`, and the client refuses a hold the ledger returns
+    with one. Only the saga resolves the hold: ACSC settles, RJCT (or an
+    outright refusal from `held`) voids. Reconciliation (P3.9) is the backstop
+    for a hold whose payment never resolves.
+23. **The pacs.008 debtor is the bank, not the customer, for now.** Payments
+    cannot read the customer's name or full IBAN (ADR-007: masked only), so
+    `Dbtr`/`DbtrAcct` are `RAIL_ORIGINATOR_NAME` and `RAIL_ORIGINATOR_IBAN`.
+    This falls short of the wire transfer rule's originator information
+    (FATF R.16) and must be fixed before anything real: the customers RPC
+    sketched above, with the name and IBAN carried in memory only for the
+    send. As a side effect every outbound entry lands on one rail account,
+    which suits reconciliation.
+24. **The answer is the state after the send, not the final outcome.** The
+    call does not wait for the pacs.002; the key is completed as soon as the
+    payment is past `held` and replays that answer; the outcome is read with
+    `GetPayment`. Alternative: wait briefly for the callback (needs a
+    cross-instance signal).
+25. **Status inquiry is resubmission.** The rail has no status query; a
+    `sent` payment with no final status within the lease becomes `unknown`,
+    and an `unknown` one is resubmitted (same UETR, same bytes) on every
+    recovery pass until the rail's pacs.002 arrives. A 202 moves it back to
+    `sent`, so an endlessly dropping rail flaps `sent`/`unknown` once per
+    lease (each flap is two `payment_events` rows).
+26. **What a submission answer means.** 202 accepted; 409 (UETR known with
+    other content) and 408/429/5xx/no answer are unknown, never a refusal;
+    any other 4xx from `held` is an outright refusal and the hold is voided
+    (`rail_refused`). A 4xx on a resubmission from `unknown` is not acted
+    on: it is an incident, because the first submission may be at the rail.
+27. **Contradicting statuses are incidents, not state.** RJCT after ACSC,
+    ACSC after a void, a second different final status, or a status for a
+    payment never sent are logged at error level and change nothing. There
+    is no incident table yet; P3.9 or the outbox (phase 4) can give them one.
+28. **No hold without an approval, in the database** (migration 00003,
+    MP012), mirroring 00002's rule for internal settlement.
+29. **Inbound rail messages are refused (501) until P3.6.** The rail does not
+    retry callbacks, so an inbound pacs.008 delivered before P3.6 is lost
+    from payments' view (it is still on the rail's camt.053).
+30. **Payees are created through the store in tests only**; no payee RPC
+    until P3.7.
+31. **The RPC is `CreateOutboundPayment`**, the name the P3.4 contract
+    announced, not the issue's CreateOutboundTransfer.

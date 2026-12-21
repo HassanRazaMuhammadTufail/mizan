@@ -22,11 +22,10 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1;paymentsv1";
 
-// PaymentService owns payments: internal transfers now; outbound payments,
-// inbound payments and returns, payees and fraud rules in later versions of
-// this file (added RPCs, never changed ones):
+// PaymentService owns payments: internal transfers and outbound payments
+// now; inbound payments and returns, payees and fraud rules in later versions
+// of this file (added RPCs, never changed ones):
 //
-//   - P3.5 CreateOutboundPayment (to a saved payee, over the rail)
 //   - P3.6 inbound pacs.008 and pacs.004 come from the rail adapter, not from
 //     clients; they appear here only as payments of kind INBOUND and RETURN
 //   - P3.7 AddPayee, ListPayees, DeletePayee
@@ -45,6 +44,23 @@ service PaymentService {
   // the payment (`payment_id`); retrying with the same key returns the same
   // refusal.
   rpc CreateInternalTransfer(CreateInternalTransferRequest) returns (CreateInternalTransferResponse);
+
+  // CreateOutboundPayment pays a saved payee at another bank over the
+  // instant rail. The debtor is checked as for an internal transfer (KYC,
+  // status, account, limits) and the payee must be the customer's own, live
+  // and screened clear. A refusal at that stage, or not enough available
+  // balance for the hold, records the payment as REJECTED and returns an
+  // error naming it, as CreateInternalTransfer does; nothing reaches the
+  // rail.
+  //
+  // Otherwise the money is held in the ledger and the payment is sent, and
+  // the call answers with the payment as it stands then: usually SENT; or
+  // UNKNOWN if the rail's answer was lost (the hold is kept until the rail
+  // says what happened); or VOIDED if the rail refused the message outright
+  // (the hold is released). The rail's status report then moves it to
+  // SETTLED or VOIDED; read it with GetPayment. Retrying with the same key
+  // returns this first answer, never a second payment.
+  rpc CreateOutboundPayment(CreateOutboundPaymentRequest) returns (CreateOutboundPaymentResponse);
 
   // GetPayment returns one payment. A customer caller sees only payments
   // they made or received; anything else is PAYMENT_NOT_FOUND.
@@ -73,7 +89,9 @@ enum PaymentKind {
 }
 
 // PaymentState is where a payment is. An INTERNAL payment goes from CREATED
-// to SETTLED or REJECTED; the others are for outbound payments (P3.5).
+// to SETTLED or REJECTED. An OUTBOUND payment goes CREATED, HELD, SENT and
+// then SETTLED (the rail's ACSC) or VOIDED (its RJCT); UNKNOWN in between
+// means the rail's answer was lost and the money stays held.
 enum PaymentState {
   PAYMENT_STATE_UNSPECIFIED = 0;
   // Accepted; not yet settled or refused.
@@ -157,8 +175,31 @@ enum ErrorReason {
   // UNIMPLEMENTED. Naming the creditor by IBAN needs an IBAN lookup in the
   // customers service that does not exist yet; name the creditor account.
   ERROR_REASON_CREDITOR_IBAN_NOT_SUPPORTED = 20;
-  // Values from 21 are for later RPCs: outbound payments, payees
-  // (PAYEE_NOT_FOUND, PAYEE_NOT_SCREENED), returns and fraud rules.
+  // NOT_FOUND. The payee does not exist, is not the customer's, or was
+  // deleted.
+  ERROR_REASON_PAYEE_NOT_FOUND = 21;
+  // FAILED_PRECONDITION. The payee has not been screened clear of sanctions
+  // lists (not yet screened, a potential match under review, or a confirmed
+  // match). Metadata `screening` is the payee's screening status.
+  ERROR_REASON_PAYEE_NOT_SCREENED = 22;
+  // FAILED_PRECONDITION. This deployment has no connection to the rail, so
+  // it cannot send outbound payments. Nothing was recorded.
+  ERROR_REASON_RAIL_NOT_CONFIGURED = 23;
+  // Values from 24 are for later RPCs: returns and fraud rules.
+}
+
+// RailStatus is the last pacs.002 transaction status the rail reported for
+// an outbound payment. ACSC and RJCT are final.
+enum RailStatus {
+  RAIL_STATUS_UNSPECIFIED = 0;
+  // Accepted for processing.
+  RAIL_STATUS_ACCP = 1;
+  // Pending.
+  RAIL_STATUS_PDNG = 2;
+  // Settlement completed: the money reached the other bank.
+  RAIL_STATUS_ACSC = 3;
+  // Rejected; see rail_reason_code.
+  RAIL_STATUS_RJCT = 4;
 }
 
 // ---------------------------------------------------------------------------
@@ -193,10 +234,24 @@ message Payment {
   string reject_reason = 11;
   google.protobuf.Timestamp created_at = 12;
   google.protobuf.Timestamp updated_at = 13;
-  // Field numbers 14 to 29 are left for outbound and inbound details:
-  // payee id, masked counterparty IBAN and name, BIC, UETR, end-to-end id,
-  // rail status, the ledger hold and void ids, and a return's original
-  // payment and reason code.
+  // OUTBOUND: the payee paid.
+  string payee_id = 14;
+  // OUTBOUND and INBOUND: the other bank's side, masked
+  // ("AE07****3456", "M*** A*** H***"), and its BIC.
+  string counterparty_iban_masked = 15;
+  string counterparty_name_masked = 16;
+  string counterparty_agent_bic = 17;
+  // The ISO 20022 references the rail knows the payment by.
+  string uetr = 18;
+  string end_to_end_id = 19;
+  // OUTBOUND: the rail's last status, and its reason code for RJCT.
+  RailStatus rail_status = 20;
+  string rail_reason_code = 21;
+  // OUTBOUND: the ledger hold, and its release once VOIDED.
+  string ledger_hold_id = 22;
+  string ledger_void_id = 23;
+  // Field numbers 24 to 29 are left for inbound and return details, such as
+  // a return's original payment and reason code.
 }
 
 // ---------------------------------------------------------------------------
@@ -232,6 +287,35 @@ message CreateInternalTransferResponse {
   Payment payment = 1;
   // True if this is the answer to an earlier request with the same key.
   // Nothing was done this time.
+  bool replayed = 2;
+}
+
+message CreateOutboundPaymentRequest {
+  // The caller's key for this request: 1 to 128 of A-Z a-z 0-9 _ . : -
+  string idempotency_key = 1;
+  // The paying customer. A customer actor may only name themselves.
+  string customer_id = 2;
+  // The paying customer's ledger account.
+  string debtor_account_id = 3;
+  // One of the customer's saved payees (P3.7); the IBAN, name and bank sent
+  // are the payee's, copied when the payment is created.
+  string payee_id = 4;
+  // Greater than zero, in minor units.
+  int64 amount_minor = 5;
+  // ISO 4217 code; must be the debtor account's currency. The rail is
+  // domestic: AED.
+  string currency = 6;
+  // Optional reference for the payee, at most 140 characters, no control
+  // characters. Sent to the payee's bank in the pacs.008; never to the
+  // ledger.
+  string reference = 7;
+}
+
+message CreateOutboundPaymentResponse {
+  // The payment: SENT, UNKNOWN or VOIDED (rarely already SETTLED).
+  Payment payment = 1;
+  // True if this is the answer to an earlier request with the same key.
+  // Nothing was done this time; GetPayment has the current state.
   bool replayed = 2;
 }
 

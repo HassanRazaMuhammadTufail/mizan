@@ -29,9 +29,17 @@ const ServiceName = "payments"
 // accounts).
 const TransferCode = "transfer"
 
-// transferDescription is the statement line. It is fixed: the payer's
-// reference is attacker-controlled free text and stays in payments.
-const transferDescription = "Internal transfer"
+// PaymentOutCode is the ledger transaction code of an outbound payment
+// (ledger.txn_codes: payments only; hold, settle and void; customer and
+// settlement accounts).
+const PaymentOutCode = "payment_out"
+
+// Statement lines. They are fixed: the payer's reference is
+// attacker-controlled free text and stays in payments.
+const (
+	transferDescription = "Internal transfer"
+	outboundDescription = "Payment to another bank"
+)
 
 // ErrBadResponse means the ledger answered with something that is not the
 // transaction or account asked for. Retrying cannot fix it.
@@ -127,4 +135,108 @@ func (c *Client) GetAccount(ctx context.Context, actor string, accountID uuid.UU
 	}
 	return Account{ID: id, Class: a.GetAccountClass(), Currency: a.GetCurrency(), CustomerID: a.GetCustomerId(),
 		Status: a.GetStatus()}, nil
+}
+
+// HoldKey is the ledger idempotency key of an outbound payment's hold,
+// derived from the payment id like PostKey, so every attempt (client retry,
+// recovery) asks for the same hold.
+func HoldKey(paymentID uuid.UUID) string { return "pay:" + paymentID.String() + ":hold" }
+
+// SettleKey is the ledger idempotency key of settling that hold.
+func SettleKey(paymentID uuid.UUID) string { return "pay:" + paymentID.String() + ":settle" }
+
+// VoidKey is the ledger idempotency key of releasing that hold.
+func VoidKey(paymentID uuid.UUID) string { return "pay:" + paymentID.String() + ":void" }
+
+// Hold is the money an outbound payment reserves: the customer's account
+// is debited and the bank's settlement account at the rail credited once
+// the rail settles.
+type Hold struct {
+	PaymentID           uuid.UUID
+	DebtorAccountID     uuid.UUID
+	SettlementAccountID uuid.UUID
+	AmountMinor         int64
+	Currency            string
+	// CounterpartyRef is the payee's masked IBAN ("AE07****3456"), never
+	// the full IBAN or a name.
+	CounterpartyRef string
+}
+
+// HoldRequest is the ledger request for h. It has no expires_at: an
+// outbound hold must never be released by the ledger's hold-expiry worker,
+// because the rail may have settled the payment (docs/design/payments.md,
+// decision 4). Only the saga settles (ACSC) or voids (RJCT) it.
+func HoldRequest(h Hold) *ledgerv1.CreateHoldRequest {
+	return &ledgerv1.CreateHoldRequest{
+		IdempotencyKey: HoldKey(h.PaymentID),
+		Code:           PaymentOutCode,
+		Entries: []*ledgerv1.Entry{
+			{AccountId: h.DebtorAccountID.String(), Side: ledgerv1.EntrySide_ENTRY_SIDE_DEBIT, AmountMinor: h.AmountMinor, Currency: h.Currency},
+			{AccountId: h.SettlementAccountID.String(), Side: ledgerv1.EntrySide_ENTRY_SIDE_CREDIT, AmountMinor: h.AmountMinor, Currency: h.Currency},
+		},
+		Description:     outboundDescription,
+		ExternalRef:     h.PaymentID.String(),
+		CounterpartyRef: h.CounterpartyRef,
+	}
+}
+
+// CreateHold places h and returns the hold's transaction id. A replay of an
+// earlier attempt returns the same id.
+func (c *Client) CreateHold(ctx context.Context, actor string, h Hold) (uuid.UUID, error) {
+	txn, err := c.ledger.CreateHold(as(ctx, actor), HoldRequest(h))
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return checkTxn(txn, ledgerv1.TransactionKind_TRANSACTION_KIND_PENDING, h.PaymentID, uuid.Nil)
+}
+
+// Resolve names the hold a settle or void resolves.
+type Resolve struct {
+	PaymentID       uuid.UUID
+	HoldID          uuid.UUID
+	CounterpartyRef string
+}
+
+// SettleHold posts the whole hold, after the rail's ACSC, and returns the
+// settlement's transaction id. A replay returns the same id.
+func (c *Client) SettleHold(ctx context.Context, actor string, r Resolve) (uuid.UUID, error) {
+	txn, err := c.ledger.SettleHold(as(ctx, actor), &ledgerv1.SettleHoldRequest{
+		IdempotencyKey: SettleKey(r.PaymentID), Code: PaymentOutCode, Description: outboundDescription,
+		ExternalRef: r.PaymentID.String(), CounterpartyRef: r.CounterpartyRef, PendingId: r.HoldID.String(),
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return checkTxn(txn, ledgerv1.TransactionKind_TRANSACTION_KIND_POST_PENDING, r.PaymentID, r.HoldID)
+}
+
+// VoidHold releases the hold, after the rail's RJCT or its outright refusal
+// of the message, and returns the void's transaction id. A replay returns
+// the same id.
+func (c *Client) VoidHold(ctx context.Context, actor string, r Resolve) (uuid.UUID, error) {
+	txn, err := c.ledger.VoidHold(as(ctx, actor), &ledgerv1.VoidHoldRequest{
+		IdempotencyKey: VoidKey(r.PaymentID), Code: PaymentOutCode, Description: outboundDescription,
+		ExternalRef: r.PaymentID.String(), CounterpartyRef: r.CounterpartyRef, PendingId: r.HoldID.String(),
+	})
+	if err != nil {
+		return uuid.Nil, err
+	}
+	return checkTxn(txn, ledgerv1.TransactionKind_TRANSACTION_KIND_VOID_PENDING, r.PaymentID, r.HoldID)
+}
+
+// checkTxn accepts only the transaction the request asked for: its kind,
+// code, payment and, for a settle or void, its hold.
+func checkTxn(txn *ledgerv1.Transaction, kind ledgerv1.TransactionKind, paymentID, holdID uuid.UUID) (uuid.UUID, error) {
+	id, err := uuid.Parse(txn.GetId())
+	if err != nil || txn.GetKind() != kind || txn.GetCode() != PaymentOutCode || txn.GetExternalRef() != paymentID.String() {
+		return uuid.Nil, ErrBadResponse
+	}
+	if holdID != uuid.Nil && txn.GetPendingId() != holdID.String() {
+		return uuid.Nil, ErrBadResponse
+	}
+	if kind == ledgerv1.TransactionKind_TRANSACTION_KIND_PENDING && txn.GetExpiresAt() != nil {
+		// Decision 4: an outbound hold that can expire is a bug.
+		return uuid.Nil, ErrBadResponse
+	}
+	return id, nil
 }

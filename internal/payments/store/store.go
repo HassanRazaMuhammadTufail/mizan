@@ -359,6 +359,20 @@ func (s *Store) Reclaim(ctx context.Context, id db.Identity, ref KeyRef, staleBe
 	return out, err
 }
 
+// ListStaleKeys returns up to limit keys of any service still in progress
+// whose attempt has held them since before staleBefore, oldest first: for
+// recovery, which finishes them as the service that claimed them.
+func (s *Store) ListStaleKeys(ctx context.Context, id db.Identity, staleBefore time.Time, limit int32) ([]IdempotencyKey, error) {
+	var out []IdempotencyKey
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.ListStaleKeys(ctx, sqlcgen.ListStaleKeysParams{
+			StaleBefore: pgtype.Timestamptz{Time: staleBefore, Valid: true}, MaxRows: limit,
+		})
+		return err
+	})
+	return out, err
+}
+
 // ReapKeys deletes final keys completed before completedBefore, which must
 // be at least 24 hours ago, and returns how many.
 func (s *Store) ReapKeys(ctx context.Context, id db.Identity, completedBefore time.Time) (int64, error) {
@@ -443,8 +457,23 @@ func (s *Store) TransitionPayment(ctx context.Context, id db.Identity, t Transit
 	return out, err
 }
 
+// RailStatusUpdate is what SetRailStatus records.
+type RailStatusUpdate = sqlcgen.SetRailStatusParams
+
+// RailStatus is the database enum of pacs.002 statuses.
+type RailStatus = sqlcgen.PaymentsRailStatus
+
+// pacs.002 statuses, re-exported for callers.
+const (
+	RailACCP = sqlcgen.PaymentsRailStatusACCP
+	RailPDNG = sqlcgen.PaymentsRailStatusPDNG
+	RailACSC = sqlcgen.PaymentsRailStatusACSC
+	RailRJCT = sqlcgen.PaymentsRailStatusRJCT
+)
+
 // SetRailStatus records a pacs.002 status on an outbound payment that is
-// in state, without changing state.
+// in state, without changing state. Recording the status a payment already
+// has is a no-op; replacing a final one (ACSC, RJCT) is ErrImmutable.
 func (s *Store) SetRailStatus(ctx context.Context, id db.Identity, p sqlcgen.SetRailStatusParams) (Payment, error) {
 	var out Payment
 	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {

@@ -34,3 +34,11 @@ RETURNING *;
 -- ago; the delete trigger refuses anything younger).
 DELETE FROM payments.idempotency_keys
 WHERE state <> 'in_progress' AND completed_at < @completed_before;
+
+-- name: ListStaleKeys :many
+-- Saga recovery: keys of any service still in progress whose attempt has
+-- held them since before stale_before, oldest first.
+SELECT * FROM payments.idempotency_keys
+WHERE state = 'in_progress' AND locked_at < @stale_before
+ORDER BY locked_at
+LIMIT @max_rows;
