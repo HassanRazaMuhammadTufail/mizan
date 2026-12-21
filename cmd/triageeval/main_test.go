@@ -38,6 +38,62 @@ func TestLiveNeedsOptIn(t *testing.T) {
 	}
 }
 
+// TestLiveNeedsACallCap: a live run refuses to start without --max-cases,
+// so a run's spend is always bounded by the operator (one model call per
+// case; the eval worker makes no retries).
+func TestLiveNeedsACallCap(t *testing.T) {
+	vars := map[string]string{"TRIAGE_EVAL_LIVE": "1", "DEEPSEEK_API_KEY_FILE": "k"}
+	read := func(name string) ([]byte, error) {
+		if name == "k" {
+			return []byte("not-a-real-key\n"), nil
+		}
+		return os.ReadFile(name) // #nosec G304 -- test
+	}
+	for _, args := range [][]string{{}, {"--max-cases", "0"}, {"--max-cases", "-3"}} {
+		err := run(context.Background(), append([]string{"--model", "deepseek", "--gate", gateFile}, args...), &bytes.Buffer{}, env(vars), read)
+		if err == nil || !strings.Contains(err.Error(), "--max-cases") {
+			t.Errorf("%v: want a refusal naming --max-cases, got %v", args, err)
+		}
+	}
+}
+
+// TestSampleIsBalancedAndCapped: --max-cases keeps at most n cases, takes
+// suspicious and benign alerts in turn, and covers typologies before
+// repeating one; it is deterministic.
+func TestSampleIsBalancedAndCapped(t *testing.T) {
+	var cases []eval.Case
+	for i, c := range []struct {
+		typ   string
+		truth eval.Truth
+	}{{"a", eval.Suspicious}, {"a", eval.Suspicious}, {"a", eval.Suspicious}, {"b", eval.Suspicious},
+		{"a", eval.Benign}, {"c", eval.Benign}, {"c", eval.Benign}} {
+		cases = append(cases, eval.Case{ID: string(rune('0' + i)), Typology: c.typ, Truth: c.truth})
+	}
+	got := sample(cases, 4)
+	if len(got) != 4 {
+		t.Fatalf("len %d", len(got))
+	}
+	var s, b int
+	typs := map[string]bool{}
+	for _, c := range got {
+		if c.Truth == eval.Suspicious {
+			s++
+		} else {
+			b++
+		}
+		typs[string(c.Truth)+c.Typology] = true
+	}
+	if s != 2 || b != 2 || len(typs) != 4 {
+		t.Errorf("want 2 suspicious and 2 benign over 4 truth/typology pairs, got %+v", got)
+	}
+	if again := sample(cases, 4); len(again) != 4 || again[0].ID != got[0].ID || again[3].ID != got[3].ID {
+		t.Error("not deterministic")
+	}
+	if all := sample(cases, 100); len(all) != len(cases) {
+		t.Errorf("a cap above the size keeps every case, got %d", len(all))
+	}
+}
+
 // TestGateFailsTheCommand: a gate on a model that closes true typologies
 // makes the command fail with ErrGate (exit 2).
 func TestGateFailsTheCommand(t *testing.T) {
