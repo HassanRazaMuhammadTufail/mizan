@@ -66,3 +66,9 @@ leaf postgres postgres serverAuth "DNS:postgres, DNS:localhost, IP:127.0.0.1"
 for s in "${SERVICES[@]}"; do
   leaf "$s" "$s" "serverAuth, clientAuth" "DNS:$s, DNS:localhost"
 done
+
+# The edge (docs/runbooks/edge.md): server certificates only. Kong's proxy
+# answers for api.localhost (customers) and staff.localhost (staff); upstream
+# it presents the api, onboarding and console client certificates above.
+leaf kong kong serverAuth "DNS:kong, DNS:localhost, DNS:api.localhost, DNS:staff.localhost, IP:127.0.0.1"
+leaf keycloak keycloak serverAuth "DNS:keycloak, DNS:localhost, IP:127.0.0.1"

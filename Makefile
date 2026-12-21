@@ -37,7 +37,7 @@ GOOSE_PAYMENTS = PGPASSWORD="$$(cat .secrets/payments_migrate_password)" \
 
 .PHONY: help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up down \
-        kafka-up kafka-init kafka-check migrate migrate-status ledger-login customers-login payments-login ledger-dsn ledger-ready demo
+        kafka-up kafka-init kafka-check edge-config edge-up edge-check migrate migrate-status ledger-login customers-login payments-login ledger-dsn ledger-ready demo
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -79,10 +79,21 @@ schema-test: ## Ledger schema rule tests (Docker)
 concurrency-test: ## Ledger schema under concurrent load (Docker)
 	docs/design/ledger-concurrency-test.sh
 
+# Edge (docs/runbooks/edge.md): API client keys, the Keycloak staff users'
+# passwords and TOTP seeds, the edge-check client's secret. The two RSA keys
+# (customer token issuer, Keycloak realm signing key) are made below.
+EDGE_STAFF   := analyst1 compliance1 ops1 supervisor1
+EDGE_SECRETS := kong_key_mobile_app kong_key_partner_demo keycloak_edge_check_secret \
+	$(foreach u,$(EDGE_STAFF),keycloak_$(u)_password keycloak_$(u)_totp)
+
 secrets: ## Create local secrets for compose (git-ignored)
 	@mkdir -p .secrets && chmod 700 .secrets
-	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token openbao_customers_token customers_migrate_password customers_app_password payments_migrate_password payments_app_password; do \
+	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token openbao_customers_token customers_migrate_password customers_app_password payments_migrate_password payments_app_password $(EDGE_SECRETS); do \
 	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
+	done
+	@for k in customer_idp_rsa keycloak_realm_rsa; do \
+	  test -f .secrets/$$k.key || (umask 077; openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out .secrets/$$k.key 2>/dev/null && echo "created .secrets/$$k.key"); \
+	  test -f .secrets/$$k.pub || (umask 077; openssl pkey -in .secrets/$$k.key -pubout -out .secrets/$$k.pub && echo "created .secrets/$$k.pub"); \
 	done
 	@$(MAKE) --no-print-directory ledger-dsn
 
@@ -118,13 +129,28 @@ kafka-init: ## Create the topics and the per-service ACLs (idempotent)
 kafka-check: ## Prove the broker's TLS and ACLs (denied writes, wrong group, no cert, wrong CA, TLS 1.2)
 	@deploy/kafka/check.sh
 
+# Edge (profile edge, docs/runbooks/edge.md): Kong DB-less in front of the
+# gRPC services, Keycloak for staff. Not part of `make up`. Kong's
+# configuration and Keycloak's realm are rendered from deploy/ into .secrets/
+# (they hold keys and passwords) and read at start, so edge-up recreates Kong.
+edge-config: secrets certs ## Render Kong's config and Keycloak's realm into .secrets/
+	@deploy/kong/render.sh deploy/kong/kong.yml .secrets/kong.yml
+	@deploy/kong/render.sh deploy/keycloak/mizan-staff-realm.json .secrets/keycloak-realm.json
+
+edge-up: edge-config ## Start Kong and Keycloak (profile edge)
+	docker compose --profile edge up -d --wait --build keycloak
+	docker compose --profile edge up -d --wait --force-recreate kong
+
+edge-check: ## Prove the edge: auth refusals, header hygiene, rate limits, staff tokens, upstream client certs
+	@deploy/kong/check.sh
+
 ledger-ready: ## Wait until the ledger answers /readyz (no shell in the image for a compose healthcheck)
 	@i=0; until curl -fsS -o /dev/null http://127.0.0.1:$${LEDGER_HTTP_PORT:-8080}/readyz 2>/dev/null; do \
 	  i=$$((i+1)); [ $$i -lt 60 ] || { echo "ledger: not ready after 60s; see docker compose --profile core logs ledger"; exit 1; }; sleep 1; done; \
 	  echo "ledger: ready"
 
 down: ## Stop the local stack, keep data (make down V=1 also deletes the volumes)
-	docker compose --profile core --profile events down $(if $(V),-v)
+	docker compose --profile core --profile events --profile edge down $(if $(V),-v)
 
 # The logins' passwords (migrate, and the ledger runtime's app login) live in
 # .secrets/, not in the bootstrap SQL, so they are set (or rotated) here
