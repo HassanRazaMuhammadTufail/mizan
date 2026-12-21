@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<report>
+  <rentity_id>1001</rentity_id>
+  <submission_code>E</submission_code>
+  <report_code>STR</report_code>
+  <entity_reference>MZN-STR-0103</entity_reference>
+  <submission_date>2026-03-20T09:00:00</submission_date>
+  <currency_code_local>AED</currency_code_local>
+  <reason>Round-amount transfers circulating between three customers.</reason>
+  <transaction>
+    <transactionnumber>R1</transactionnumber>
+    <date_transaction>2026-03-07T14:00:00</date_transaction>
+    <transmode_code>O</transmode_code>
+    <amount_local>100000.00</amount_local>
+    <t_from_my_client>
+      <funds_code>L</funds_code>
+      <account>
+        <institution_name>Mizan Bank (fictional)</institution_name>
+        <swift>MIZNAEAA</swift>
+        <account>****0013</account>
+        <currency_code>AED</currency_code>
+        <account_name>Ilyas Marwen</account_name>
+        <iban>AE54****0013</iban>
+        <client_number>C-0000000013</client_number>
+      </account>
+      <person>
+        <first_name>Ilyas</first_name>
+        <last_name>Marwen</last_name>
+      </person>
+      <country>AE</country>
+    </t_from_my_client>
+    <t_to_my_client>
+      <funds_code>L</funds_code>
+      <account>
+        <institution_name>Mizan Bank (fictional)</institution_name>
+        <swift>MIZNAEAA</swift>
+        <account>****0014</account>
+        <currency_code>AED</currency_code>
+        <account_name>Noor Sadeem</account_name>
+        <iban>AE27****0014</iban>
+        <client_number>C-0000000014</client_number>
+      </account>
+      <person>
+        <first_name>Noor</first_name>
+        <last_name>Sadeem</last_name>
+      </person>
+      <country>AE</country>
+    </t_to_my_client>
+  </transaction>
+  <transaction>
+    <transactionnumber>R2</transactionnumber>
+    <date_transaction>2026-03-07T15:00:00</date_transaction>
+    <transmode_code>O</transmode_code>
+    <amount_local>100000.00</amount_local>
+    <t_from_my_client>
+      <funds_code>L</funds_code>
+      <account>
+        <institution_name>Mizan Bank (fictional)</institution_name>
+        <swift>MIZNAEAA</swift>
+        <account>****0014</account>
+        <currency_code>AED</currency_code>
+        <account_name>Noor Sadeem</account_name>
+        <iban>AE27****0014</iban>
+        <client_number>C-0000000014</client_number>
+      </account>
+      <person>
+        <first_name>Noor</first_name>
+        <last_name>Sadeem</last_name>
+      </person>
+      <country>AE</country>
+    </t_from_my_client>
+    <t_to_my_client>
+      <funds_code>L</funds_code>
+      <account>
+        <institution_name>Mizan Bank (fictional)</institution_name>
+        <swift>MIZNAEAA</swift>
+        <account>****0013</account>
+        <currency_code>AED</currency_code>
+        <account_name>Ilyas Marwen</account_name>
+        <iban>AE54****0013</iban>
+        <client_number>C-0000000013</client_number>
+      </account>
+      <person>
+        <first_name>Ilyas</first_name>
+        <last_name>Marwen</last_name>
+      </person>
+      <country>AE</country>
+    </t_to_my_client>
+  </transaction>
+  <report_indicators>
+    <indicator>ROUND_AMOUNT_RING</indicator>
+  </report_indicators>
+</report>
