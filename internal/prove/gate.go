@@ -104,6 +104,12 @@ func gateScenarios() []gateScenario {
 		{"p3-7-rail-timeout", 3, "outbound payment: rail timeout, unknown with the hold kept, recovery settles once", scenarioRailTimeout},
 		{"p3-8-rail-duplicate", 3, "outbound payment: the rail confirms twice, applied once", scenarioRailDuplicate},
 		{"p3-6-crash-after-hold", 3, "a crash between the ledger hold and recording it: one hold", scenarioCrashAfterHold},
+		// Phases 4, 7 and 8 (gate_p4.go, gate_p7.go, gate_p8.go). p8-4 runs
+		// last: it moves the ledger's business date for good.
+		{"p4-6-publisher-kill", 4, "outbox publisher's leader killed under load: every event delivered, inbox applies each once, in order", scenarioPublisherKill},
+		{"p7-5-card-journey", 7, "card journey cardnet -> cards -> ledger with cardnet's faults; duplicate 0100 detector", scenarioCardJourney},
+		{"p7-5-no-pan", 7, "token vault, and no card number in any table, log or simulator record", scenarioNoPAN},
+		{"p8-4-eod-crash-rerun", 8, "end of day for two dates, orchestrator killed after each step in turn: everything once", scenarioEODCrashRerun},
 	}
 }
 
