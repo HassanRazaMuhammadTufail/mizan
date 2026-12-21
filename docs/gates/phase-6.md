@@ -92,8 +92,10 @@ payments services (see the runbook).
 - CI runs neither `make edge-check` nor `make console-e2e`.
 - No browser test approves an STR against the real stack; `make console-e2e`
   does not cover the AML and STR screens.
-- The gRPC-Web `body_filter` in `deploy/kong/kong.yml` is exercised by no
-  check and kept pending the architect's decision (#136, closed).
+- Kong's grpc-web plugin drops `grpc-status-details-bin`. The Lua
+  `body_filter` that put it back is gone (PR #191): the staff API also puts
+  the reason in `grpc-message`, and `make edge-check` checks it over native
+  gRPC and over gRPC-Web on HTTP/1.1 and HTTP/2 (72 passed; not in CI).
 - Kong pins Keycloak's public key and does not fetch a JWKS (OSS Kong has no
   OIDC plugin).
 - Issue #54 (P6.6) is still open.

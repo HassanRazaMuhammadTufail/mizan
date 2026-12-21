@@ -14,7 +14,7 @@ task P9.5 (issue #68). Neither is covered here.
 | 2. Customers | [phase-2.md](phase-2.md) | NOT PASSED | README status in review (#115); issue #24 open |
 | 3. Payments and rail | [phase-3.md](phase-3.md) | NOT PASSED | XSD check runs locally only, not in CI (#92); step-up's second factor is a mock; no model-based saga test; no scenario for the daily-limit race or KYC expiring mid-payment; README (#115) |
 | 4. Outbox and Kafka | [phase-4.md](phase-4.md) | NOT PASSED | Publishers are wired but compose turns none on (smoke publishes `payment.settled` itself); no `obs` profile or trace viewer, staff API and recon untraced (#40); README (#115) |
-| 5. AML and the AI agent | [phase-5.md](phase-5.md) | NOT PASSED | No live model measured; triage worker not in compose; the plan's demo never run as one; no rule precision/recall table; thresholds not per environment; goAML export not checked against the FIU's XSD; README (#115) |
+| 5. AML and the AI agent | [phase-5.md](phase-5.md) | NOT PASSED | Live model called once, on 10 alerts (#190): no accuracy figure; triage worker not in compose; the plan's demo never run as one; no rule precision/recall table; thresholds not per environment; goAML export not checked against the FIU's XSD; README (#115) |
 | 6. Console and Kong | [phase-6.md](phase-6.md) | NOT PASSED | Customers and payments trust Kong's identity headers instead of verifying the token; `make edge-check` and `make console-e2e` not in CI; README (#115) |
 | 7. Cards | [phase-7.md](phase-7.md) | NOT PASSED | Card events written but not published in compose, and nothing consumes `cards.events.v1`; README (#115) |
 | 8. End of day | [phase-8.md](phase-8.md) | NOT PASSED | eod close and product built but off in compose; payments in flight across midnight not built; harness seals use an in-memory signer; README (#115) |
@@ -117,8 +117,9 @@ database refuses the drafter's own approval.
   synthetic.
 - Keys: OpenBao in dev mode, or an in-memory stand-in in the harness. There is
   no HSM.
-- The AI agent's provider is DeepSeek behind an interface; no live call has
-  been made, and the triage worker is not in compose.
+- The AI agent's provider is DeepSeek behind an interface. One capped live
+  evaluation (10 calls, synthetic alerts) has been run (#190); the triage
+  worker is not in compose.
 - The harness's gate scenarios start the services in process with their
   public constructors, each on its own database, over mutual TLS. They are not
   the compose containers ([proof-harness.md](../design/proof-harness.md)).

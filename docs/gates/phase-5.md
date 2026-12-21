@@ -4,9 +4,8 @@
 generator, the rule evaluation tool, the goAML-style export, the STR
 workflow, the triage agent worker (#156), its evaluation and injection suite
 (#163), the console screens (#151, #188) and two harness scenarios (#181) are
-merged. What stands in the way: no live model has been measured (the agent
-has never called DeepSeek; no API key exists), so there is no agent accuracy
-figure; the plan's demo has never run end to end (compose runs no triage
+merged. What stands in the way: the model has been called live only once,
+on 10 alerts (PR #190), too few to give an agent accuracy figure; the plan's demo has never run end to end (compose runs no triage
 worker, no publisher, and no STR step); no rule precision and recall table is
 published; thresholds are not configurable per environment; the export has
 not been validated against the FIU's schema; and the README update is in PR
@@ -58,7 +57,7 @@ agent precision and recall on a labelled set; an injection pass/fail table.
 | Rule precision and recall on the labelled set (P5.5, rules part) | PARTIAL | `cmd/amleval` computes recall, precision and false alerts per rule from `cmd/synth` output (`TestRunPrintsTable`). No result table is published in the repository |
 | Agent worker: read-only tools over masked data, structured draft and risk rating (P5.4) | MET on develop (PR #156) | Issue #45 closed. `cmd/amltriage`, `internal/aml/triage`: `TestNoPIIInPromptsProperty`, `TestGuardFailsClosed`, `TestAnswersAreValidatedStrictly`, `TestInjectionInEvidence`, `TestDailyBudget`, `TestCircuitBreaker`, `TestWorkerOverDatabase`; `cmd/amltriage` `TestRefusesToStartWithoutKey`. `migrations/aml/00003_triage_drafts.sql` (trigger `alerts_triage_guard` keeps the worker off `aml.alerts`), `00004_triage_role.sql`. The DeepSeek adapter is tested against a fake server only (`TestDeepSeekRequestAndResponse`); it has never called the live model. The worker is not in compose |
 | Triage evaluation and prompt-injection tests (P5.5) | MET on develop (PR #163), scripted models only | Issue #46 closed. `internal/aml/triage/eval`: `TestGate`, `TestScriptedModelsAreCaughtWhereExpected`, `TestInjectionCorpus`, `TestCorpusCoversTheAttackKinds`; corpus `internal/aml/triage/testdata/injection/`; `cmd/triageeval` `TestCommittedReportIsCurrent` keeps [aml-triage-eval.md](../design/aml-triage-eval.md) in step. Synthetic data: 34 true-typology cases, 80 benign look-alikes; `scripted/always_close` fails the gate. The report says it is not a measure of any real model |
-| Agent accuracy on the labelled set, live model (P5.5) | NOT BUILT | No live model has been run and no API key exists. `cmd/triageeval --model deepseek` needs `TRIAGE_EVAL_LIVE=1` and a key file (`TestLiveNeedsOptIn`); never in CI |
+| Agent accuracy on the labelled set, live model (P5.5) | PARTIAL (PR #190) | One live run of `deepseek/deepseek-flash` on 10 of 114 alerts (2026-12-21, architect's residency sign-off and 10-call cap): no refusals, no false close on a true typology, 4 of 5 true typologies escalated, 1 of 5 benign look-alikes closed. Recorded in `docs/design/aml-triage.md`. Ten cases are no accuracy figure. A live run needs `TRIAGE_EVAL_LIVE=1`, a key file and `--max-cases` (`TestLiveNeedsOptIn`, `TestLiveNeedsACallCap`); never in CI |
 | STR workflow: draft, second-person approval, export, audited (P5.6 part 2) | MET on develop (PR #145) | `migrations/aml/00002_str_cases.sql`; `internal/aml/store` `TestStrLifecycle` (drafting needs an escalated alert; self-approval, approval by a non-officer and export of a draft refused; a second export is byte-identical), `TestStrSchemaRefuses`, `TestStrNotReportable`; `internal/aml/service` `TestStrOverGRPC` |
 | STRs and alerts invisible to customer APIs | MET on develop | `internal/aml/service/authz.go` `AmlPolicy`: alert and STR RPCs allow only `console` and `staffapi` (PR #175); `api` has no row. Harness scenario `p5-str-four-eyes` checks customer and job callers are refused |
 | goAML-style export (P5.6 part 1) | MET on develop (PR #127) | `internal/aml/goaml`: `TestGolden`, `TestDeterministic`, `TestHostileNarrative`, `TestRequiredFields`; `testdata/*.golden.xml` |
@@ -90,7 +89,7 @@ alerts. Run them to get numbers; none are recorded here.
   `make smoke` are published by the test or the smoke, not by payments.
   Payments' own publisher feeds the real AML consumer only in
   `TestPaymentsToAMLEndToEnd`.
-- The agent calls DeepSeek behind an interface; no live call has been made.
+- The agent calls DeepSeek behind an interface; one capped live evaluation (10 calls) has been made, nothing else calls it.
   Every draft so far comes from the fake model or the scripted models.
   Sending alert data to an offshore provider would need a data-residency
   review in a real bank ([aml-triage.md](../design/aml-triage.md)).
