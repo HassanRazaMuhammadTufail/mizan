@@ -41,7 +41,10 @@
 // These messages are NOT validated against the official ISO 20022 XSDs. The
 // schemas are published by iso20022.org, which refused automated download
 // (HTTP 403) when this package was written, and their licence has not been
-// reviewed, so none are committed. Element names, order and namespaces follow
+// reviewed, so none are committed. TestXSDValidation validates the golden files
+// with xmllint when the XSDs are placed in testdata/xsd (see its README) and
+// skips otherwise; as of writing no run against the real XSDs has happened
+// (issue #92 stays open). Element names, order and namespaces follow
 // the published message definitions as understood by the author; they have
 // not been machine-checked. Before using this against any real counterparty,
 // validate the golden files in testdata with xmllint --schema against the
