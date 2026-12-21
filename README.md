@@ -136,9 +136,9 @@ each one says **NOT PASSED** and lists what stands in the way.
 | 6 | Staff API: re-verifies the staff token, a per-RPC role table, audited; Kong's staff traffic goes through it | **Built** ([`internal/staffapi`](internal/staffapi); #137, #174, #175); runs in `make up`. Gate scenario `p6-staff-roles` passes |
 | 6 | Operations console: login, maker-checker, AML alert and STR screens, the triage agent's draft in the case view | **Built** ([`console`](console); #148, #151, #188); runs in `make up`. Browser tests run in CI against a mock server; `make console-e2e` runs the main path against the real stack, but not in CI (#185) |
 | 7 | Cards: ISO 8583-style messages, card network simulator, token vault, authorisations as ledger holds, captures, reversals, refunds, chargebacks | **Built** ([`internal/cards`](internal/cards), [`cmd/cardnet`](cmd/cardnet), [PCI scope note](docs/design/pci-scope.md)); the cards service and cardnet run in `make up`. Gate scenarios `p7-5-card-journey` and `p7-5-no-pan` pass. No card issuance API yet. No PCI DSS claim is made |
-| 8 | End-of-day orchestrator and monthly statements | **Partial**: built (#112, #125, #158) and runs as a job (`make eod-run`), reconciling the closed day (#189). Its close and product steps exist but are off in compose: the ledger closes the day itself at its cut-off, and the product step reports NOT BUILT. Gate scenario `p8-4-eod-crash-rerun` passes with both turned on |
+| 8 | End-of-day orchestrator and monthly statements | **Partial**: built (#112, #125, #158) and runs as a job (`make eod-run`). In compose it runs the product engine for the open day, closes the day itself (the local ledger has no cut-off of its own) and reconciles it (#189); `make smoke` checks a Wakala accrual it posts. Gate scenario `p8-4-eod-crash-rerun` passes |
 | 8 | Reconciliation breaks to suspense, by maker-checker | **Built** (#146; `cmd/recon suspense`) |
-| 9 | Product engine: Wakala savings with daily profit accrual, Murabaha financing, day-count and rounding rules | **Built** (#99, #111, #131) as a one-shot job (`make product-run`); end of day does not run it in compose. `make demo-full` (#184) walks the whole platform; the phase 9 gate has not been reviewed |
+| 9 | Product engine: Wakala savings with daily profit accrual, Murabaha financing, day-count and rounding rules | **Built** (#99, #111, #131) as a one-shot job (`make product-run`) and as end of day's product step, which compose runs; the default book has no contracts, and `make smoke` sets up one Wakala contract and checks one day's accrual. `make demo-full` (#184) walks the whole platform; the phase 9 gate has not been reviewed |
 
 **Phases**, each to be finished and shown working before the next. In practice
 work on phases 2 to 9 started before phase 1's gate closed; the tables above say
@@ -204,7 +204,8 @@ the one-shot jobs. The smoke then drives it end to end in about half a
 minute: customers through KYC, internal transfers and an outbound payment
 settled by the rail, a card authorised and captured through the card
 network, payment events over Kafka raising an AML structuring alert, the
-ledger balances, then end of day, reconciliation and a statement as
+ledger balances, then end of day (which accrues a day's profit on a Wakala
+savings contract and closes the day), reconciliation and a statement as
 one-shot jobs for the business day it paid in. `make up-core` starts only
 the core. The runbook is [`docs/runbooks/services.md`](docs/runbooks/services.md).
 
