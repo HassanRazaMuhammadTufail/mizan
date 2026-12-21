@@ -31,11 +31,11 @@ open-day ─┬─ product ─┐
 | Step | Does | Waits (NotYet) | Fails permanently |
 |---|---|---|---|
 | `open-day` | checks that D is the ledger's open day, or is already closed | | the ledger has not reached D yet |
-| `product` | product engine `RunDay(D)`: accruals, payouts, Murabaha (P9.2) | | D was closed before the engine ran for it |
+| `product` | product engine `RunDay(D)`: accruals, payouts, Murabaha (`cmd/eod`: PRODUCT_BOOK_FILE) | | D was closed before the engine ran for it |
 | `holds` | checks that the ledger's hold-expiry job has voided every hold expired by now | expired holds still outstanding | |
 | `close` | closes D through a `DayCloser`, or waits for the ledger's cut-off | D not closed yet | D unknown to the ledger |
 | `seal` | checks that D's seal is signed | signature missing | D not closed |
-| `reconcile` | camt.053 reconciliation for D (P3.9) | | |
+| `reconcile` | camt.053 reconciliation for D, breaks to suspense (`cmd/eod`: RECON_DATABASE_URL) | | |
 | `statements` | the month's statements for every customer account, written to a directory | the month is not over in Dubai yet | the statement does not tie out to the ledger |
 | `report` | a JSON summary of every step's outcome and the gaps | | |
 
@@ -55,10 +55,29 @@ including the Wakala payout, are in them.
 **Placeholders.** If no product runner, reconciler or statements writer is
 wired in, the step finishes with an outcome that starts `NOT BUILT:`. The
 DAG treats it as done, so its dependents run. The report lists it under
-`not_built`, so the gap is always visible. Today `cmd/eod` wires in neither
-the product engine (P9.2 is on its branch and not merged) nor reconciliation
-(P3.9 is not built). Its reports therefore show `product` and `reconcile` as
-NOT BUILT.
+`not_built`, so the gap is always visible. `cmd/eod` wires in what its
+environment configures:
+
+- **Close.** With the `eod` certificate (`EOD_TLS_CERT_FILE`,
+  `EOD_TLS_KEY_FILE`; CA `TLS_CA_FILE`) the close step calls the ledger's
+  `CloseBusinessDay(date)`, which closes the date only if it is the open day
+  and answers success for a day already closed. `TLS_CERT_FILE` stays the
+  `statements` certificate, which may not close. Without the `eod`
+  certificate eod logs it and the close step waits for the ledger's own
+  cut-off.
+- **Product.** With `PRODUCT_BOOK_FILE` (the engine's own configuration, as
+  `cmd/product`; the engine has no database) and the `product` certificate
+  (`PRODUCT_TLS_CERT_FILE`, `PRODUCT_TLS_KEY_FILE`; optional
+  `SUPPLIER_ACCOUNT_CODE`) the product step runs `Engine.RunDay(D)`. Without
+  `PRODUCT_BOOK_FILE` it reports `NOT BUILT: products not configured`.
+- **Reconciliation.** With `RECON_DATABASE_URL` and its companions (see the
+  `cmd/eod` package comment) the reconcile step reconciles the closed date
+  and moves its breaks to suspense. Without it, `NOT BUILT: reconciliation
+  not configured`.
+
+A setting that is half given (a book without the product certificate, one
+`EOD_TLS_*` file without the other) fails the run rather than doing less
+than it says.
 
 ## Run log
 
@@ -249,7 +268,7 @@ need it: the orchestrator passes it the list.
    rather than by adding a line to `01-databases.sql`.
 3. **Placeholders count as done** and are reported as `NOT BUILT`. The
    alternative is to fail, which would block the report every day until
-   P3.9 and P9.2 land.
+   the reconciler and the product engine are configured.
 4. **Read the ledger's database as a reader** until the RPCs exist. The
    login, a member of `mizan_ledger_reader`, is created per environment and
    not by this change.

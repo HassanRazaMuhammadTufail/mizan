@@ -21,7 +21,6 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
-	"google.golang.org/genproto/googleapis/type/date"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
@@ -152,15 +151,6 @@ type noPayments struct{}
 
 func (noPayments) Lookup(context.Context, []string, []string) ([]recon.Payment, error) {
 	return nil, nil
-}
-
-// rpcCloser closes the day with the ledger's CloseBusinessDay, as eod.
-type rpcCloser struct{ ledger ledgerv1.LedgerServiceClient }
-
-func (c rpcCloser) CloseDay(ctx context.Context, d time.Time) error {
-	_, err := c.ledger.CloseBusinessDay(metadata.AppendToOutgoingContext(ctx, ledgersvc.ActorHeader, "system:eod"),
-		&ledgerv1.CloseBusinessDayRequest{BusinessDate: &date.Date{Year: int32(d.Year()), Month: int32(d.Month()), Day: int32(d.Day())}}) //nolint:gosec // calendar fields fit
-	return err
 }
 
 // TestIntegrationEODReconcilesToSuspense runs end of day with the reconciler

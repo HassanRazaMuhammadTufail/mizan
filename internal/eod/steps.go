@@ -93,9 +93,11 @@ type Config struct {
 	// Closer closes the day. Nil: the close step waits for the ledger's
 	// own cut-off (DAY_CLOSE_CUTOFF), polling.
 	Closer DayCloser
-	// Product, nil: a NOT BUILT placeholder (P9.2 is not merged).
+	// Product, nil: a NOT BUILT placeholder (cmd/eod passes one that says
+	// products are not configured).
 	Product ProductRunner
-	// Reconciler, nil: a NOT BUILT placeholder (P3.9 does not exist).
+	// Reconciler, nil: a NOT BUILT placeholder (cmd/eod passes one that says
+	// reconciliation is not configured).
 	Reconciler Reconciler
 	// Statements, nil: a NOT BUILT placeholder at month end.
 	Statements StatementWriter
@@ -178,7 +180,7 @@ func (c Config) openDay(ctx context.Context, in Input) (string, error) {
 
 func (c Config) product(ctx context.Context, in Input) (string, error) {
 	if c.Product == nil {
-		return NotBuilt("product engine (P9.2) is not wired in; no profit accrual, payout or Murabaha posting was made for " +
+		return NotBuilt("product engine is not wired in; no profit accrual, payout or Murabaha posting was made for " +
 			DateString(in.Date)), nil
 	}
 	open, err := c.Ledger.OpenBusinessDate(ctx)
@@ -248,7 +250,7 @@ func (c Config) seal(ctx context.Context, in Input) (string, error) {
 
 func (c Config) reconcile(ctx context.Context, in Input) (string, error) {
 	if c.Reconciler == nil {
-		return NotBuilt("reconciliation against the rail's camt.053 (P3.9) does not exist yet; nothing was reconciled for " +
+		return NotBuilt("reconciliation against the rail's camt.053 is not wired in; nothing was reconciled for " +
 			DateString(in.Date)), nil
 	}
 	return c.Reconciler.Reconcile(ctx, in.Date)
