@@ -1,17 +1,23 @@
 # Phase 2 gate: Customers
 
-**Gate verdict: NOT PASSED.** Every build task is merged, customer events with
-no personal data are merged (PR #167), and all four phase 2 harness scenarios
-passed in `make prove` on `4f8592f`, each with its negative control caught.
-One gate criterion is not met on `develop`: the README there still lists
-phase 2 as planned, and its replacement is in review (PR #115). Issue #24
-(P2.9) is open.
+**Gate verdict: NOT PASSED, with every criterion in this document met.**
+Every build task is merged, customer events with no personal data are
+merged (PR #167), the README status for phase 2 is merged (PR #115), and
+all four phase 2 harness scenarios pass, each with its negative control
+caught. Customers now verifies the customer token itself (PR #202). The
+verdict stays NOT PASSED only for what this repository cannot show: the
+plan's gate asks that "the README and both pages" say what is true, and the
+pages are not in this repository, so they were not checked; and the plan
+ends each gate with the owner's review of the phase. Issue #24 (P2.9) is
+open.
 
-Last verified: 2026-12-21, against `develop` at `4f8592f`. Code and test names
-were read on that commit, and `make prove` was run on it: `VERDICT: PASS` ([output](README.md#make-prove-on-develop-at-4f8592f)).
-`make up && make smoke` was run on `4f8592f`'s code (PR #189's branch, the
-same tree) and printed `smoke run: OK` and `smoke verify: OK`. Results for open pull
-requests are as their descriptions report them.
+Last verified: 2026-12-22, against `develop` at `23d48ae`. Code and test
+names were read on that commit. `make prove` on it: [output](README.md#make-prove-on-develop-at-23d48ae).
+CI's proof harness job passed on the same tree (PR #194's final run), with
+all four phase 2 scenarios PASS. `make smoke` and `make demo-full` passed on
+GitHub's Linux runners on the same tree (`.github/workflows/stack.yml`, PR
+#194), and run nightly on develop once stack.yml is on `main`
+([how these were checked](README.md#how-these-were-checked)).
 
 Tasks: P2.1 to P2.9 (issues #16 to #24). Plan:
 [implementation-plan.md](../plan/implementation-plan.md). Design:
@@ -25,8 +31,9 @@ hit freezes the account.
 On `develop` this runs in `make up` and `make smoke` (customers is in the
 compose `core` profile; `smoke run` onboards four customers through KYC, and
 customers opens each one's ledger account), in the Go integration tests, and
-as the `make prove` scenarios below. The sanctions freeze is shown by `p2-screening`
-and `TestScreening`, not by `make smoke`.
+as the `make prove` scenarios below. `make demo-full` also shows a potential
+match suspending a fifth applicant. The confirmed-match freeze is shown by
+`p2-screening` and `TestScreening`, not by `make smoke` or `make demo-full`.
 
 ## Gate criteria
 
@@ -48,11 +55,13 @@ with a published list fixture, and a log search showing no raw ID numbers.
 | PII protection: masking in logs (P2.8) | MET on develop (PR #160) | `internal/customers/service/pii_integration_test.go` `TestNoPersonalDataInLogs`; `internal/customers/piiguard`; `internal/platform/logging` |
 | PII protection: masking in events (P2.8) | MET on develop (PR #167) | Customers writes its events to `customers.events.v1` through the outbox (`internal/customers/store/events.go`). `TestCustomerEvents` (`internal/customers/service/outbox_integration_test.go`) checks every published payload with `piiguard.CheckMessage`: no personal-data field name or value |
 | PII protection: every full PII read audited (P2.8) | MET on develop (PR #160) | `TestRevealCustomerPii`: "a person gets the full record, and the read is audited with its reason", "refused without a reason, by a job, by another service, for nobody", "capped per person per day", "the cap holds under concurrency". Issue #23 closed |
-| A customer actor may act only on their own record (issue #123) | MET on develop (PR #160) | `TestCustomerActorsActOnlyOnTheirOwnRecord`; issue #123 closed. Onboarding calls must carry a customer actor (PR #171, `TestOnboardingNeedsACustomerActor`) |
-| Harness scenarios p2-onboarding, p2-screening, p2-maker-checker | MET on develop (PR #140) | `make prove` on `4f8592f`: 21/21, 31/31 and 17/17 checks, PASS ([output](README.md#make-prove-on-develop-at-4f8592f)) |
-| Harness scenario p2-customer-isolation | MET on develop (PRs #140, #160) | `make prove` on `4f8592f`: 17/17 checks, PASS |
-| Negative control fails as it should | MET on develop | Each of the four scenarios reported `control caught` on `4f8592f`: a rejected ID check, the potential-match customer, the second person's approval, and a resolver that trusts the actor string as a customer id |
-| README and pages say what is true | MET in PR #115 (open) | The README on `develop` still lists phase 2 as planned. PR #115 replaces that with a row-by-row status |
+| A customer actor may act only on their own record (issue #123) | MET on develop (PRs #160, #171, #202) | `TestCustomerActorsActOnlyOnTheirOwnRecord`; issue #123 closed. Onboarding calls must carry a customer actor (PR #171, `TestOnboardingNeedsACustomerActor`). Since PR #202 customers also verifies the customer token itself (`internal/platform/usertoken`, audience required) and refuses a `customer:<sub>` actor from any certificate unless a valid token names that `sub`: `internal/customers/service` `TestCertIdentityVerifiesTheCustomerToken`, `TestMetadataIdentityCustomerToken`; `cmd/customers` `TestConfigCustomerToken` (refuses to start under mutual TLS without issuer, audience and key) |
+| Onboarding refusals do not reveal why (#169 item 6) | MET on develop (PR #192) | A customer-actor onboarding refused for a duplicate ID number gets the generic `CANNOT_ONBOARD`: `internal/customers/service` `TestCustomerActorDuplicateNumberIsAGenericRefusal`. Issue #169 closed |
+| Harness scenarios p2-onboarding, p2-screening, p2-maker-checker | MET on develop (PR #140) | CI's `make prove` on `23d48ae`'s tree (PR #194): 21/21, 31/31 and 17/17 checks, PASS. Local run: [output](README.md#make-prove-on-develop-at-23d48ae) |
+| Harness scenario p2-customer-isolation | MET on develop (PRs #140, #160, #202) | CI's `make prove` on `23d48ae`'s tree: 19/19 checks, PASS (17 on `4f8592f`; PR #202 added the token checks in `internal/prove/gate_p2.go`) |
+| Negative control fails as it should | MET on develop | Each of the four scenarios reported `control caught` in CI on `23d48ae`'s tree: a rejected ID check, the potential-match customer, the second person's approval, and a resolver that trusts the actor string as a customer id |
+| README says what is true | MET on develop (PR #115) | The README's phase 2 rows ("Built", with the gate scenarios named) match the code on `23d48ae` |
+| "Both pages" say what is true (the plan's gate) | NOT CHECKED | The plan does not say which pages, and none is in this repository |
 
 ## Reproduce
 
@@ -83,8 +92,16 @@ make up && make smoke
 ## Known gaps and open decisions
 
 - Issue #24 (P2.9) is open. Issue #23 (P2.8) is closed.
-- #169 (open): low-severity hardening from the review of #160 and #162. Items
-  3 and 4 are merged (PR #171); the issue is still open.
+- #169 (closed): the low-severity hardening from the review of #160 and #162
+  is merged (PRs #171, #192, #193). Its residual risk, bulk originator reads,
+  is detected, not prevented: customers counts originator reads at
+  `/debug/vars` (`internal/customers/service/metrics.go`,
+  `TestOriginatorReadMetrics`), and the alert rule is written down
+  ([services.md](../runbooks/services.md)), but no pipeline evaluates it
+  ([customers.md](../design/customers.md)).
+- The ledger takes the actor payments sends on the `payments` certificate's
+  authority; it does not see the customer token ([edge.md](../runbooks/edge.md),
+  "The customer token, checked twice").
 - Names are stored in plaintext so that screening can match them across the
   base ([customers.md](../design/customers.md)); this is a stated choice, not a
   gap, but a reviewer should confirm it.
