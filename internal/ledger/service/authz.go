@@ -77,11 +77,12 @@ func LedgerPolicy() Policy {
 		statements = "statements"
 		eod        = "eod"
 		prove      = "prove"
+		staffapi   = "staffapi" // the staff API (P6.3): staff reads, actor user:<id>
 	)
 	return Policy{
 		ledgerv1.LedgerService_OpenAccount_FullMethodName:          {customers, product, prove},
-		ledgerv1.LedgerService_GetAccount_FullMethodName:           {payments, cards, customers, product, aml, statements, prove},
-		ledgerv1.LedgerService_ListEntries_FullMethodName:          {payments, product, aml, statements, prove},
+		ledgerv1.LedgerService_GetAccount_FullMethodName:           {payments, cards, customers, product, aml, statements, staffapi, prove},
+		ledgerv1.LedgerService_ListEntries_FullMethodName:          {payments, product, aml, statements, staffapi, prove},
 		ledgerv1.LedgerService_Post_FullMethodName:                 {payments, cards, product, prove},
 		ledgerv1.LedgerService_CreateHold_FullMethodName:           {payments, cards, prove},
 		ledgerv1.LedgerService_SettleHold_FullMethodName:           {payments, cards, prove},

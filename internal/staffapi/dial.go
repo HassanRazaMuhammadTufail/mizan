@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
@@ -34,11 +36,27 @@ func Dial(addr, serverName string, files mtls.Files) (*grpc.ClientConn, error) {
 	if addr == "" {
 		return nil, errors.New("staffapi: backend address is empty")
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds))
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds), grpc.WithConnectParams(connectParams()))
 	if err != nil {
 		return nil, fmt.Errorf("staffapi: dial %s: %w", serverName, err)
 	}
 	return conn, nil
+}
+
+// connectParams makes the connection recover quickly after a backend
+// restarts: gRPC's default backoff grows to two minutes, which would leave the
+// console failing long after the backend is back. Retries start at 200ms and
+// never wait longer than 2s.
+func connectParams() grpc.ConnectParams {
+	return grpc.ConnectParams{
+		Backoff: backoff.Config{
+			BaseDelay:  200 * time.Millisecond,
+			Multiplier: 1.6,
+			Jitter:     0.2,
+			MaxDelay:   2 * time.Second,
+		},
+		MinConnectTimeout: 5 * time.Second,
+	}
 }
 
 // ServiceHeader names the calling service in plaintext test mode only.

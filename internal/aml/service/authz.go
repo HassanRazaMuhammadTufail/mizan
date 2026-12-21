@@ -19,6 +19,10 @@ const AnyService = "*"
 // Console is the operations console backend (staff, actor user:<id>).
 const Console = "console"
 
+// StaffAPI is the staff API (P6.3), the console's backend: it verifies the
+// person's token and role, then calls as itself with actor user:<id>.
+const StaffAPI = "staffapi"
+
 // Policy maps a full gRPC method name to the services that may call it.
 // Deny by default.
 type Policy map[string][]string
@@ -32,7 +36,7 @@ func (p Policy) Allows(method, service string) bool {
 // AmlPolicy says only the console calls the alert and STR RPCs (ADR-007: suspicious
 // activity is invisible to every customer API, so api has nothing here).
 //
-//	RPC                      console
+//	RPC                      console, staffapi
 //	ListAlerts, GetAlert        x
 //	Assign, Close, Escalate     x
 //	DraftStr, GetStr, ListStrs  x
@@ -45,18 +49,18 @@ func (p Policy) Allows(method, service string) bool {
 // otherwise. TestPolicyCoversEveryRPC fails until a new RPC has a row.
 func AmlPolicy() Policy {
 	return Policy{
-		amlv1.AmlService_ListAlerts_FullMethodName:    {Console},
-		amlv1.AmlService_GetAlert_FullMethodName:      {Console},
-		amlv1.AmlService_AssignAlert_FullMethodName:   {Console},
-		amlv1.AmlService_CloseAlert_FullMethodName:    {Console},
-		amlv1.AmlService_EscalateAlert_FullMethodName: {Console},
-		amlv1.AmlService_DraftStr_FullMethodName:      {Console},
-		amlv1.AmlService_GetStr_FullMethodName:        {Console},
-		amlv1.AmlService_ListStrs_FullMethodName:      {Console},
-		amlv1.AmlService_ApproveStr_FullMethodName:    {Console},
-		amlv1.AmlService_RejectStr_FullMethodName:     {Console},
-		amlv1.AmlService_WithdrawStr_FullMethodName:   {Console},
-		amlv1.AmlService_ExportStr_FullMethodName:     {Console},
+		amlv1.AmlService_ListAlerts_FullMethodName:    {Console, StaffAPI},
+		amlv1.AmlService_GetAlert_FullMethodName:      {Console, StaffAPI},
+		amlv1.AmlService_AssignAlert_FullMethodName:   {Console, StaffAPI},
+		amlv1.AmlService_CloseAlert_FullMethodName:    {Console, StaffAPI},
+		amlv1.AmlService_EscalateAlert_FullMethodName: {Console, StaffAPI},
+		amlv1.AmlService_DraftStr_FullMethodName:      {Console, StaffAPI},
+		amlv1.AmlService_GetStr_FullMethodName:        {Console, StaffAPI},
+		amlv1.AmlService_ListStrs_FullMethodName:      {Console, StaffAPI},
+		amlv1.AmlService_ApproveStr_FullMethodName:    {Console, StaffAPI},
+		amlv1.AmlService_RejectStr_FullMethodName:     {Console, StaffAPI},
+		amlv1.AmlService_WithdrawStr_FullMethodName:   {Console, StaffAPI},
+		amlv1.AmlService_ExportStr_FullMethodName:     {Console, StaffAPI},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

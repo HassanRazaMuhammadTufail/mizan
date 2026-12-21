@@ -276,7 +276,9 @@ func (s *Service) RescreenAll(ctx context.Context) (RescreenStats, error) {
 // isStaff says whether a caller may see screening and enhanced due diligence
 // state. Anyone else gets neither, so a customer-facing caller cannot tip a
 // customer off (ADR-007 section 4). The customer's status is still shown.
-func isStaff(service string) bool { return service == Console || service == Prove }
+func isStaff(service string) bool {
+	return service == Console || service == StaffAPI || service == Prove
+}
 
 // person returns the identity of a person making a decision, or refuses a
 // job: sanctions decisions, and the ledger's approvals, are people's.

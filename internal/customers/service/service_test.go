@@ -382,6 +382,25 @@ func TestPolicyCoversEveryRPC(t *testing.T) {
 	}
 }
 
+func TestStaffAPIPolicy(t *testing.T) {
+	p := CustomersPolicy()
+	for _, m := range []string{"GetCustomer", "GetKycStatus", "GetCustomerLimits", "ListScreeningCases", "ResolveScreeningMatch",
+		"ApproveScreeningDismissal", "RequestCustomerChange", "ApproveCustomerChange", "RejectCustomerChange", "ListCustomerChanges"} {
+		if !p.Allows("/mizan.customers.v1.CustomerService/"+m, StaffAPI) {
+			t.Errorf("staffapi may not call %s", m)
+		}
+	}
+	for _, m := range []string{"CreateCustomer", "RevealCustomerPii", "SubmitKyc", "NotARealMethod"} {
+		if p.Allows("/mizan.customers.v1.CustomerService/"+m, StaffAPI) {
+			t.Errorf("staffapi may call %s", m)
+		}
+	}
+	// A person through the staff API sees what a person through the console sees.
+	if !isStaff(StaffAPI) || !isStaff(Console) || isStaff(Onboarding) || isStaff(Payments) {
+		t.Error("isStaff: staffapi and console are staff, customer-facing callers are not")
+	}
+}
+
 func TestAuthorizeRefusesWithReason(t *testing.T) {
 	intercept := AuthorizeUnary(CustomersPolicy(), MetadataService)
 	_, err := intercept(ctxAs("payments", "system:x"), nil,
