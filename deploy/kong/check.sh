@@ -123,6 +123,17 @@ start_echo() { # NAMES ANY_SNI [REFUSE]
     -v "$PWD/bin/edge-echo:/edge-echo:ro" -v "$PWD/.certs:/certs:ro" \
     --entrypoint /edge-echo "$GO_IMAGE" >/dev/null
 }
+# echo_diag: what to look at when Kong cannot reach the echo (CI keeps
+# only compose's logs, and the echo is not a compose service).
+echo_diag() {
+  echo "---- echo container: state and log"
+  docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}} ip={{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$ECHO" 2>&1
+  docker logs --tail 20 "$ECHO" 2>&1
+  echo "---- names on $NET"
+  docker run --rm --network "$NET" --entrypoint getent "$GO_IMAGE" hosts customers payments 2>&1
+  echo "---- kong error log (last 20)"
+  docker compose --profile edge logs --no-color --tail 20 kong 2>&1
+}
 # until_reachable: retry a good call on each backend until Kong has resolved
 # it (Kong re-queries a name that failed to resolve about every 30 s).
 until_reachable() {
@@ -168,7 +179,7 @@ check "impostor backend (CA-signed cert for payments answering as customers): Ko
 # service refuses a maker approving their own change: PERMISSION_DENIED with
 # an ErrorInfo reason, which the staff and gRPC-Web checks follow to the client.
 start_echo customers,payments "" "$SVC_CUSTOMERS/ApproveCustomerChange=SAME_MAKER_AND_CHECKER"
-until_reachable || bad "echo backend never became reachable through Kong"
+until_reachable || { bad "echo backend never became reachable through Kong"; echo_diag; }
 
 echo "== customers (api.localhost): client key AND customer token"
 st=$(api "$SVC_CUSTOMERS/GetKycStatus");                                                     check "no credentials: UNAUTHENTICATED (16), got $st" [ "$st" = 16 ]
