@@ -347,7 +347,7 @@ PROVE_REPORT ?= bin/prove-report.json
 PROVE_ARGS    = --embedded --seed $(PROVE_SEED) --controls --commit "$$(git rev-parse HEAD)" --report $(PROVE_REPORT) $(if $(PROVE_IDLE_IN_TX),--idle-in-tx-timeout $(PROVE_IDLE_IN_TX))
 
 .PHONY: prove
-prove: ## Proof harness: invariants I1-I6, scenarios 1-5 and 9, and the negative controls (Docker)
+prove: ## Proof harness: invariants I1-I6, scenarios 1-5 and 9, the negative controls, and the phase 2-8 gate scenarios (Docker)
 	@mkdir -p $(dir $(PROVE_REPORT))
 ifeq ($(PROVE_ON_HOST),1)
 	go run ./cmd/prove $(PROVE_ARGS)

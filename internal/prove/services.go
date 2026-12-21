@@ -47,8 +47,10 @@ import (
 // serviceCertNames are the extra certificates StartEmbedded issues for the
 // gate scenarios: the services' own, their callers', and the simulators'
 // (rail and card network). eod, product and statements call the ledger in
-// the phase 8 scenario; cards is the issuer name cardnet requires (phase 7).
-var serviceCertNames = []string{"customers", "onboarding", "console", "api", "simulators", "eod", "product", "statements", "cards"}
+// the phase 8 scenario; cards is the issuer name cardnet requires (phase 7);
+// aml and staffapi are the phase 5 and 6 services.
+var serviceCertNames = []string{"customers", "onboarding", "console", "api", "simulators", "eod", "product", "statements", "cards",
+	"aml", "staffapi"}
 
 // Rail participants in the phase 3 scenarios.
 const (
@@ -99,6 +101,13 @@ type Services struct {
 	// emb is the embedded ledger and its Postgres, for the phase 4, 7 and 8
 	// scenarios, which add their own databases and processes to it.
 	emb *Embedded
+
+	// custAddr and payAddr are the customers and payments listeners, which
+	// the staff API (phase 6) fronts.
+	custAddr, payAddr string
+	// aml is the AML service the phase 5 scenarios share: the first sets it
+	// up, the second drafts and files reports from its alerts.
+	aml *amlEnv
 }
 
 // crashingLedger is the payments service's ledger client, which can lose
@@ -202,6 +211,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	if err != nil {
 		return nil, err
 	}
+	s.custAddr = custAddr
 	for _, caller := range []string{"onboarding", "console", "prove", "payments"} {
 		cc, err := e.dialTLS(custAddr, caller)
 		if err != nil {
@@ -307,6 +317,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	if err != nil {
 		return nil, err
 	}
+	s.payAddr = payAddr
 	for _, caller := range []string{"api", "console", "prove"} {
 		cc, err := e.dialTLS(payAddr, caller)
 		if err != nil {
