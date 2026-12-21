@@ -72,6 +72,8 @@
 // customers"); until then this command has no account resolver and leaves
 // them stored for recovery.
 //
+//	TRACING_ENDPOINT     OTLP/gRPC collector host:port; empty (default) = tracing off, see
+//	                     docs/design/tracing.md for TRACING_SAMPLE_RATIO and the rest
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s
 package main
@@ -104,6 +106,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/screening"
 )
 
@@ -134,6 +137,9 @@ type paymentsConfig struct {
 	PayeeCoolingOff time.Duration
 
 	Fraud fraudConfig
+
+	// Tracing is off unless TRACING_ENDPOINT is set (docs/design/tracing.md).
+	Tracing otel.Config
 }
 
 type fraudConfig struct {
@@ -241,6 +247,12 @@ func loadPaymentsConfig(lookup func(string) (string, bool), readFile func(string
 		problems = append(problems, errors.New("CALL_TIMEOUT (must be shorter than IDEMPOTENCY_LEASE, or a slow attempt could be taken over while it runs)"))
 	}
 
+	tc, terr := otel.LoadConfig(l)
+	if terr != nil {
+		problems = append(problems, terr)
+	}
+	c.Tracing = tc
+
 	var errs []error
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
@@ -267,7 +279,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	log := logging.New(os.Stdout, cfg.Name, pc.LogLevel)
+	tracing, err := otel.Setup(ctx, cfg.Name, pc.Tracing, pc.TLS)
+	if err != nil {
+		return err
+	}
+	log := logging.WithTrace(logging.New(os.Stdout, cfg.Name, pc.LogLevel))
 	slog.SetDefault(log)
 
 	opts, identity, err := transport(pc, log)
@@ -282,12 +298,12 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ledger, ledgerConn, err := ledgerclient.Dial(pc.LedgerAddr, ledgerCreds)
+	ledger, ledgerConn, err := ledgerclient.Dial(pc.LedgerAddr, ledgerCreds, tracing.DialOptions()...)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = ledgerConn.Close() }()
-	customers, customersConn, err := customersclient.Dial(pc.CustomersAddr, customersCreds)
+	customers, customersConn, err := customersclient.Dial(pc.CustomersAddr, customersCreds, tracing.DialOptions()...)
 	if err != nil {
 		return err
 	}
@@ -326,7 +342,7 @@ func run(ctx context.Context) error {
 	}
 	var callback *http.Server
 	if pc.Rail.URL != "" {
-		rc, cb, err := railTransport(pc.Rail)
+		rc, cb, err := railTransport(pc.Rail, tracing)
 		if err != nil {
 			pool.Close()
 			return err
@@ -345,6 +361,9 @@ func run(ctx context.Context) error {
 	}
 	go svc.RunRecovery(ctx, pc.RecoveryEvery)
 	opts.Reflection, opts.Logger = pc.Reflection, log
+	// Payments is behind Kong: a caller outside the mesh cannot choose the
+	// trace id or force sampling; the server starts its own trace and links.
+	opts.Extra = tracing.ServerOptions(otel.PublicEndpoint())
 	srv := service.NewGRPCServer(svc, opts)
 
 	return lifecycle.Run(ctx, lifecycle.Options{
@@ -399,6 +418,7 @@ func run(ctx context.Context) error {
 		},
 		OnShutdown: []func(context.Context) error{
 			func(context.Context) error { pool.Close(); return nil },
+			tracing.Shutdown,
 		},
 	})
 }
@@ -424,12 +444,12 @@ func fraudDeps(fc fraudConfig, st service.Store) (fraud.Decider, fraud.StepUpVer
 	return eng, fraud.MockStepUp{Key: key, Code: fc.MockStepUpCode}, nil
 }
 
-func railTransport(rc railConfig) (*railclient.Client, *http.Server, error) {
+func railTransport(rc railConfig, tracing *otel.Provider) (*railclient.Client, *http.Server, error) {
 	ctls, err := mtls.ClientConfig(rc.TLS, rc.ServerName)
 	if err != nil {
 		return nil, nil, err
 	}
-	client, err := railclient.New(rc.URL, ctls, rc.SubmitTimeout)
+	client, err := railclient.New(rc.URL, ctls, rc.SubmitTimeout, tracing.HTTPTransport)
 	if err != nil {
 		return nil, nil, err
 	}

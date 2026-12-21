@@ -10,8 +10,7 @@
 # (TRACING_INSECURE_FOR_TESTS), which is acceptable for this local demo only.
 # A real collector is reached over mutual TLS, the default (ADR-007).
 #
-# Only services that are wired for tracing get TRACING_ENDPOINT; the others
-# still need their steps in docs/design/tracing.md.
+# Only services that are wired for tracing get TRACING_ENDPOINT.
 services:
   jaeger:
     profiles: [obs]
@@ -39,4 +38,6 @@ services:
   eod:
     environment: *tracing
   customers:
+    environment: *tracing
+  payments:
     environment: *tracing

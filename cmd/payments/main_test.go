@@ -173,3 +173,19 @@ func TestConfigPayeesAndInbound(t *testing.T) {
 		t.Fatalf("a bad suspense account was accepted: %v", err)
 	}
 }
+
+// Tracing is off unless TRACING_ENDPOINT is set, and a bad endpoint stops the start.
+func TestConfigTracing(t *testing.T) {
+	c, err := loadPaymentsConfig(env(with(nil)), noFiles)
+	if err != nil || c.Tracing.Endpoint != "" {
+		t.Fatalf("default: %+v, %v", c.Tracing, err)
+	}
+	c, err = loadPaymentsConfig(env(with(map[string]string{"TRACING_ENDPOINT": "otel:4317"})), noFiles)
+	if err != nil || c.Tracing.Endpoint != "otel:4317" {
+		t.Errorf("set: %+v, %v", c.Tracing, err)
+	}
+	if _, err = loadPaymentsConfig(env(with(map[string]string{"TRACING_ENDPOINT": "http://otel"})), noFiles); err == nil ||
+		!strings.Contains(err.Error(), "TRACING_ENDPOINT") {
+		t.Errorf("bad endpoint: %v", err)
+	}
+}
