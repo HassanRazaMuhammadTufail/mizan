@@ -1,0 +1,6 @@
+{
+  "issuer": "https://localhost:8543/realms/mizan-staff",
+  "clientId": "mizan-console",
+  "apiBaseUrl": "https://staff.localhost:8443/api",
+  "idleTimeoutSeconds": 600
+}
