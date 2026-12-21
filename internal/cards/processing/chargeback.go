@@ -190,7 +190,11 @@ func (e *Engine) resumeDispute(ctx context.Context, d sqlcgen.CardsDispute) (Dis
 	case credited > 0:
 		state = dispPartly
 	}
-	err = e.st.Tx(ctx, func(q *sqlcgen.Queries) error {
+	txn := ""
+	if credited > 0 {
+		txn = steps[0].Txn
+	}
+	err = e.st.TxEvents(ctx, func(q *sqlcgen.Queries, emit store.Emit) error {
 		a, err := q.GetAuthorisation(ctx, d.AuthID)
 		if err != nil {
 			return err
@@ -200,6 +204,9 @@ func (e *Engine) resumeDispute(ctx context.Context, d sqlcgen.CardsDispute) (Dis
 			addFlag(&a, flagCBAfterRefund)
 		}
 		if err := q.UpdateAuthorisation(ctx, authUpdate(a)); err != nil {
+			return err
+		}
+		if err := emit(*chargebackEvent(a, d, credited, state, txn)); err != nil {
 			return err
 		}
 		return q.FinishDispute(ctx, sqlcgen.FinishDisputeParams{ID: d.ID, CreditedMinor: credited, State: state, Steps: encodeSteps(steps)})

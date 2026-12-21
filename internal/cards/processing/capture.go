@@ -12,6 +12,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/store/sqlcgen"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso8583"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/outbox"
 )
 
 const outcomeEarly = "capture before its authorisation"
@@ -115,12 +116,14 @@ func (e *Engine) finishCapture(ctx context.Context, row sqlcgen.CardsMessage, st
 		addFlag(&a, flagCaptureEarly)
 	}
 	var outcome string
-	if findStep(steps, tagCapture, stDone) && !hasTag(steps, tagForce, stDone) && !hasTag(steps, tagSuspense, stDone) {
+	fromHold := findStep(steps, tagCapture, stDone) && !hasTag(steps, tagForce, stDone) && !hasTag(steps, tagSuspense, stDone)
+	if fromHold {
 		outcome = "captured from the hold"
 	} else {
 		outcome = "captured without a hold"
 	}
-	if err := e.markDone(ctx, row, steps, row.AmountMinor, "", nil, outcome, &a); err != nil {
+	if err := e.markDone(ctx, row, steps, row.AmountMinor, "", nil, outcome, &a,
+		captureEvent(a, row.AmountMinor, steps, fromHold)); err != nil {
 		return err
 	}
 	e.log.Info("capture", "auth", a.ID.String(), "stan", row.Stan, "rrn", row.Rrn, "amount_minor", row.AmountMinor,
@@ -200,7 +203,7 @@ func (e *Engine) finishReverse(ctx context.Context, row sqlcgen.CardsMessage, st
 	} else {
 		code = row.ResponseCode.String
 	}
-	if err := e.markDone(ctx, row, steps, effect, code, resp, "released", &a); err != nil {
+	if err := e.markDone(ctx, row, steps, effect, code, resp, "released", &a, nil); err != nil {
 		return err
 	}
 	e.log.Info("reversal", "auth", a.ID.String(), "stan", row.Stan, "rrn", row.Rrn, "released_minor", effect)
@@ -268,17 +271,19 @@ func (e *Engine) finishRefund(ctx context.Context, row sqlcgen.CardsMessage, ste
 	code := row.ResponseCode.String
 	effect := int64(0)
 	outcome := "refund undone after a system error"
+	var ev *outbox.Event
 	if resp == nil {
 		code, outcome = iso8583.RespDoNotHonour, "refund refused by the ledger: "+steps[0].Reason
 		if steps[0].State == stDone {
 			code, outcome, effect = iso8583.RespApproved, "refunded", row.AmountMinor
 			a.RefundedMinor += effect
+			ev = refundEvent(a, effect, steps[0].Txn)
 		}
 		if resp, err = answer(row, code, ""); err != nil {
 			return err
 		}
 	}
-	if err := e.markDone(ctx, row, steps, effect, code, resp, outcome, &a); err != nil {
+	if err := e.markDone(ctx, row, steps, effect, code, resp, outcome, &a, ev); err != nil {
 		return err
 	}
 	e.log.Info("refund", "auth", a.ID.String(), "stan", row.Stan, "rrn", row.Rrn, "amount_minor", row.AmountMinor, "response_code", code)

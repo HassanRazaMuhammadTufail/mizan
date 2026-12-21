@@ -1,7 +1,8 @@
 // Package store is the cards service's access to its database: the sqlc
 // queries over migrations/cards (cards, authorisations, messages, disputes),
-// short write transactions, and the per-authorisation lock that serialises
-// every message about one authorisation (docs/design/card-processing.md).
+// short write transactions, the per-authorisation lock that serialises
+// every message about one authorisation (docs/design/card-processing.md),
+// and the outbox (migration 00002, docs/design/events.md).
 //
 // The card_tokens table is not read here: internal/cards/tokens owns it.
 package store
@@ -16,7 +17,22 @@ import (
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/store/sqlcgen"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/outbox"
 )
+
+// Schema is the cards schema, the one its outbox lives in.
+const Schema = "cards"
+
+// Topic is where the cards service's events are published.
+const Topic = "cards.events.v1"
+
+// Identity is what card processing writes events as: the outbox records
+// mizan.service as each event's producer.
+var Identity = db.Identity{Service: "cards", Actor: "system:card-processing"}
+
+// Emit writes one event to the outbox in the transaction it was handed
+// with; the topic is filled in.
+type Emit func(outbox.Event) error
 
 // ErrNotFound means no row matched.
 var ErrNotFound = errors.New("cards store: not found")
@@ -42,6 +58,18 @@ func (s *Store) Pool() *pgxpool.Pool { return s.pool }
 // Tx runs fn in one transaction, committed if fn returns nil.
 func (s *Store) Tx(ctx context.Context, fn func(q *sqlcgen.Queries) error) error {
 	return Err(pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error { return fn(sqlcgen.New(tx)) }))
+}
+
+// TxEvents runs fn in one transaction that carries Identity, committed if
+// fn returns nil. Events fn emits commit or roll back with its writes.
+func (s *Store) TxEvents(ctx context.Context, fn func(q *sqlcgen.Queries, emit Emit) error) error {
+	return Err(db.WithIdentity(ctx, s.pool, Identity, func(tx pgx.Tx) error {
+		return fn(sqlcgen.New(tx), func(ev outbox.Event) error {
+			ev.Topic = Topic
+			_, err := outbox.Write(ctx, tx, Schema, ev)
+			return err
+		})
+	}))
 }
 
 // Lock takes a transaction-scoped advisory lock on key on a connection of

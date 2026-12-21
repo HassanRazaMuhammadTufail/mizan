@@ -373,18 +373,37 @@ SELECT harness.check('R17 actions are in the audit log', $q$
                   AND count(*) FILTER (WHERE action = 'business_day.closed') = 1
                   AND count(*) FILTER (WHERE action = 'account.opened') >= 12, 'audit rows')
   FROM ledger.audit_log $q$);
-SELECT harness.check('R20 publish an event', $q$
-  INSERT INTO ledger.outbox (event_id, topic, aggregate_id, event_type, payload, headers)
-  VALUES ('00000000-0000-4000-8000-000000000001', 'ledger.transactions', harness.v('P'),
-          'transaction.posted', '{"id":"x"}', '{"traceparent":"00-abc-def-01"}') $q$);
+-- R20 since migration 00006: the shared outbox (internal/platform/outbox).
+SELECT harness.check('R20 write an event through outbox_write', $q$
+  SELECT harness.must(ledger.outbox_write('00000000-0000-4000-8000-000000000001', 'ledger.events.v1',
+      'transaction', harness.v('P')::text, 'transaction.posted', 1,
+      'type.googleapis.com/mizan.events.v1.TransactionPosted', '\x0a01'::bytea, '00-abc-def-01') = 1, 'sequence 1') $q$);
+SELECT harness.check('R20 the next event of the aggregate is sequence 2', $q$
+  SELECT harness.must(ledger.outbox_write('00000000-0000-4000-8000-000000000002', 'ledger.events.v1',
+      'transaction', harness.v('P')::text, 'transaction.posted', 1,
+      'type.googleapis.com/mizan.events.v1.TransactionPosted', '\x0a01'::bytea) = 2, 'sequence 2') $q$);
+SELECT harness.check('R20 the app role cannot insert outbox rows directly', $q$
+  INSERT INTO ledger.outbox (event_id, topic, aggregate_type, aggregate_id, sequence, event_type,
+    schema_version, producer, occurred_at, payload_type, payload)
+  VALUES (gen_random_uuid(), 'ledger.events.v1', 'transaction', 'x', 9, 'transaction.posted', 1,
+    'payments', now(), 'x', '\x00') $q$, '42501');
+SELECT harness.check('R20 the app role cannot read the outbox', $q$
+  SELECT count(*) FROM ledger.outbox $q$, '42501');
+RESET ROLE;   -- the guards hold even for the superuser
 SELECT harness.check('R20 delete an unpublished event', $q$
-  DELETE FROM ledger.outbox WHERE event_id = '00000000-0000-4000-8000-000000000001' $q$, 'ML016');
-SELECT harness.check('R20 delete a published event', $q$
+  DELETE FROM ledger.outbox WHERE event_id = '00000000-0000-4000-8000-000000000001' $q$, 'MO002');
+SET ROLE mizan_ledger_publisher;
+SELECT harness.check('R20 the publisher marks an event published', $q$
   WITH p AS (UPDATE ledger.outbox SET published_at = now()
              WHERE event_id = '00000000-0000-4000-8000-000000000001' RETURNING 1)
-  SELECT count(*) FROM p $q$);
-SELECT harness.check('R20 reap it', $q$
+  SELECT harness.must(count(*) = 1, 'one row marked') FROM p $q$);
+SELECT harness.check('R20 a published event cannot change', $q$
+  UPDATE ledger.outbox SET published_at = now()
+  WHERE event_id = '00000000-0000-4000-8000-000000000001' $q$, 'MO001');
+RESET ROLE;
+SELECT harness.check('R20 delete a published event (reaping)', $q$
   DELETE FROM ledger.outbox WHERE event_id = '00000000-0000-4000-8000-000000000001' $q$);
+SET ROLE mizan_ledger_app;
 
 -- ---------------------------------------------------------------------------
 -- 00003: closing a named day (R15), cancelling and expiring account-change

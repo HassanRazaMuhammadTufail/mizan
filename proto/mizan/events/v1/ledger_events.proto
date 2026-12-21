@@ -1,0 +1,143 @@
+// Ledger event payloads, version 1: what the ledger publishes on
+// ledger.events.v1 inside a mizan.events.v1.Envelope (envelope.proto).
+// docs/design/events.md lists every event, its aggregate and its topic.
+//
+// Each is written to the ledger's outbox in the same database transaction
+// as the change it describes (internal/ledger/store), so an event exists if
+// and only if its change committed. The envelope's producer is the service
+// that asked the ledger for the change (mizan.service of the transaction:
+// payments, cards, product, or ledger itself for its own jobs); the topic
+// says the ledger owns the event.
+//
+// Ids, codes, dates and amounts only, never personal data (ADR-007): no
+// descriptions, no counterparty references, no actors.
+syntax = "proto3";
+
+package mizan.events.v1;
+
+import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1;eventsv1";
+
+// TransactionPosted says money moved now: a posted transaction (a transfer,
+// a product posting, a capture without a hold, a reversal) was recorded.
+// Settling a hold is HoldSettled, not this.
+//
+// Envelope: event_type "transaction.posted", aggregate_type "transaction",
+// aggregate_id the transaction id (sequence always 1).
+message TransactionPosted {
+  // The ledger transaction, also the envelope's aggregate_id.
+  string transaction_id = 1;
+  // Its transaction code, for example "transfer" or "profit_accrual".
+  string code = 2;
+  // The business day it was booked into.
+  google.type.Date effective_date = 3;
+  // When the ledger recorded it.
+  google.protobuf.Timestamp posted_at = 4;
+  // The service that asked for it.
+  string initiated_service = 5;
+  // The transaction this one reverses, for a reversal; empty otherwise.
+  string reverses_id = 6;
+  // The caller's reference: a payment id, a card authorisation id, a
+  // contract id. Never personal data (the ledger's R19).
+  string external_ref = 7;
+  // The entries, in the order they were written.
+  repeated LedgerEntry entries = 8;
+}
+
+// HoldCreated says money was reserved, not moved: a pending transaction.
+//
+// Envelope: event_type "hold.created", aggregate_type "hold", aggregate_id
+// the hold id (sequence 1; its settlement or void is sequence 2).
+message HoldCreated {
+  // The hold (the pending transaction), also the envelope's aggregate_id.
+  string hold_id = 1;
+  string code = 2;
+  google.type.Date effective_date = 3;
+  google.protobuf.Timestamp posted_at = 4;
+  string initiated_service = 5;
+  string external_ref = 6;
+  // When the hold lapses; the ledger voids it then (HoldVoided, reason
+  // expired).
+  google.protobuf.Timestamp expires_at = 7;
+  // The held entries.
+  repeated LedgerEntry entries = 8;
+}
+
+// HoldSettled says a hold became posted money, for its full amount or less
+// (the rest is released).
+//
+// Envelope: event_type "hold.settled", aggregate_type "hold", aggregate_id
+// the hold id.
+message HoldSettled {
+  // The hold settled, also the envelope's aggregate_id.
+  string hold_id = 1;
+  // The settlement transaction.
+  string transaction_id = 2;
+  string code = 3;
+  google.type.Date effective_date = 4;
+  google.protobuf.Timestamp posted_at = 5;
+  string initiated_service = 6;
+  string external_ref = 7;
+  // The entries posted, which may be less than the hold's.
+  repeated LedgerEntry entries = 8;
+}
+
+// HoldVoided says a hold was released without moving money: by its owner,
+// or by the ledger when it expired.
+//
+// Envelope: event_type "hold.voided", aggregate_type "hold", aggregate_id
+// the hold id.
+message HoldVoided {
+  // The hold released, also the envelope's aggregate_id.
+  string hold_id = 1;
+  // The void transaction.
+  string transaction_id = 2;
+  string code = 3;
+  google.type.Date effective_date = 4;
+  google.protobuf.Timestamp posted_at = 5;
+  string initiated_service = 6;
+  string external_ref = 7;
+  HoldVoidReason reason = 8;
+}
+
+// HoldVoidReason is why a hold was released.
+enum HoldVoidReason {
+  HOLD_VOID_REASON_UNSPECIFIED = 0;
+  // Its owner released it (VoidHold).
+  HOLD_VOID_REASON_REQUESTED = 1;
+  // It passed expires_at and the ledger's hold-expiry job released it.
+  HOLD_VOID_REASON_EXPIRED = 2;
+}
+
+// BusinessDayClosed says a business day closed: nothing more is booked into
+// it, postings go to the next day, and its seal row exists.
+//
+// Envelope: event_type "business_day.closed", aggregate_type
+// "business_day", aggregate_id "ledger": one stream, so days arrive in
+// order.
+message BusinessDayClosed {
+  // The day that closed.
+  google.type.Date business_date = 1;
+  // The service whose request closed it (ledger for the day-close job).
+  string closed_by_service = 2;
+}
+
+// LedgerEntry is one leg of a transaction.
+message LedgerEntry {
+  // The ledger account.
+  string account_id = 1;
+  LedgerEntrySide side = 2;
+  // Amount in minor units; always positive.
+  int64 amount_minor = 3;
+  // ISO 4217 code, for example "AED".
+  string currency = 4;
+}
+
+// LedgerEntrySide is the side of an entry.
+enum LedgerEntrySide {
+  LEDGER_ENTRY_SIDE_UNSPECIFIED = 0;
+  LEDGER_ENTRY_SIDE_DEBIT = 1;
+  LEDGER_ENTRY_SIDE_CREDIT = 2;
+}

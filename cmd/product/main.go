@@ -6,6 +6,11 @@
 // "product". Rerunning a date posts only what is missing, so a scheduler
 // can simply run it again after a failure.
 //
+// It runs no outbox publisher: it has no database. Its contract events
+// (accrual posted, profit distributed) are written by the ledger in the
+// transaction of each posting and published on ledger.events.v1
+// (docs/design/events.md).
+//
 // Configuration (environment):
 //
 //	RUN_DATE             business date YYYY-MM-DD; default today in Asia/Dubai.

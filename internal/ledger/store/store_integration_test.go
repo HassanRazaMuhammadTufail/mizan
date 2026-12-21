@@ -42,6 +42,19 @@ var (
 // grants are exercised for real.
 func newStore(t *testing.T) *store.Store {
 	t.Helper()
+	return newStoreEnv(t).store
+}
+
+// storeEnv is a migrated ledger database: the store as the app login, and
+// DSNs for the app login (ledger_svc), the publisher login (ledger_pub) and
+// the superuser.
+type storeEnv struct {
+	store          *store.Store
+	app, pub, root string
+}
+
+func newStoreEnv(t *testing.T) storeEnv {
+	t.Helper()
 	if testing.Short() {
 		t.Skip("integration test needs Docker; skipped with -short")
 	}
@@ -86,6 +99,8 @@ func newStore(t *testing.T) *store.Store {
 	for _, q := range []string{
 		fmt.Sprintf("ALTER ROLE mizan_ledger_migrate PASSWORD '%s'", testPassword),
 		fmt.Sprintf("CREATE ROLE ledger_svc LOGIN PASSWORD '%s' IN ROLE mizan_ledger_app", testPassword),
+		fmt.Sprintf("CREATE ROLE ledger_pub LOGIN PASSWORD '%s' IN ROLE mizan_ledger_publisher", testPassword),
+		"GRANT CONNECT ON DATABASE ledger TO ledger_svc, ledger_pub",
 	} {
 		if _, err := sdb.ExecContext(ctx, q); err != nil {
 			t.Fatal(err)
@@ -124,7 +139,8 @@ func newStore(t *testing.T) *store.Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	return store.New(pool)
+	return storeEnv{store: store.New(pool), app: dsn("ledger_svc"), pub: dsn("ledger_pub"),
+		root: fmt.Sprintf("postgres://test:test@%s:%s/ledger?sslmode=disable", host, port.Port())}
 }
 
 func readAll(r interface{ Read([]byte) (int, error) }) ([]byte, error) {
@@ -260,10 +276,6 @@ func TestStore(t *testing.T) {
 				leg(a, sqlcgen.LedgerEntrySideDebit, 2_500),
 				leg(b, sqlcgen.LedgerEntrySideCredit, 2_500),
 			},
-			Events: []store.Event{{
-				EventID: uuid.New(), Topic: "ledger.transactions", AggregateID: p.ID,
-				EventType: "transaction.posted", Payload: []byte(`{"id":"x"}`), Headers: []byte(`{}`),
-			}},
 		})
 		if err != nil {
 			t.Fatal(err)

@@ -46,12 +46,16 @@ func (s *Store) GetBusinessDay(ctx context.Context, id db.Identity, date *time.T
 // business-day lock. It reports whether this call closed it: false means day
 // was already closed. A day after the open day is refused (ML018) and one
 // that was never opened too (ML019), so it never closes any other day. The
-// day-close worker and CloseBusinessDay both use it.
+// day-close worker and CloseBusinessDay both use it. When it closes the day
+// it writes BusinessDayClosed to the outbox in tx.
 func CloseBusinessDate(ctx context.Context, tx pgx.Tx, day time.Time) (bool, error) {
 	var closed bool
 	err := tx.QueryRow(ctx, `SELECT ledger.close_business_date($1)`,
 		pgtype.Date{Time: day, Valid: true}).Scan(&closed)
-	return closed, err
+	if err != nil || !closed {
+		return closed, err
+	}
+	return true, businessDayClosed(ctx, tx, day)
 }
 
 // CloseBusinessDay is CloseBusinessDate in its own transaction as id, with

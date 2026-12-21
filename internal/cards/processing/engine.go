@@ -39,6 +39,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/store/sqlcgen"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/tokens"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso8583"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/outbox"
 )
 
 // Ledger is what processing needs from the ledger (ledgerclient.Client).
@@ -321,14 +322,19 @@ func (e *Engine) finish(ctx context.Context, row sqlcgen.CardsMessage, steps []S
 	return fmt.Errorf("processing: cannot finish MTI %s", row.Mti)
 }
 
-// markDone records a finished message and its authorisation's new state in
-// one transaction.
+// markDone records a finished message, its authorisation's new state and
+// the event that announces it (nil for none) in one transaction.
 func (e *Engine) markDone(ctx context.Context, row sqlcgen.CardsMessage, steps []Step, effect int64, code string, resp []byte,
-	outcome string, auth *sqlcgen.CardsAuthorisation,
+	outcome string, auth *sqlcgen.CardsAuthorisation, ev *outbox.Event,
 ) error {
-	return e.st.Tx(ctx, func(q *sqlcgen.Queries) error {
+	return e.st.TxEvents(ctx, func(q *sqlcgen.Queries, emit store.Emit) error {
 		if auth != nil {
 			if err := q.UpdateAuthorisation(ctx, authUpdate(*auth)); err != nil {
+				return err
+			}
+		}
+		if ev != nil {
+			if err := emit(*ev); err != nil {
 				return err
 			}
 		}

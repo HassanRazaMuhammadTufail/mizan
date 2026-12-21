@@ -16,6 +16,9 @@
 --   mizan_cards_detokenizer  the card vault's detokenising side (operator
 --                            rewrap/reindex job); NOLOGIN group. The cards
 --                            service is never given it.
+--   mizan_cards_publisher    the outbox publisher: reads the outbox and marks
+--                            rows published, nothing else (migration 00002)
+--   mizan_cards_auditor      read-only: the outbox and its sequences
 --   mizan_cards_migrate      the login goose uses. It inherits nothing: every
 --                            session starts as mizan_cards_owner.
 --   mizan_cards_app_login    the login the cards service connects with locally
@@ -24,6 +27,8 @@
 --                            ROLE to the owner.
 --   mizan_cards_detokenizer_login  the login of the operator's rewrap/reindex
 --                            job: a member of mizan_cards_detokenizer only.
+--   mizan_cards_publisher_login  the cards outbox publisher's login (compose):
+--                            a member of mizan_cards_publisher only.
 --
 -- Passwords are never set here; they come from .secrets/ for the local stack.
 
@@ -35,7 +40,8 @@ DO $$
 DECLARE r text;
 BEGIN
   FOREACH r IN ARRAY ARRAY['mizan_cards_owner', 'mizan_cards_app',
-                           'mizan_cards_tokenizer', 'mizan_cards_detokenizer'] LOOP
+                           'mizan_cards_tokenizer', 'mizan_cards_detokenizer',
+                           'mizan_cards_publisher', 'mizan_cards_auditor'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
       EXECUTE format('CREATE ROLE %I NOLOGIN', r);
     END IF;
@@ -43,7 +49,8 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mizan_cards_migrate') THEN
     CREATE ROLE mizan_cards_migrate LOGIN NOINHERIT;
   END IF;
-  FOREACH r IN ARRAY ARRAY['mizan_cards_app_login', 'mizan_cards_detokenizer_login'] LOOP
+  FOREACH r IN ARRAY ARRAY['mizan_cards_app_login', 'mizan_cards_detokenizer_login',
+                           'mizan_cards_publisher_login'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
       EXECUTE format('CREATE ROLE %I LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE', r);
     END IF;
@@ -53,6 +60,7 @@ END $$;
 GRANT mizan_cards_app TO mizan_cards_app_login WITH INHERIT TRUE, SET FALSE;
 GRANT mizan_cards_tokenizer TO mizan_cards_app_login WITH INHERIT TRUE, SET FALSE;
 GRANT mizan_cards_detokenizer TO mizan_cards_detokenizer_login WITH INHERIT TRUE, SET FALSE;
+GRANT mizan_cards_publisher TO mizan_cards_publisher_login WITH INHERIT TRUE, SET FALSE;
 
 GRANT mizan_cards_owner TO mizan_cards_migrate WITH INHERIT FALSE, SET TRUE;
 ALTER ROLE mizan_cards_migrate SET role = 'mizan_cards_owner';
@@ -64,3 +72,4 @@ ALTER DATABASE cards OWNER TO mizan_cards_owner;
 GRANT CONNECT ON DATABASE cards TO mizan_cards_migrate;
 GRANT CONNECT ON DATABASE cards TO mizan_cards_app_login;
 GRANT CONNECT ON DATABASE cards TO mizan_cards_detokenizer_login;
+GRANT CONNECT ON DATABASE cards TO mizan_cards_publisher_login;

@@ -70,6 +70,7 @@ runs inside the broker container as `User:kafka`.
 | `ledger.events.v1`    | 3 | 1 | 7 days (`cleanup.policy=delete`) | `ledger` |
 | `customers.events.v1` | 3 | 1 | 7 days | `customers` |
 | `payments.events.v1`  | 3 | 1 | 7 days | `payments` |
+| `cards.events.v1`     | 3 | 1 | 7 days | `cards` |
 
 Replication 1 and `min.insync.replicas=1` because there is one node. Three
 partitions keep per-aggregate ordering (the outbox keys by aggregate id) while
