@@ -175,9 +175,9 @@ computed when read: there is no sweep.
    no per-request expiry field in the API yet.
 4. **Signing failure does not fail the close.** The day is closed either way,
    and the orchestrator's seal step checks `seal_signed`.
-5. **`cmd/ledger` does not yet call `SetSealer`** (outside this change's
-   scope). Until it does, the seal of an RPC close is signed by the day-close
-   job's next tick (30 s by default), which runs even on a manual schedule.
+5. **`cmd/ledger` calls `SetSealer`** with the same OpenBao sealer as the
+   day-close job. Without OpenBao there is no sealer: the RPC answers
+   `seal_signed=false` and nothing signs the seal.
 6. **Hand-written SQL for 00003 objects** in `internal/ledger/store/days.go`:
    `sqlc.yaml` reads only 00001 for the ledger. Pointing it at
    `migrations/ledger` would move those queries into sqlc.
