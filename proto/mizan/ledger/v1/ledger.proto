@@ -1,0 +1,576 @@
+// The ledger's gRPC contract, version 1.
+//
+// Only other Mizan services call it, over mutual TLS; Kong never exposes it.
+// The calling service comes from the client certificate and the person or job
+// from the `x-mizan-actor` metadata header (for example `customer:<id>`,
+// `user:<id>` or `system:eod`). Neither is ever a request field.
+//
+// Amounts are integers in minor units (fils for AED) with an ISO 4217
+// currency on every entry. Every rule the database enforces comes back as a
+// gRPC status carrying a google.rpc.ErrorInfo with domain `ledger.mizan` and
+// one of the ErrorReason values below as its reason. Branch on the reason,
+// never on the message text.
+syntax = "proto3";
+
+package mizan.ledger.v1;
+
+import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1;ledgerv1";
+
+// LedgerService is the system of record for balances. Every money-moving RPC
+// is idempotent per (calling service, idempotency_key).
+service LedgerService {
+  // OpenAccount creates an account. Idempotent by account code: opening the
+  // same code with the same attributes returns the existing account.
+  rpc OpenAccount(OpenAccountRequest) returns (Account);
+
+  // GetAccount returns an account with its balances.
+  rpc GetAccount(GetAccountRequest) returns (Account);
+
+  // ListEntries lists an account's entries, newest first, one page at a time.
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);
+
+  // Post moves money now (transaction kind POSTED).
+  rpc Post(PostRequest) returns (Transaction);
+
+  // CreateHold reserves money without moving it (kind PENDING). The hold
+  // reduces available balance until it is settled, voided or expires.
+  rpc CreateHold(CreateHoldRequest) returns (Transaction);
+
+  // SettleHold turns a hold into a posted movement, for its full amount or
+  // less (kind POST_PENDING). The rest of the hold is released.
+  rpc SettleHold(SettleHoldRequest) returns (Transaction);
+
+  // VoidHold releases a hold without moving money (kind VOID_PENDING).
+  rpc VoidHold(VoidHoldRequest) returns (Transaction);
+
+  // Reverse posts the mirror image of an earlier posted transaction. A
+  // transaction can be reversed once.
+  rpc Reverse(ReverseRequest) returns (Transaction);
+
+  // RequestAccountChange asks to change an account's status or limits. Changes
+  // that only make the account more restrictive take effect at once; the
+  // rest wait for ApproveAccountChange (maker-checker).
+  rpc RequestAccountChange(RequestAccountChangeRequest) returns (AccountChange);
+
+  // ApproveAccountChange applies a waiting change. The approver must be a
+  // different person from the requester, and not a system actor.
+  rpc ApproveAccountChange(ApproveAccountChangeRequest) returns (AccountChange);
+
+  // CancelAccountChange withdraws a change that is waiting for approval, so
+  // it can never be approved. Only the service that requested it may cancel
+  // it. Cancelling a cancelled change returns it as it is.
+  rpc CancelAccountChange(CancelAccountChangeRequest) returns (AccountChange);
+
+  // GetBusinessDay returns the open business day, or a given date. Read-only.
+  rpc GetBusinessDay(GetBusinessDayRequest) returns (BusinessDay);
+
+  // CloseBusinessDay closes business_date if it is the open day, seals it and
+  // opens the next. Idempotent: if business_date is already closed, returns
+  // it as it is. It never closes any other day: FAILED_PRECONDITION
+  // (DAY_NOT_OPEN) if the open day is earlier, INVALID_ARGUMENT for a date
+  // after today in Asia/Dubai.
+  rpc CloseBusinessDay(CloseBusinessDayRequest) returns (BusinessDay);
+
+  // ListAccounts lists accounts by id, one page at a time: ids, codes,
+  // class, currency and status only, never balances.
+  rpc ListAccounts(ListAccountsRequest) returns (ListAccountsResponse);
+}
+
+// ---------------------------------------------------------------------------
+// Enums. Each mirrors a database enum; zero is always UNSPECIFIED.
+// ---------------------------------------------------------------------------
+
+// AccountType is the accounting type. It decides which side increases the
+// balance: debits for assets and expenses, credits for the rest.
+enum AccountType {
+  ACCOUNT_TYPE_UNSPECIFIED = 0;
+  ACCOUNT_TYPE_ASSET = 1;
+  ACCOUNT_TYPE_LIABILITY = 2;
+  ACCOUNT_TYPE_EQUITY = 3;
+  ACCOUNT_TYPE_REVENUE = 4;
+  ACCOUNT_TYPE_EXPENSE = 5;
+}
+
+// AccountClass says what an account is for. Transaction codes are allowed to
+// touch only certain classes.
+enum AccountClass {
+  ACCOUNT_CLASS_UNSPECIFIED = 0;
+  // A customer's account. Requires customer_id.
+  ACCOUNT_CLASS_CUSTOMER = 1;
+  // The bank's account at a payment rail or card scheme.
+  ACCOUNT_CLASS_SETTLEMENT = 2;
+  ACCOUNT_CLASS_INCOME = 3;
+  ACCOUNT_CLASS_EXPENSE = 4;
+  // Holds money that cannot yet be attributed.
+  ACCOUNT_CLASS_SUSPENSE = 5;
+  ACCOUNT_CLASS_CAPITAL = 6;
+}
+
+// BalanceLimit is the rule that keeps an account's balance in bounds.
+enum BalanceLimit {
+  BALANCE_LIMIT_UNSPECIFIED = 0;
+  // No limit.
+  BALANCE_LIMIT_NONE = 1;
+  // Debits (including pending) may not exceed credits plus the overdraft
+  // limit. For a customer deposit account this means no overdraft beyond the
+  // limit.
+  BALANCE_LIMIT_DEBITS_WITHIN_CREDITS = 2;
+  // Credits (including pending) may not exceed debits plus the overdraft
+  // limit.
+  BALANCE_LIMIT_CREDITS_WITHIN_DEBITS = 3;
+}
+
+// AccountStatus decides which movements an account accepts.
+enum AccountStatus {
+  ACCOUNT_STATUS_UNSPECIFIED = 0;
+  // Everything allowed.
+  ACCOUNT_STATUS_ACTIVE = 1;
+  // No new outflows. Holds approved earlier can still be settled; inflows are
+  // accepted.
+  ACCOUNT_STATUS_DEBIT_BLOCKED = 2;
+  // No outflows at all, including settling holds. Inflows are accepted.
+  ACCOUNT_STATUS_FROZEN = 3;
+  // Nothing is accepted. Only an empty account can be closed.
+  ACCOUNT_STATUS_CLOSED = 4;
+}
+
+// StatusReason is why an account is not active.
+enum StatusReason {
+  STATUS_REASON_UNSPECIFIED = 0;
+  // The account is active.
+  STATUS_REASON_NONE = 1;
+  STATUS_REASON_KYC_EXPIRED = 2;
+  STATUS_REASON_SANCTIONS = 3;
+  STATUS_REASON_FRAUD = 4;
+  STATUS_REASON_COURT_ORDER = 5;
+  STATUS_REASON_CUSTOMER_REQUEST = 6;
+  STATUS_REASON_BANK_DECISION = 7;
+}
+
+// TransactionKind says what a transaction does to balances.
+enum TransactionKind {
+  TRANSACTION_KIND_UNSPECIFIED = 0;
+  // An ordinary movement of money.
+  TRANSACTION_KIND_POSTED = 1;
+  // A hold: reserves money without moving it.
+  TRANSACTION_KIND_PENDING = 2;
+  // Settles a hold, for its full amount or less.
+  TRANSACTION_KIND_POST_PENDING = 3;
+  // Releases a hold. Has no entries.
+  TRANSACTION_KIND_VOID_PENDING = 4;
+}
+
+// EntrySide is the side of the books an entry is on.
+enum EntrySide {
+  ENTRY_SIDE_UNSPECIFIED = 0;
+  ENTRY_SIDE_DEBIT = 1;
+  ENTRY_SIDE_CREDIT = 2;
+}
+
+// ErrorReason is the `reason` in the google.rpc.ErrorInfo of every error the
+// ledger returns, with domain `ledger.mizan`. Callers branch on it. The gRPC
+// code is shown for each value.
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  // FAILED_PRECONDITION. The debit would take the account past its balance
+  // limit, counting pending holds.
+  ERROR_REASON_INSUFFICIENT_FUNDS = 1;
+  // FAILED_PRECONDITION. The account is frozen, debit-blocked or closed for
+  // this movement.
+  ERROR_REASON_ACCOUNT_NOT_ACTIVE = 2;
+  // FAILED_PRECONDITION. The hold has expired, was already settled or voided,
+  // or the transaction named is not a hold.
+  ERROR_REASON_HOLD_NOT_OPEN = 3;
+  // INVALID_ARGUMENT. Debits and credits differ in some currency, or there
+  // are fewer than two entries.
+  ERROR_REASON_UNBALANCED = 4;
+  // INVALID_ARGUMENT. An entry's currency is not its account's currency.
+  ERROR_REASON_CURRENCY_MISMATCH = 5;
+  // PERMISSION_DENIED. The code is not allowed for this service, this kind of
+  // transaction or this class of account.
+  ERROR_REASON_CODE_NOT_ALLOWED = 6;
+  // NOT_FOUND. No such account.
+  ERROR_REASON_ACCOUNT_NOT_FOUND = 7;
+  // NOT_FOUND. No such hold.
+  ERROR_REASON_HOLD_NOT_FOUND = 8;
+  // UNAVAILABLE. The business day is closing. Retry with the same
+  // idempotency key.
+  ERROR_REASON_DAY_CLOSING = 9;
+  // PERMISSION_DENIED. The approver of an account change is the requester, or
+  // is a system actor.
+  ERROR_REASON_SAME_MAKER_AND_CHECKER = 10;
+  // ALREADY_EXISTS. The idempotency key was used before for a different
+  // request.
+  ERROR_REASON_IDEMPOTENCY_KEY_REUSED = 11;
+  // FAILED_PRECONDITION. A settle is for more than the hold.
+  ERROR_REASON_AMOUNT_EXCEEDS_HOLD = 12;
+  // FAILED_PRECONDITION. Only posted money can be reversed.
+  ERROR_REASON_NOT_REVERSIBLE = 13;
+  // FAILED_PRECONDITION. The transaction was already reversed.
+  ERROR_REASON_ALREADY_REVERSED = 14;
+  // NOT_FOUND. No such transaction.
+  ERROR_REASON_TRANSACTION_NOT_FOUND = 15;
+  // NOT_FOUND. No such account change, or it needs no approval.
+  ERROR_REASON_CHANGE_NOT_FOUND = 16;
+  // FAILED_PRECONDITION. The account change was already approved.
+  ERROR_REASON_CHANGE_ALREADY_APPROVED = 17;
+  // ALREADY_EXISTS. An account with this code exists with different
+  // attributes.
+  ERROR_REASON_ACCOUNT_EXISTS = 18;
+  // FAILED_PRECONDITION. The account cannot be closed or limited because it
+  // still has a balance or pending holds.
+  ERROR_REASON_ACCOUNT_NOT_EMPTY = 19;
+  // INVALID_ARGUMENT. counterparty_ref is neither a masked IBAN
+  // (AE12****3456) nor an id. Never send a name or a full IBAN.
+  ERROR_REASON_INVALID_COUNTERPARTY_REF = 20;
+  // INVALID_ARGUMENT. Some other field is malformed or out of range.
+  ERROR_REASON_INVALID_REQUEST = 21;
+  // UNAUTHENTICATED. The caller's service or actor is missing or malformed.
+  ERROR_REASON_IDENTITY_MISSING = 22;
+  // INTERNAL. A ledger invariant failed. Not caused by the caller; do not
+  // retry blindly.
+  ERROR_REASON_INTERNAL = 23;
+  // PERMISSION_DENIED. The calling service may not call this RPC (the
+  // ledger's per-RPC policy, before any transaction code is looked at).
+  ERROR_REASON_RPC_NOT_ALLOWED = 24;
+  // FAILED_PRECONDITION. CloseBusinessDay named a date after the open day.
+  // The earlier day must close first.
+  ERROR_REASON_DAY_NOT_OPEN = 25;
+  // NOT_FOUND. The ledger never opened this business day.
+  ERROR_REASON_BUSINESS_DAY_NOT_FOUND = 26;
+  // FAILED_PRECONDITION. The account change was cancelled.
+  ERROR_REASON_CHANGE_CANCELLED = 27;
+  // FAILED_PRECONDITION. The account change expired before it was approved.
+  ERROR_REASON_CHANGE_EXPIRED = 28;
+  // PERMISSION_DENIED. Only the service that requested an account change may
+  // cancel it.
+  ERROR_REASON_NOT_REQUESTER = 29;
+}
+
+// AccountChangeState is where an account change stands.
+enum AccountChangeState {
+  ACCOUNT_CHANGE_STATE_UNSPECIFIED = 0;
+  // Waiting for ApproveAccountChange.
+  ACCOUNT_CHANGE_STATE_PENDING = 1;
+  // In effect: applied when requested, or approved.
+  ACCOUNT_CHANGE_STATE_APPLIED = 2;
+  // Withdrawn by CancelAccountChange. Can never be approved.
+  ACCOUNT_CHANGE_STATE_CANCELLED = 3;
+  // Not approved before expires_at. Can never be approved.
+  ACCOUNT_CHANGE_STATE_EXPIRED = 4;
+}
+
+// BusinessDayStatus mirrors the database's day status.
+enum BusinessDayStatus {
+  BUSINESS_DAY_STATUS_UNSPECIFIED = 0;
+  // Postings are dated this day. Exactly one day is open.
+  BUSINESS_DAY_STATUS_OPEN = 1;
+  // Closed and sealed. Nothing more is dated this day.
+  BUSINESS_DAY_STATUS_CLOSED = 2;
+}
+
+// ---------------------------------------------------------------------------
+// Shared messages
+// ---------------------------------------------------------------------------
+
+// Entry is one leg of a transaction.
+message Entry {
+  // The account this leg touches.
+  string account_id = 1;
+  // Debit or credit.
+  EntrySide side = 2;
+  // Amount in minor units (fils for AED). Must be greater than zero.
+  int64 amount_minor = 3;
+  // ISO 4217 code, for example "AED". Must be the account's currency.
+  string currency = 4;
+}
+
+// Transaction is a recorded movement, hold, settlement, void or reversal.
+message Transaction {
+  // Transaction id (UUIDv7, assigned by the ledger).
+  string id = 1;
+  TransactionKind kind = 2;
+  // Transaction code, which decides who may post it and on which accounts.
+  string code = 3;
+  // Statement line. At most 140 characters.
+  string description = 4;
+  // The caller's reference, such as a pacs.008 end-to-end id or a card
+  // authorisation id. At most 64 characters.
+  string external_ref = 5;
+  // The other party: a masked IBAN (AE12****3456) or an id. Never a name.
+  string counterparty_ref = 6;
+  // For SETTLE and VOID: the hold this transaction resolves.
+  string pending_id = 7;
+  // For a reversal: the transaction it mirrors.
+  string reverses_id = 8;
+  // For a hold: when it expires. Unset means it never expires.
+  google.protobuf.Timestamp expires_at = 9;
+  // The legs, as recorded. Empty for a void.
+  repeated Entry entries = 10;
+  // The business day it posted into, set by the ledger.
+  google.type.Date effective_date = 11;
+  // When it was recorded, set by the ledger.
+  google.protobuf.Timestamp posted_at = 12;
+  // True if this is the stored result of an earlier request with the same
+  // idempotency key. Nothing was written this time.
+  bool replayed = 13;
+}
+
+// Account is an account and its balances.
+message Account {
+  // Account id (UUID).
+  string id = 1;
+  // Unique code, for example "cust:<uuid>:AED" or "settlement:aani:AED".
+  string code = 2;
+  AccountType type = 3;
+  AccountClass account_class = 4;
+  // ISO 4217 code. An account holds one currency.
+  string currency = 5;
+  // The customers service's id. Set exactly for customer accounts.
+  string customer_id = 6;
+  // Product, for example "current" or "wakala_savings".
+  string product_code = 7;
+  BalanceLimit balance_limit = 8;
+  // How far past the limit the account may go, in minor units.
+  int64 overdraft_limit_minor = 9;
+  // Hot accounts (such as fee income) take many concurrent postings; their
+  // balances lag by up to one worker cycle, see balance_as_of.
+  bool is_hot = 10;
+  AccountStatus status = 11;
+  StatusReason status_reason = 12;
+  // Posted balance in minor units, in the account's natural direction
+  // (credits minus debits for a liability).
+  int64 posted_balance_minor = 13;
+  // Money held by pending holds, in minor units. Positive.
+  int64 pending_balance_minor = 14;
+  // What can be spent now: posted balance less holds, plus any overdraft
+  // allowance.
+  int64 available_balance_minor = 15;
+  // When the balances were last exact. For ordinary accounts, the time of the
+  // read. For hot accounts, up to one worker cycle earlier.
+  google.protobuf.Timestamp balance_as_of = 16;
+  google.protobuf.Timestamp created_at = 17;
+}
+
+// AccountChange is a request to change an account's status or limits.
+message AccountChange {
+  // Request id (UUID).
+  string id = 1;
+  string account_id = 2;
+  // The new status, if the request changes it.
+  AccountStatus new_status = 3;
+  // Why. Required with new_status.
+  StatusReason new_status_reason = 4;
+  // The new balance limit, if the request changes it.
+  BalanceLimit new_balance_limit = 5;
+  // The new overdraft limit in minor units, if the request changes it.
+  optional int64 new_overdraft_limit_minor = 6;
+  // True if the change took effect when requested (it only restricts the
+  // account), false if it waits for approval or has not been approved.
+  bool applied = 7;
+  // Who asked, as `service/actor`, set by the ledger.
+  string requested_by = 8;
+  google.protobuf.Timestamp requested_at = 9;
+  // Who approved. Empty until approved.
+  string approved_by = 10;
+  google.protobuf.Timestamp approved_at = 11;
+  // Where the change stands.
+  AccountChangeState state = 12;
+  // After this a waiting change can no longer be approved.
+  google.protobuf.Timestamp expires_at = 13;
+  // Who cancelled, as `service/actor`. Empty unless cancelled.
+  string cancelled_by = 14;
+  google.protobuf.Timestamp cancelled_at = 15;
+  // The reason given to CancelAccountChange.
+  string cancel_reason = 16;
+}
+
+// BusinessDay is one business day of the ledger.
+message BusinessDay {
+  google.type.Date business_date = 1;
+  BusinessDayStatus status = 2;
+  google.protobuf.Timestamp opened_at = 3;
+  // Unset while the day is open.
+  google.protobuf.Timestamp closed_at = 4;
+  // True once the day's seal is signed with the key outside the database.
+  bool seal_signed = 5;
+  // Holds whose expires_at had passed by the close (by now, for the open
+  // day) and that are still not settled or voided. Zero once hold expiry
+  // has caught up.
+  int64 unresolved_expired_holds = 6;
+}
+
+// ---------------------------------------------------------------------------
+// Requests and responses
+// ---------------------------------------------------------------------------
+
+message OpenAccountRequest {
+  // Unique account code, for example "cust:<uuid>:AED".
+  string code = 1;
+  AccountType type = 2;
+  AccountClass account_class = 3;
+  // ISO 4217 code.
+  string currency = 4;
+  // Required for customer accounts, forbidden for the rest.
+  string customer_id = 5;
+  string product_code = 6;
+  // Defaults to NONE if unspecified.
+  BalanceLimit balance_limit = 7;
+  // Defaults to zero.
+  int64 overdraft_limit_minor = 8;
+  // Mark an internal account that many postings touch at once.
+  bool is_hot = 9;
+}
+
+message GetAccountRequest {
+  string account_id = 1;
+}
+
+message ListEntriesRequest {
+  string account_id = 1;
+  // Page size. Defaults to 50, at most 500.
+  int32 page_size = 2;
+  // The next_page_token of the previous response. Empty for the first page.
+  string page_token = 3;
+}
+
+message ListEntriesResponse {
+  // One entry with the transaction it belongs to, newest first.
+  message Item {
+    Entry entry = 1;
+    string transaction_id = 2;
+    TransactionKind kind = 3;
+    string code = 4;
+    string description = 5;
+    string external_ref = 6;
+    google.type.Date effective_date = 7;
+    google.protobuf.Timestamp posted_at = 8;
+  }
+  repeated Item items = 1;
+  // Pass as page_token to get the next page. Empty on the last page.
+  string next_page_token = 2;
+}
+
+message PostRequest {
+  // Unique per calling service. Retrying with the same key and the same
+  // request returns the original result with replayed = true; the same key
+  // with a different request fails with IDEMPOTENCY_KEY_REUSED. 1 to 200
+  // characters.
+  string idempotency_key = 1;
+  // Transaction code. Must be allowed for the calling service and kind.
+  string code = 2;
+  // At least two entries; debits must equal credits in every currency.
+  repeated Entry entries = 3;
+  // Statement line. At most 140 characters.
+  string description = 4;
+  // The caller's reference. At most 64 characters.
+  string external_ref = 5;
+  // Masked IBAN (AE12****3456) or an id. Never a name.
+  string counterparty_ref = 6;
+}
+
+message CreateHoldRequest {
+  string idempotency_key = 1;
+  string code = 2;
+  // As for Post. Together they are the most the hold can settle for.
+  repeated Entry entries = 3;
+  string description = 4;
+  string external_ref = 5;
+  string counterparty_ref = 6;
+  // When the hold lapses. After this it cannot be settled and the ledger
+  // releases it. Unset means it never expires.
+  google.protobuf.Timestamp expires_at = 7;
+}
+
+message SettleHoldRequest {
+  string idempotency_key = 1;
+  string code = 2;
+  string description = 3;
+  string external_ref = 4;
+  string counterparty_ref = 5;
+  // The hold to settle.
+  string pending_id = 6;
+  // The amount to settle in minor units, for the full hold or less. Zero
+  // means the full hold. A partial amount is only accepted for a hold with
+  // exactly one debit and one credit entry (INVALID_REQUEST otherwise); the
+  // ledger settles both legs for this amount and releases the rest.
+  int64 amount_minor = 7;
+}
+
+message VoidHoldRequest {
+  string idempotency_key = 1;
+  string code = 2;
+  string description = 3;
+  string external_ref = 4;
+  string counterparty_ref = 5;
+  // The hold to release.
+  string pending_id = 6;
+}
+
+message ReverseRequest {
+  string idempotency_key = 1;
+  string code = 2;
+  string description = 3;
+  string external_ref = 4;
+  string counterparty_ref = 5;
+  // The posted transaction to mirror.
+  string reverses_id = 6;
+}
+
+message RequestAccountChangeRequest {
+  string account_id = 1;
+  // New status. Set together with new_status_reason, or leave both unset.
+  AccountStatus new_status = 2;
+  StatusReason new_status_reason = 3;
+  // New balance limit. Unspecified leaves it unchanged.
+  BalanceLimit new_balance_limit = 4;
+  // New overdraft limit in minor units. Unset leaves it unchanged.
+  optional int64 new_overdraft_limit_minor = 5;
+}
+
+message ApproveAccountChangeRequest {
+  // The id of the AccountChange to approve.
+  string change_id = 1;
+}
+
+message CancelAccountChangeRequest {
+  // The id of the AccountChange to cancel.
+  string change_id = 1;
+  // Why, for the audit trail. 1 to 200 characters. Never personal data.
+  string reason = 2;
+}
+
+message GetBusinessDayRequest {
+  // The day to return. Unset returns the open day.
+  google.type.Date business_date = 1;
+}
+
+message CloseBusinessDayRequest {
+  // The day to close. Required.
+  google.type.Date business_date = 1;
+}
+
+message ListAccountsRequest {
+  // Only accounts of this class. Unspecified lists every class.
+  AccountClass account_class = 1;
+  // If set, only accounts with at least one entry dated on or before this
+  // day.
+  google.type.Date active_through = 2;
+  // Page size. Defaults to 50, at most 500.
+  int32 page_size = 3;
+  // The next_page_token of the previous response, with the same filters.
+  // Empty for the first page.
+  string page_token = 4;
+}
+
+message ListAccountsResponse {
+  // Accounts in id order, with id, code, type, account_class, currency,
+  // customer_id, product_code, status and status_reason set. Balances are
+  // not read: use GetAccount.
+  repeated Account accounts = 1;
+  // Pass as page_token to get the next page. Empty on the last page.
+  string next_page_token = 2;
+}

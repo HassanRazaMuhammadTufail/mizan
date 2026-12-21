@@ -42,11 +42,24 @@ func TestSensitiveValuesAreMasked(t *testing.T) {
 func TestIsSensitive(t *testing.T) {
 	cases := map[string]bool{
 		"password": true, "API_KEY": true, "card-number": true, "Phone": true,
+		"Mobile": true, "full_name": true, "msisdn": true,
 		"payment_id": false, "amount_minor": false, "currency": false, "status": false,
 	}
 	for key, want := range cases {
 		if got := IsSensitive(key); got != want {
 			t.Errorf("IsSensitive(%q) = %v, want %v", key, got, want)
 		}
+	}
+}
+
+func TestCaptureFindsLeaks(t *testing.T) {
+	log, c := NewCapture("customers")
+	log.Info("customer created", slog.String("customer_id", "c-1"), slog.String("mobile", "+971501234567"),
+		slog.String("note", "Mariam called"))
+	if got := c.Leaks("+971501234567", "mariam", "", "Omar"); len(got) != 1 || got[0] != "mariam" {
+		t.Fatalf("Leaks = %v; want only the unmasked name", got)
+	}
+	if !strings.Contains(c.String(), `"service":"customers"`) || !strings.Contains(c.String(), Masked) {
+		t.Fatalf("capture is not the production logger: %s", c.String())
 	}
 }

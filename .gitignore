@@ -1,5 +1,6 @@
 # Secrets and local config: never committed
 .secrets/
+.certs/
 *.env
 .env*
 
@@ -12,3 +13,12 @@ coverage.*
 .DS_Store
 .idea/
 .vscode/
+
+# Local agent worktrees
+.claude/
+
+# Generated SBOMs (CI uploads them as artifacts)
+sbom-*.cdx.json
+
+# Official ISO 20022 schemas (licence unconfirmed, never vendored)
+/internal/iso20022/testdata/xsd/*.xsd

@@ -1,0 +1,416 @@
+// The staff API's gRPC contract, version 1 (docs/design/staff-api.md).
+//
+// The staff API is the backend of the operations console (P6.3). Kong
+// routes the staff plane (staff.localhost) here; nothing else calls it. Every
+// call carries the person's Keycloak access token in the `authorization`
+// metadata header (`Bearer <token>`). The staff API verifies that token
+// itself (signature, issuer, audience, expiry, lifetime) and decides from
+// the token's realm roles whether the person may call the RPC; it never
+// takes a person or a role from any other header. It then calls the
+// customers, payments, ledger and AML services over mutual TLS as itself,
+// with `x-mizan-actor: user:<the token's subject>`.
+//
+// Responses carry the backends' own messages unchanged: personal data is
+// masked there (customers) or absent (payments, ledger, AML). This contract
+// has no RPC that returns personal data in full. The one free text staff
+// type is an STR's narrative; it is never logged.
+//
+// Errors are gRPC statuses. The staff API's own refusals are
+// UNAUTHENTICATED (no, or a bad, token) and PERMISSION_DENIED (the person's
+// roles do not allow the RPC) with a generic message. A backend's refusal is
+// passed on with its code, message and google.rpc.ErrorInfo (for example
+// `customers.mizan` / SAME_MAKER_AND_CHECKER), except that a backend's
+// UNAUTHENTICATED or UNKNOWN becomes INTERNAL: it means the staff API itself
+// is misconfigured, not that the person did something wrong.
+syntax = "proto3";
+
+package mizan.staff.v1;
+
+import "mizan/aml/v1/aml.proto";
+import "mizan/customers/v1/customers.proto";
+import "mizan/ledger/v1/ledger.proto";
+import "mizan/payments/v1/payments.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/staff/v1;staffv1";
+
+// StaffService is what a member of staff can see and do. Which roles may
+// call each RPC is in docs/design/staff-api.md ("Role table"); a role the
+// table does not list for an RPC is refused.
+service StaffService {
+  // GetCustomer returns a customer with personal data masked.
+  rpc GetCustomer(GetCustomerRequest) returns (GetCustomerResponse);
+
+  // GetKycStatus returns the customer's KYC state, latest record and ledger
+  // accounts (IBANs masked).
+  rpc GetKycStatus(GetKycStatusRequest) returns (GetKycStatusResponse);
+
+  // GetCustomerLimits returns the limits that apply to the customer now.
+  rpc GetCustomerLimits(GetCustomerLimitsRequest) returns (GetCustomerLimitsResponse);
+
+  // ListScreeningCases is the sanctions case queue.
+  rpc ListScreeningCases(ListScreeningCasesRequest) returns (ListScreeningCasesResponse);
+
+  // ResolveScreeningMatch confirms (freezes the customer and their accounts)
+  // or dismisses a sanctions case.
+  rpc ResolveScreeningMatch(ResolveScreeningMatchRequest) returns (ResolveScreeningMatchResponse);
+
+  // ApproveScreeningDismissal is a second person's approval of a dismissal.
+  rpc ApproveScreeningDismissal(ApproveScreeningDismissalRequest) returns (ApproveScreeningDismissalResponse);
+
+  // RequestCustomerChange is the maker's request for a sensitive change,
+  // including lifting a sanctions freeze. Nothing changes until a different
+  // person approves it.
+  rpc RequestCustomerChange(RequestCustomerChangeRequest) returns (RequestCustomerChangeResponse);
+
+  // ApproveCustomerChange is the checker's approval; it applies the change.
+  rpc ApproveCustomerChange(ApproveCustomerChangeRequest) returns (ApproveCustomerChangeResponse);
+
+  // RejectCustomerChange is the checker's refusal.
+  rpc RejectCustomerChange(RejectCustomerChangeRequest) returns (RejectCustomerChangeResponse);
+
+  // ListCustomerChanges is the maker-checker approvals queue.
+  rpc ListCustomerChanges(ListCustomerChangesRequest) returns (ListCustomerChangesResponse);
+
+  // GetPayment returns one payment.
+  rpc GetPayment(GetPaymentRequest) returns (GetPaymentResponse);
+
+  // ListPayments returns a customer's payments, newest first.
+  rpc ListPayments(ListPaymentsRequest) returns (ListPaymentsResponse);
+
+  // GetAccount returns a ledger account with its balances and status.
+  rpc GetAccount(GetAccountRequest) returns (GetAccountResponse);
+
+  // ListEntries returns a ledger account's entries, newest first.
+  rpc ListEntries(ListEntriesRequest) returns (ListEntriesResponse);
+
+  // ListAlerts is the AML alert queue, newest first, one page at a time.
+  rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
+
+  // GetAlert returns one AML alert with its history.
+  rpc GetAlert(GetAlertRequest) returns (GetAlertResponse);
+
+  // AssignAlert gives an OPEN or UNDER_REVIEW alert to an analyst (default:
+  // the caller) and puts it UNDER_REVIEW.
+  rpc AssignAlert(AssignAlertRequest) returns (AssignAlertResponse);
+
+  // CloseAlert closes an alert with no further action, with a reason code.
+  rpc CloseAlert(CloseAlertRequest) returns (CloseAlertResponse);
+
+  // EscalateAlert sends an alert to suspicious transaction report drafting.
+  rpc EscalateAlert(EscalateAlertRequest) returns (EscalateAlertResponse);
+
+  // GetTriageDraft returns the triage agent's newest advisory draft for an
+  // alert (P5.4). Advice for a person: it never changes the alert. The AML
+  // service audits the read; NOT_FOUND / TRIAGE_DRAFT_NOT_FOUND when the
+  // agent has written none.
+  rpc GetTriageDraft(GetTriageDraftRequest) returns (GetTriageDraftResponse);
+
+  // DraftStr drafts a suspicious transaction report from an escalated
+  // alert. The narrative is typed by the member of staff.
+  rpc DraftStr(DraftStrRequest) returns (DraftStrResponse);
+
+  // GetStr returns one STR case with its exports. A person without the
+  // compliance-officer role sees only cases they drafted (NOT_FOUND
+  // otherwise, as for a case that does not exist).
+  rpc GetStr(GetStrRequest) returns (GetStrResponse);
+
+  // ListStrs lists STR cases, newest first, at most 200. A person without
+  // the compliance-officer role gets only the cases they drafted among them.
+  rpc ListStrs(ListStrsRequest) returns (ListStrsResponse);
+
+  // ApproveStr approves a drafted STR. The AML service refuses the drafter
+  // (SEPARATION_OF_DUTIES) and anyone not in its compliance officer
+  // register (NOT_COMPLIANCE_OFFICER).
+  rpc ApproveStr(ApproveStrRequest) returns (ApproveStrResponse);
+
+  // RejectStr rejects a drafted STR, with a reason code; as ApproveStr.
+  rpc RejectStr(RejectStrRequest) returns (RejectStrResponse);
+
+  // WithdrawStr withdraws a drafted STR (its drafter) or an approved one (a
+  // compliance officer), with a reason code.
+  rpc WithdrawStr(WithdrawStrRequest) returns (WithdrawStrResponse);
+
+  // ExportStr returns the goAML-style XML of an approved or exported STR,
+  // for the console to save as a file.
+  rpc ExportStr(ExportStrRequest) returns (ExportStrResponse);
+}
+
+message GetCustomerRequest {
+  string customer_id = 1;
+}
+
+message GetCustomerResponse {
+  mizan.customers.v1.Customer customer = 1;
+}
+
+message GetKycStatusRequest {
+  string customer_id = 1;
+}
+
+message GetKycStatusResponse {
+  mizan.customers.v1.KycState state = 1;
+  mizan.customers.v1.KycRecord latest = 2;
+  mizan.customers.v1.CustomerStatus customer_status = 3;
+  repeated mizan.customers.v1.CustomerAccount accounts = 4;
+}
+
+message GetCustomerLimitsRequest {
+  string customer_id = 1;
+}
+
+message GetCustomerLimitsResponse {
+  string tier = 1;
+  repeated mizan.customers.v1.Limit limits = 2;
+}
+
+message ListScreeningCasesRequest {
+  // As in mizan.customers.v1.ListScreeningCasesRequest.
+  mizan.customers.v1.ScreeningCaseState state = 1;
+  string customer_id = 2;
+  int32 page_size = 3;
+}
+
+message ListScreeningCasesResponse {
+  repeated mizan.customers.v1.ScreeningCase cases = 1;
+}
+
+message ResolveScreeningMatchRequest {
+  string case_id = 1;
+  mizan.customers.v1.ScreeningDecision decision = 2;
+}
+
+message ResolveScreeningMatchResponse {
+  mizan.customers.v1.ScreeningCase screening_case = 1;
+}
+
+message ApproveScreeningDismissalRequest {
+  string case_id = 1;
+}
+
+message ApproveScreeningDismissalResponse {
+  mizan.customers.v1.ScreeningCase screening_case = 1;
+}
+
+message RequestCustomerChangeRequest {
+  // The caller's key for this request, as in
+  // mizan.customers.v1.RequestCustomerChangeRequest. The customers service
+  // scopes keys by calling service, and every person calls through the staff
+  // API, so a key another person used is refused (IDEMPOTENCY_KEY_REUSED):
+  // the console should use fresh UUIDs.
+  string idempotency_key = 1;
+  string customer_id = 2;
+  // The change; exactly one.
+  oneof change {
+    mizan.customers.v1.LimitOverride limit_override = 3;
+    mizan.customers.v1.TierChange tier_change = 4;
+    mizan.customers.v1.FreezeLift freeze_lift = 5;
+    mizan.customers.v1.EddClear edd_clear = 6;
+    mizan.customers.v1.ContactChange contact_change = 7;
+  }
+  string reason_code = 8;
+}
+
+message RequestCustomerChangeResponse {
+  mizan.customers.v1.CustomerChange change = 1;
+  bool replayed = 2;
+}
+
+message ApproveCustomerChangeRequest {
+  string change_id = 1;
+}
+
+message ApproveCustomerChangeResponse {
+  mizan.customers.v1.CustomerChange change = 1;
+}
+
+message RejectCustomerChangeRequest {
+  string change_id = 1;
+  string reason_code = 2;
+}
+
+message RejectCustomerChangeResponse {
+  mizan.customers.v1.CustomerChange change = 1;
+}
+
+message ListCustomerChangesRequest {
+  string customer_id = 1;
+  mizan.customers.v1.ChangeState state = 2;
+  int32 page_size = 3;
+}
+
+message ListCustomerChangesResponse {
+  repeated mizan.customers.v1.CustomerChange changes = 1;
+}
+
+message GetPaymentRequest {
+  string payment_id = 1;
+}
+
+message GetPaymentResponse {
+  mizan.payments.v1.Payment payment = 1;
+}
+
+message ListPaymentsRequest {
+  string customer_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListPaymentsResponse {
+  repeated mizan.payments.v1.Payment payments = 1;
+  string next_page_token = 2;
+}
+
+message GetAccountRequest {
+  string account_id = 1;
+}
+
+message GetAccountResponse {
+  mizan.ledger.v1.Account account = 1;
+}
+
+message ListEntriesRequest {
+  string account_id = 1;
+  int32 page_size = 2;
+  string page_token = 3;
+}
+
+message ListEntriesResponse {
+  repeated mizan.ledger.v1.ListEntriesResponse.Item items = 1;
+  string next_page_token = 2;
+}
+
+// The AML messages below carry mizan.aml.v1 types unchanged: ids, amounts,
+// codes and times, never names. Field meanings are as in
+// proto/mizan/aml/v1/aml.proto.
+
+message ListAlertsRequest {
+  repeated mizan.aml.v1.AlertStatus statuses = 1;
+  string rule = 2;
+  string customer_id = 3;
+  // `user:<id>`; empty means everyone's.
+  string assigned_to = 4;
+  int32 page_size = 5;
+  string page_token = 6;
+}
+
+message ListAlertsResponse {
+  repeated mizan.aml.v1.Alert alerts = 1;
+  string next_page_token = 2;
+}
+
+message GetAlertRequest {
+  string alert_id = 1;
+}
+
+message GetAlertResponse {
+  mizan.aml.v1.Alert alert = 1;
+  repeated mizan.aml.v1.AlertEvent history = 2;
+}
+
+message AssignAlertRequest {
+  string alert_id = 1;
+  // `user:<id>`; empty means the caller.
+  string assignee = 2;
+}
+
+message AssignAlertResponse {
+  mizan.aml.v1.Alert alert = 1;
+}
+
+message CloseAlertRequest {
+  string alert_id = 1;
+  mizan.aml.v1.CloseReason reason = 2;
+}
+
+message CloseAlertResponse {
+  mizan.aml.v1.Alert alert = 1;
+}
+
+message EscalateAlertRequest {
+  string alert_id = 1;
+}
+
+message EscalateAlertResponse {
+  mizan.aml.v1.Alert alert = 1;
+}
+
+message GetTriageDraftRequest {
+  string alert_id = 1;
+}
+
+message GetTriageDraftResponse {
+  mizan.aml.v1.TriageDraft draft = 1;
+  // The alert's current version.
+  int32 alert_version = 2;
+  // The alert has changed since the draft was made.
+  bool stale = 3;
+}
+
+message DraftStrRequest {
+  string alert_id = 1;
+  // 1 to 20 of A-Z, 0-9 and _, for example STRUCTURING.
+  string typology = 2;
+  // 1 to 3000 characters, typed by the member of staff. Never logged.
+  string narrative = 3;
+}
+
+message DraftStrResponse {
+  mizan.aml.v1.StrCase str = 1;
+}
+
+message GetStrRequest {
+  string str_id = 1;
+}
+
+message GetStrResponse {
+  mizan.aml.v1.StrCase str = 1;
+  repeated mizan.aml.v1.StrExport exports = 2;
+}
+
+message ListStrsRequest {
+  string alert_id = 1;
+  repeated mizan.aml.v1.StrState states = 2;
+}
+
+message ListStrsResponse {
+  repeated mizan.aml.v1.StrCase strs = 1;
+}
+
+message ApproveStrRequest {
+  string str_id = 1;
+}
+
+message ApproveStrResponse {
+  mizan.aml.v1.StrCase str = 1;
+}
+
+message RejectStrRequest {
+  string str_id = 1;
+  mizan.aml.v1.StrEndReason reason = 2;
+}
+
+message RejectStrResponse {
+  mizan.aml.v1.StrCase str = 1;
+}
+
+message WithdrawStrRequest {
+  string str_id = 1;
+  mizan.aml.v1.StrEndReason reason = 2;
+}
+
+message WithdrawStrResponse {
+  mizan.aml.v1.StrCase str = 1;
+}
+
+message ExportStrRequest {
+  string str_id = 1;
+}
+
+message ExportStrResponse {
+  mizan.aml.v1.StrCase str = 1;
+  // The goAML-style report (UTF-8 XML), as the AML service returned it.
+  bytes xml = 2;
+  // Hex SHA-256 of xml, as recorded by the AML service.
+  string xml_sha256 = 3;
+}

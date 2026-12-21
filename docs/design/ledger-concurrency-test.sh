@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Concurrency test for ledger schema v2. Starts a throwaway PostgreSQL 17
-# container, loads the schema, runs parallel transfers, holds and captures
+# container, builds the ledger database from the bootstrap and the goose
+# migrations (as run-schema-tests.sh does), runs parallel transfers, holds and captures
 # while day closes, hold expiry and the hot-account worker run alongside,
 # then two targeted races. Ends with verify_ledger() as the auditor role.
 #
@@ -17,22 +18,38 @@ TXNS=${2:-2500}
 SEED=42
 C=mizan-ledger-concurrency
 DIR=$(cd "$(dirname "$0")" && pwd)
+ROOT=$(cd "$DIR/../.." && pwd)
 TMPD=$(mktemp -d)
+PG_IMAGE=${PG_IMAGE:-postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a}
+GO_IMAGE=${GO_IMAGE:-golang:1.27.5@sha256:3e9fdd830830e9c6005d172aefd8a14aa1fd193c9975c6cb244b7810173f6d1a}
+GOOSE_PKG=github.com/pressly/goose/v3/cmd/goose@v3.30.2
+GOOSE_TAGS='no_clickhouse no_libsql no_mssql no_mysql no_sqlite3 no_vertica no_ydb'
 
-psql_su()  { docker exec -i "$C" psql -U postgres -v ON_ERROR_STOP=1 -qtA "$@"; }
-psql_svc() { docker exec -i "$C" psql -U ledger_svc -d postgres -v ON_ERROR_STOP=1 -qtA "$@"; }
+psql_su()  { docker exec -i "$C" psql -U postgres -d ledger -v ON_ERROR_STOP=1 -qtA "$@"; }
+psql_svc() { docker exec -i "$C" psql -U ledger_svc -d ledger -v ON_ERROR_STOP=1 -qtA "$@"; }
+# goose inside the database container's network, as the migration login.
+goose() {
+  docker run --rm --network "container:$C" -v "$ROOT/migrations:/migrations:ro" \
+    -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build "$GO_IMAGE" \
+    go run -tags "$GOOSE_TAGS" "$GOOSE_PKG" -dir /migrations/ledger postgres \
+    "host=localhost dbname=ledger user=mizan_ledger_migrate sslmode=disable" "$@" 2>&1 \
+    | grep -v '^go: downloading' || return "${PIPESTATUS[0]}"
+}
 
 docker rm -f "$C" >/dev/null 2>&1 || true
-docker run -d --name "$C" -e POSTGRES_PASSWORD=test "${PG_IMAGE:-postgres:17.12@sha256:1b1eb5b6a5814539681da4115da7c68dba070af277f94e0a771b05d3b2ff4b3a}" >/dev/null
+docker run -d --name "$C" -e POSTGRES_PASSWORD=test "$PG_IMAGE" >/dev/null
 until docker logs "$C" 2>&1 | grep -q 'init process complete'; do sleep 1; done
 until docker exec "$C" pg_isready -U postgres -q 2>/dev/null; do sleep 1; done
 trap 'docker rm -f "$C" >/dev/null 2>&1 || true; rm -rf "$TMPD"' EXIT
 
 echo "== $(docker exec "$C" postgres --version)"
-psql_su < "$DIR/ledger-schema.sql" >/dev/null
+cat "$ROOT/deploy/postgres/init/01-databases.sql" "$ROOT/deploy/postgres/init/02-ledger-roles.sql" \
+  | docker exec -i "$C" psql -U postgres -v ON_ERROR_STOP=1 -q
+goose up >/dev/null
 
 # ---------------------------------------------------------------------------
-# Setup: a login for the service, 10 funded customer accounts, load functions
+# Setup: test logins for the service and the auditor (members of the group
+# roles from the bootstrap), 10 funded customer accounts, load functions
 # ---------------------------------------------------------------------------
 psql_su >/dev/null <<'SQL'
 CREATE ROLE ledger_svc LOGIN IN ROLE mizan_ledger_app;
@@ -159,7 +176,7 @@ echo "== load: $CLIENTS clients x $TXNS requests, seed $SEED"
 ) &
 WORKERS=$!
 rm -f "$TMPD/done"
-docker exec "$C" pgbench -U ledger_svc -d postgres -n -c "$CLIENTS" -j "$CLIENTS" -t "$TXNS" \
+docker exec "$C" pgbench -U ledger_svc -d ledger -n -c "$CLIENTS" -j "$CLIENTS" -t "$TXNS" \
   --random-seed="$SEED" --max-tries=20 -f /tmp/load.sql 2>&1 \
   | grep -E 'number of (transactions actually|failed|transactions retried)|total number of retries|latency average|tps =' || true
 touch "$TMPD/done"
@@ -230,7 +247,7 @@ psql_su -c "SELECT 'holds resolved more than once (must be 0): ' || count(*) FRO
 psql_su -c "SELECT 'expired holds still open (must be 0): ' || count(*) FROM ledger.transactions t
             WHERE kind = 'pending' AND expires_at < now()
               AND NOT EXISTS (SELECT 1 FROM ledger.transactions r WHERE r.pending_id = t.id)"
-docker exec -i "$C" psql -U ledger_audit -d postgres -qtA -c \
+docker exec -i "$C" psql -U ledger_audit -d ledger -qtA -c \
   "SELECT 'verify_ledger() as auditor, problems: ' || count(*) FROM ledger.verify_ledger()"
-docker exec -i "$C" psql -U ledger_audit -d postgres -qtA -c \
+docker exec -i "$C" psql -U ledger_audit -d ledger -qtA -c \
   "SELECT problem || ' ' || subject FROM ledger.verify_ledger() LIMIT 10"

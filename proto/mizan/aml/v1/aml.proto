@@ -1,0 +1,491 @@
+// The AML service's gRPC contract, version 1 (docs/design/aml.md).
+//
+// Staff only: the operations console backend (`console`) calls it, over
+// mutual TLS, for a signed-in member of staff (`x-mizan-actor: user:<id>`).
+// No customer-facing service may call it, and a customer actor is refused:
+// a customer must never learn that an alert exists (tipping-off, ADR-007).
+//
+// Alerts carry ids, amounts and rule numbers only, never names.
+//
+// Errors are gRPC statuses with a google.rpc.ErrorInfo whose domain is
+// `aml.mizan` and whose reason is one of the ErrorReason values below
+// without the prefix.
+syntax = "proto3";
+
+package mizan.aml.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/aml/v1;amlv1";
+
+// AmlService is the analyst's view of the alert queue. Alerts are raised and
+// extended only by the rules engine; staff assign, close and escalate them.
+// Every change, and every read of one alert, is written to the audit log.
+service AmlService {
+  // ListAlerts lists alerts, newest first, one page at a time.
+  rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
+
+  // GetAlert returns one alert with its history.
+  rpc GetAlert(GetAlertRequest) returns (GetAlertResponse);
+
+  // AssignAlert gives an OPEN or UNDER_REVIEW alert to an analyst and puts
+  // it UNDER_REVIEW.
+  rpc AssignAlert(AssignAlertRequest) returns (AssignAlertResponse);
+
+  // CloseAlert closes an OPEN or UNDER_REVIEW alert with no further action.
+  // A reason is required. New evidence for the same pattern reopens it. An
+  // ESCALATED alert may be closed too, but only while it has no live STR
+  // (ALERT_HAS_LIVE_STR otherwise): after its STR was rejected or withdrawn.
+  rpc CloseAlert(CloseAlertRequest) returns (CloseAlertResponse);
+
+  // EscalateAlert sends an OPEN or UNDER_REVIEW alert to suspicious
+  // transaction report drafting (P5.6). It cannot be assigned again; it
+  // can be closed only while it has no live STR.
+  rpc EscalateAlert(EscalateAlertRequest) returns (EscalateAlertResponse);
+
+  // DraftStr drafts a suspicious transaction report from an ESCALATED alert
+  // that has no live STR. The evidence is the alert's movements (ids), taken
+  // as they are now; later extensions of the alert do not change the draft.
+  rpc DraftStr(DraftStrRequest) returns (DraftStrResponse);
+
+  // GetStr returns one STR case with its exports.
+  rpc GetStr(GetStrRequest) returns (GetStrResponse);
+
+  // ListStrs lists STR cases, newest first, at most 200.
+  rpc ListStrs(ListStrsRequest) returns (ListStrsResponse);
+
+  // ApproveStr approves a DRAFTED STR. The caller must be a compliance
+  // officer and not the drafter.
+  rpc ApproveStr(ApproveStrRequest) returns (ApproveStrResponse);
+
+  // RejectStr rejects a DRAFTED STR, with a reason code. The caller must be
+  // a compliance officer and not the drafter.
+  rpc RejectStr(RejectStrRequest) returns (RejectStrResponse);
+
+  // WithdrawStr withdraws a DRAFTED STR (its drafter) or an APPROVED one (a
+  // compliance officer), with a reason code.
+  rpc WithdrawStr(WithdrawStrRequest) returns (WithdrawStrResponse);
+
+  // ExportStr returns the goAML-style XML of an APPROVED or EXPORTED STR and
+  // records the export with the file's SHA-256. The caller must be a
+  // compliance officer. The file is the same, byte for byte, every time.
+  rpc ExportStr(ExportStrRequest) returns (ExportStrResponse);
+
+  // GetTriageDraft returns the newest advisory triage draft for an alert,
+  // written by the triage worker (docs/design/aml-triage.md). A draft is
+  // advice for the analyst: it never changes the alert. The read is
+  // audited.
+  rpc GetTriageDraft(GetTriageDraftRequest) returns (GetTriageDraftResponse);
+}
+
+// StrState is where a suspicious transaction report case is.
+enum StrState {
+  STR_STATE_UNSPECIFIED = 0;
+  // Awaiting a compliance officer's decision.
+  STR_STATE_DRAFTED = 1;
+  // Approved by a compliance officer other than the drafter.
+  STR_STATE_APPROVED = 2;
+  // Rejected by a compliance officer. Final.
+  STR_STATE_REJECTED = 3;
+  // Withdrawn. Final.
+  STR_STATE_WITHDRAWN = 4;
+  // Exported at least once. Final; it can be exported again, identically.
+  STR_STATE_EXPORTED = 5;
+}
+
+// StrEndReason is why an STR was rejected or withdrawn. Codes only.
+enum StrEndReason {
+  STR_END_REASON_UNSPECIFIED = 0;
+  STR_END_REASON_INSUFFICIENT_EVIDENCE = 1;
+  STR_END_REASON_NOT_SUSPICIOUS = 2;
+  STR_END_REASON_NEEDS_REWORK = 3;
+  STR_END_REASON_DUPLICATE = 4;
+  STR_END_REASON_DRAFTED_IN_ERROR = 5;
+}
+
+// AlertStatus is where an alert is in review.
+enum AlertStatus {
+  ALERT_STATUS_UNSPECIFIED = 0;
+  // Raised (or reopened); nobody is on it.
+  ALERT_STATUS_OPEN = 1;
+  // Assigned to an analyst.
+  ALERT_STATUS_UNDER_REVIEW = 2;
+  // Reviewed; nothing to report. Reopened by new evidence for the pattern.
+  ALERT_STATUS_CLOSED_NO_ACTION = 3;
+  // Sent to STR drafting. New evidence is still added; the status stays.
+  ALERT_STATUS_ESCALATED = 4;
+}
+
+// CloseReason is why an alert was closed with no action. Codes only: a
+// narrative belongs in the case file (P5.6), not in the alert.
+enum CloseReason {
+  CLOSE_REASON_UNSPECIFIED = 0;
+  // The rule fired but the activity is not suspicious.
+  CLOSE_REASON_FALSE_POSITIVE = 1;
+  // The customer's profile or documents explain the activity.
+  CLOSE_REASON_EXPLAINED_BY_PROFILE = 2;
+  // Another alert or case already covers it.
+  CLOSE_REASON_DUPLICATE = 3;
+  // Below the bank's risk appetite after review.
+  CLOSE_REASON_LOW_RISK = 4;
+}
+
+// AlertEventKind is what happened to an alert.
+enum AlertEventKind {
+  ALERT_EVENT_KIND_UNSPECIFIED = 0;
+  ALERT_EVENT_KIND_RAISED = 1;
+  // The engine added evidence or widened the window.
+  ALERT_EVENT_KIND_EXTENDED = 2;
+  ALERT_EVENT_KIND_ASSIGNED = 3;
+  ALERT_EVENT_KIND_CLOSED = 4;
+  ALERT_EVENT_KIND_ESCALATED = 5;
+  // New evidence reopened a closed alert.
+  ALERT_EVENT_KIND_REOPENED = 6;
+}
+
+// ErrorReason is the `reason` in the google.rpc.ErrorInfo of every error the
+// AML service returns, with domain `aml.mizan`.
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  // INVALID_ARGUMENT. A field is missing, malformed or out of range. The
+  // ErrorInfo metadata names the field.
+  ERROR_REASON_INVALID_REQUEST = 1;
+  // UNAUTHENTICATED. The caller's service or actor is missing or malformed.
+  ERROR_REASON_IDENTITY_MISSING = 2;
+  // PERMISSION_DENIED. The calling service may not call this RPC.
+  ERROR_REASON_RPC_NOT_ALLOWED = 3;
+  // PERMISSION_DENIED. The actor is not a member of staff (`user:`).
+  ERROR_REASON_STAFF_ONLY = 4;
+  // NOT_FOUND. No such alert.
+  ERROR_REASON_ALERT_NOT_FOUND = 5;
+  // FAILED_PRECONDITION. The alert's status does not allow this change
+  // (for example closing an escalated alert). Metadata `status` is the
+  // alert's status.
+  ERROR_REASON_ALERT_STATUS = 6;
+  // INTERNAL. Not caused by the caller.
+  ERROR_REASON_INTERNAL = 7;
+  // NOT_FOUND. No such STR.
+  ERROR_REASON_STR_NOT_FOUND = 8;
+  // FAILED_PRECONDITION. The STR's state does not allow this (for example
+  // exporting a draft).
+  ERROR_REASON_STR_STATE = 9;
+  // PERMISSION_DENIED. Separation of duties: the drafter may not approve or
+  // reject the STR, and only the drafter withdraws a draft.
+  ERROR_REASON_SEPARATION_OF_DUTIES = 10;
+  // PERMISSION_DENIED. The caller is not a registered compliance officer.
+  ERROR_REASON_NOT_COMPLIANCE_OFFICER = 11;
+  // FAILED_PRECONDITION. The alert has a live (drafted, approved or
+  // exported) STR.
+  ERROR_REASON_ALERT_HAS_LIVE_STR = 12;
+  // FAILED_PRECONDITION. The alert's evidence cannot be reported (for
+  // example a movement not in AED). Metadata `field` names the report field.
+  ERROR_REASON_EVIDENCE_NOT_REPORTABLE = 13;
+  // FAILED_PRECONDITION. The service has no reporting entity id configured,
+  // so it cannot export.
+  ERROR_REASON_REPORTING_NOT_CONFIGURED = 14;
+
+  // NOT_FOUND. The alert exists but has no triage draft yet. (Numbered
+  // apart from the STR workflow's reasons, 8 to 14.)
+  ERROR_REASON_TRIAGE_DRAFT_NOT_FOUND = 20;
+}
+
+// Alert is one pattern instance: a rule, the customers involved and a time
+// window, with the events that triggered it.
+message Alert {
+  // Stable: the rule, the lead customer and the first evidence event.
+  string alert_id = 1;
+  // The rule, for example "structuring" or "rapid_in_out".
+  string rule = 2;
+  // The lead customer; for a ring, the smallest member id.
+  string customer_id = 3;
+  // Every customer involved, sorted; includes customer_id.
+  repeated string customer_ids = 4;
+  google.protobuf.Timestamp window_start = 5;
+  google.protobuf.Timestamp window_end = 6;
+  // The events that triggered the rule (AML event ids, "<payment>:in" or
+  // "<payment>:out"), in arrival order, capped by the engine.
+  repeated string evidence_event_ids = 7;
+  // More evidence existed than the cap kept.
+  bool evidence_truncated = 8;
+  // What the rule saw, in numbers: counts, amounts and durations.
+  string reason = 9;
+  // 1 when raised, +1 each time the engine extends it.
+  int32 version = 10;
+  AlertStatus status = 11;
+  // The analyst (`user:<id>`) it is assigned to; empty if none.
+  string assigned_to = 12;
+  // Set while CLOSED_NO_ACTION.
+  CloseReason close_reason = 13;
+  google.protobuf.Timestamp created_at = 14;
+  google.protobuf.Timestamp updated_at = 15;
+}
+
+// AlertEvent is one entry of an alert's history, written by the database.
+message AlertEvent {
+  AlertEventKind kind = 1;
+  AlertStatus from_status = 2;
+  AlertStatus to_status = 3;
+  // The alert's version after the change.
+  int32 version = 4;
+  string assigned_to = 5;
+  CloseReason close_reason = 6;
+  // Who made the change: the service and the actor (`user:<id>`, or the
+  // AML consumer's `system:` actor for engine changes).
+  string service = 7;
+  string actor = 8;
+  google.protobuf.Timestamp at = 9;
+}
+
+message ListAlertsRequest {
+  // Only alerts in these statuses; empty means all.
+  repeated AlertStatus statuses = 1;
+  // Only alerts of this rule; empty means all.
+  string rule = 2;
+  // Only alerts that involve this customer; empty means all.
+  string customer_id = 3;
+  // Only alerts assigned to this analyst (`user:<id>`); empty means all.
+  string assigned_to = 4;
+  // Page size. Defaults to 50, at most 200.
+  int32 page_size = 5;
+  // The next_page_token of the previous response, with the same filters.
+  string page_token = 6;
+}
+
+message ListAlertsResponse {
+  // Newest first (by when the alert was raised).
+  repeated Alert alerts = 1;
+  // Pass as page_token to get the next page. Empty on the last page.
+  string next_page_token = 2;
+}
+
+message GetAlertRequest {
+  string alert_id = 1;
+}
+
+message GetAlertResponse {
+  Alert alert = 1;
+  // Oldest first.
+  repeated AlertEvent history = 2;
+}
+
+message AssignAlertRequest {
+  string alert_id = 1;
+  // The analyst, `user:<id>`. Empty means the caller.
+  string assignee = 2;
+}
+
+message AssignAlertResponse {
+  Alert alert = 1;
+}
+
+message CloseAlertRequest {
+  string alert_id = 1;
+  // Required.
+  CloseReason reason = 2;
+}
+
+message CloseAlertResponse {
+  Alert alert = 1;
+}
+
+message EscalateAlertRequest {
+  string alert_id = 1;
+}
+
+message EscalateAlertResponse {
+  Alert alert = 1;
+}
+
+// StrCase is a suspicious transaction report case. Console only: nothing
+// about it is reachable from a customer-facing service (tipping-off).
+message StrCase {
+  string str_id = 1;
+  string alert_id = 2;
+  // The report indicator, for example STRUCTURING.
+  string typology = 3;
+  // The analyst's narrative. The only free text in the AML store; never
+  // logged or written to the audit log.
+  string narrative = 4;
+  // The alert's reason when the case was drafted.
+  string alert_reason = 5;
+  // The movements reported, as of the draft.
+  repeated string evidence_event_ids = 6;
+  StrState state = 7;
+  // Staff, `user:<id>`.
+  string drafted_by = 8;
+  google.protobuf.Timestamp drafted_at = 9;
+  string approved_by = 10;
+  google.protobuf.Timestamp approved_at = 11;
+  // Who rejected or withdrew it.
+  string decided_by = 12;
+  google.protobuf.Timestamp decided_at = 13;
+  StrEndReason end_reason = 14;
+  // The first export.
+  google.protobuf.Timestamp exported_at = 15;
+}
+
+// StrExport is one recorded export of an STR.
+message StrExport {
+  // Hex SHA-256 of the XML handed out.
+  string xml_sha256 = 1;
+  int32 xml_bytes = 2;
+  string exported_by = 3;
+  google.protobuf.Timestamp exported_at = 4;
+}
+
+message DraftStrRequest {
+  string alert_id = 1;
+  // Required: 1 to 20 of A-Z, 0-9 and _.
+  string typology = 2;
+  // Required: 1 to 3000 characters; newline and tab are the only control
+  // characters allowed.
+  string narrative = 3;
+}
+
+message DraftStrResponse {
+  StrCase str = 1;
+}
+
+message GetStrRequest {
+  string str_id = 1;
+}
+
+message GetStrResponse {
+  StrCase str = 1;
+  // Oldest first.
+  repeated StrExport exports = 2;
+}
+
+message ListStrsRequest {
+  // Only cases of this alert; empty means all.
+  string alert_id = 1;
+  // Only cases in these states; empty means all.
+  repeated StrState states = 2;
+}
+
+message ListStrsResponse {
+  // Newest first, at most 200.
+  repeated StrCase strs = 1;
+}
+
+message ApproveStrRequest {
+  string str_id = 1;
+}
+
+message ApproveStrResponse {
+  StrCase str = 1;
+}
+
+message RejectStrRequest {
+  string str_id = 1;
+  // Required.
+  StrEndReason reason = 2;
+}
+
+message RejectStrResponse {
+  StrCase str = 1;
+}
+
+message WithdrawStrRequest {
+  string str_id = 1;
+  // Required.
+  StrEndReason reason = 2;
+}
+
+message WithdrawStrResponse {
+  StrCase str = 1;
+}
+
+message ExportStrRequest {
+  string str_id = 1;
+}
+
+message ExportStrResponse {
+  StrCase str = 1;
+  // The goAML-style report (UTF-8 XML). Not validated against the FIU's
+  // schema (docs/design/goaml-export.md).
+  bytes xml = 2;
+  // Hex SHA-256 of xml, as recorded.
+  string xml_sha256 = 3;
+}
+
+// TriageOutcome says whether the worker produced a draft.
+enum TriageOutcome {
+  TRIAGE_OUTCOME_UNSPECIFIED = 0;
+  // The model's answer passed validation; the fields below are set.
+  TRIAGE_OUTCOME_DRAFTED = 1;
+  // No usable draft: the answer failed validation, the prompt failed the
+  // PII guard, or the provider rejected the request. refusal_code says
+  // which; the refused text is not kept.
+  TRIAGE_OUTCOME_REFUSED = 2;
+}
+
+// TriageRisk is the model's risk rating.
+enum TriageRisk {
+  TRIAGE_RISK_UNSPECIFIED = 0;
+  TRIAGE_RISK_LOW = 1;
+  TRIAGE_RISK_MEDIUM = 2;
+  TRIAGE_RISK_HIGH = 3;
+}
+
+// TriageAction is what the draft recommends the analyst consider. Nothing
+// is done automatically.
+enum TriageAction {
+  TRIAGE_ACTION_UNSPECIFIED = 0;
+  TRIAGE_ACTION_CLOSE_FALSE_POSITIVE = 1;
+  TRIAGE_ACTION_CLOSE_LOW_RISK = 2;
+  TRIAGE_ACTION_NEEDS_REVIEW = 3;
+  TRIAGE_ACTION_ESCALATE = 4;
+}
+
+// TriagePoint is one rationale point and the evidence it cites.
+message TriagePoint {
+  // The model's text, validated: plain, at most 280 characters, naming
+  // parties only by the references in TriageDraft.references.
+  string point = 1;
+  // AML event ids ("<payment>:in" or "<payment>:out") from the alert's
+  // evidence.
+  repeated string evidence_event_ids = 2;
+}
+
+// TriageDraft is an advisory triage of one version of an alert.
+message TriageDraft {
+  string alert_id = 1;
+  // The alert version the draft was made from.
+  int32 alert_version = 2;
+  TriageOutcome outcome = 3;
+  TriageRisk risk_level = 4;
+  TriageAction recommended_action = 5;
+  // 0 to 1, as the model stated it.
+  double confidence = 6;
+  repeated TriagePoint rationale = 7;
+  // The opaque references the prompt used (E1, C1, X1, P1) and the ids
+  // they stand for, to read the points.
+  map<string, string> references = 8;
+  // Set when REFUSED, for example "unknown_evidence" or "invalid_action".
+  string refusal_code = 9;
+  // Provider and model, for example "deepseek/deepseek-flash".
+  string model = 10;
+  string prompt_version = 11;
+  // Hex SHA-256 of the prompt and of the raw answer, for audit.
+  string prompt_sha256 = 12;
+  string response_sha256 = 13;
+  int32 latency_ms = 14;
+  int32 attempts = 15;
+  int32 prompt_tokens = 16;
+  int32 completion_tokens = 17;
+  google.protobuf.Timestamp created_at = 18;
+}
+
+message GetTriageDraftRequest {
+  string alert_id = 1;
+}
+
+message GetTriageDraftResponse {
+  TriageDraft draft = 1;
+  // The alert's current version.
+  int32 alert_version = 2;
+  // The alert has changed since the draft was made (a newer draft may be
+  // on its way).
+  bool stale = 3;
+}

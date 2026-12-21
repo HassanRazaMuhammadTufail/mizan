@@ -1,0 +1,29 @@
+{
+  "name": "mizan-console",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "gen": "cd .. && go run github.com/bufbuild/buf/cmd/buf@v1.76.0 generate --template console/buf.gen.yaml",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit -p .",
+    "test": "node scripts/compile-tests.mjs && node --test '.test-build/unit/*.test.mjs'",
+    "e2e": "node scripts/compile-tests.mjs && playwright test"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "2.17.0",
+    "@connectrpc/connect": "2.4.2",
+    "@connectrpc/connect-web": "2.4.2"
+  },
+  "devDependencies": {
+    "@bufbuild/protoc-gen-es": "2.17.0",
+    "@connectrpc/connect-node": "2.4.2",
+    "@playwright/test": "1.66.1",
+    "@types/node": "24.19.5",
+    "esbuild": "0.28.2",
+    "typescript": "7.1.2"
+  }
+}

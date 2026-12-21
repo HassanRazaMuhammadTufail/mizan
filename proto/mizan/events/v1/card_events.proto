@@ -1,0 +1,111 @@
+// Card event payloads, version 1: what the cards service publishes on
+// cards.events.v1 inside a mizan.events.v1.Envelope (envelope.proto).
+// docs/design/events.md lists every event, its aggregate and its topic.
+//
+// Each is written to the cards outbox in the same transaction that records
+// the decision (internal/cards/processing), so it exists if and only if the
+// decision committed. Every event of one authorisation has the same
+// aggregate, so its decision, captures, refunds and chargebacks arrive in
+// order.
+//
+// Card tokens only, never a card number (PCI DSS; docs/design/card-tokens.md),
+// and no merchant-supplied text or personal data (ADR-007).
+syntax = "proto3";
+
+package mizan.events.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1;eventsv1";
+
+// AuthorisationDecided says Mizan approved or declined an authorisation it
+// recorded (a 0100), or applied the network's stand-in decision (a 0120).
+// Requests refused before an authorisation existed (unknown card, bad
+// message) are not published.
+//
+// Envelope: event_type "card_authorisation.decided", aggregate_type
+// "card_authorisation", aggregate_id the authorisation id.
+message AuthorisationDecided {
+  // The authorisation, also the envelope's aggregate_id.
+  string authorisation_id = 1;
+  // The card's vault token ("ctk_..."), never the number.
+  string card_token = 2;
+  // The ledger account the card draws on.
+  string account_id = 3;
+  bool approved = 4;
+  // The ISO 8583 response code (field 39), for example "00" or "51".
+  string response_code = 5;
+  // True when the network decided (stand-in advice).
+  bool stand_in = 6;
+  int64 amount_minor = 7;
+  string currency = 8;
+  // The ledger hold backing an approval; empty when declined or when the
+  // hold could not be made.
+  string hold_id = 9;
+  // When the hold lapses.
+  google.protobuf.Timestamp expires_at = 10;
+  // Exceptions for operations, for example "stand_in_unfunded".
+  repeated string flags = 11;
+}
+
+// CaptureSettled says a capture (0220) was applied: from the hold, or posted
+// without one.
+//
+// Envelope: event_type "card_authorisation.capture_settled", aggregate_type
+// "card_authorisation", aggregate_id the authorisation id.
+message CaptureSettled {
+  string authorisation_id = 1;
+  string card_token = 2;
+  string account_id = 3;
+  // This capture's amount.
+  int64 amount_minor = 4;
+  string currency = 5;
+  // Captured on the authorisation so far, this one included.
+  int64 captured_minor = 6;
+  // True when it settled the hold; false when it was posted without one.
+  bool from_hold = 7;
+  // The ledger transactions this capture made.
+  repeated string ledger_transaction_ids = 8;
+  repeated string flags = 9;
+}
+
+// Refunded says a merchant refund (0200, processing code 200000) was
+// credited to the customer. Refused refunds are not published.
+//
+// Envelope: event_type "card_authorisation.refunded", aggregate_type
+// "card_authorisation", aggregate_id the authorisation id.
+message Refunded {
+  string authorisation_id = 1;
+  string card_token = 2;
+  string account_id = 3;
+  int64 amount_minor = 4;
+  string currency = 5;
+  // Refunded on the authorisation so far, this one included.
+  int64 refunded_minor = 6;
+  string ledger_transaction_id = 7;
+}
+
+// ChargebackPosted says a chargeback notice was decided: the provisional
+// credit given, which may be less than claimed (never more than captured
+// and neither refunded nor credited before) or nothing.
+//
+// Envelope: event_type "card_authorisation.chargeback_posted",
+// aggregate_type "card_authorisation", aggregate_id the authorisation id.
+message ChargebackPosted {
+  string authorisation_id = 1;
+  string card_token = 2;
+  string account_id = 3;
+  // The dispute record and the network's chargeback id.
+  string dispute_id = 4;
+  string chargeback_id = 5;
+  // The network's reason code.
+  string reason = 6;
+  // Claimed and credited, in minor units.
+  int64 amount_minor = 7;
+  int64 credited_minor = 8;
+  string currency = 9;
+  // "credited", "partly_credited" or "not_credited".
+  string state = 10;
+  // The credit's ledger transaction; empty when nothing was credited.
+  string ledger_transaction_id = 11;
+}

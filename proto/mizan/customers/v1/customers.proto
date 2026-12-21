@@ -1,0 +1,758 @@
+// The customers service's gRPC contract, version 1 (docs/design/customers.md).
+//
+// The customers service is the only place in Mizan that holds personal data
+// (ADR-007). Only other Mizan services call it, over mutual TLS; Kong never
+// exposes it. The calling service comes from the client certificate and the
+// person or job from the `x-mizan-actor` metadata header (`customer:<sub>`,
+// `user:<id>` or `system:<job>`). Neither is ever a request field. A
+// customer's `<sub>` is their login subject, not a customer id: this service
+// binds it at CreateCustomer and resolves it (ResolveCustomerActor).
+//
+// Responses carry masked personal data by default. Full personal data comes
+// only from RevealCustomerPii, which records an audit row for every read.
+//
+// Errors are gRPC statuses with a google.rpc.ErrorInfo whose domain is
+// `customers.mizan` and whose reason is one of the ErrorReason values below
+// without the prefix. Branch on the reason, never on the message text.
+// Messages never contain personal data.
+syntax = "proto3";
+
+package mizan.customers.v1;
+
+import "google/protobuf/timestamp.proto";
+import "google/type/date.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1;customersv1";
+
+// CustomerService owns customers, their KYC and their limits. Every write is
+// idempotent per (calling service, idempotency_key).
+service CustomerService {
+  // CreateCustomer records a new customer in status PENDING, tier "basic".
+  // The Emirates ID number is stored only encrypted, with a blind index that
+  // refuses a second customer with the same number: DUPLICATE_EMIRATES_ID for
+  // staff and system callers, CANNOT_ONBOARD for a customer actor, which does
+  // not say whether the number is registered.
+  // Replaying the same request with the same key returns the same customer
+  // with replayed = true; a different request with that key is refused.
+  //
+  // When the actor is a customer (`customer:<subject>`, the subject of the
+  // customer's token as Kong forwards it), the new customer is bound to that
+  // subject: one customer per subject (a second is CUSTOMER_ALREADY_ONBOARDED),
+  // and every later call by that actor may name only the bound customer.
+  rpc CreateCustomer(CreateCustomerRequest) returns (CreateCustomerResponse);
+
+  // GetCustomer returns a customer with personal data masked.
+  rpc GetCustomer(GetCustomerRequest) returns (GetCustomerResponse);
+
+  // RevealCustomerPii returns a customer's full personal data, including the
+  // decrypted Emirates ID number, for a stated purpose and case reference.
+  // Every call writes an audit row naming the caller, the actor, the purpose
+  // and the case reference before anything is returned. Staff only, a person
+  // only (`user:<id>`), and capped per person per day (Asia/Dubai):
+  // PII_REVEAL_LIMIT_REACHED once the cap is used.
+  rpc RevealCustomerPii(RevealCustomerPiiRequest) returns (RevealCustomerPiiResponse);
+
+  // SubmitKyc opens a KYC record, runs the ID document check on it and
+  // returns the record in its decided state: VERIFIED or REJECTED (or
+  // PENDING if the check could not be run; retry with the same key). The ID
+  // check is a mock in this version. On VERIFIED the customer becomes
+  // ACTIVE at tier "standard" and their ledger account and IBAN are opened;
+  // if that step is interrupted, retrying with the same key finishes it
+  // without opening a second account. A customer has at most one open
+  // (pending or verified) record at a time.
+  rpc SubmitKyc(SubmitKycRequest) returns (SubmitKycResponse);
+
+  // GetKycStatus returns the customer's current KYC state and latest record.
+  rpc GetKycStatus(GetKycStatusRequest) returns (GetKycStatusResponse);
+
+  // GetCustomerLimits returns the limits that apply to the customer now:
+  // their tier's, each replaced by a per-customer override where an approved
+  // change request set one (Limit.overridden).
+  rpc GetCustomerLimits(GetCustomerLimitsRequest) returns (GetCustomerLimitsResponse);
+
+  // ListScreeningCases returns sanctions screening cases a person has to
+  // decide or that are being closed, oldest first. Staff only.
+  rpc ListScreeningCases(ListScreeningCasesRequest) returns (ListScreeningCasesResponse);
+
+  // ResolveScreeningMatch records a person's decision on a case. CONFIRM
+  // freezes the customer and their ledger accounts at once. DISMISS restores
+  // the customer; if they have a ledger account the unblock needs a second
+  // person (ApproveScreeningDismissal), and the case is DISMISSAL_REQUESTED
+  // until then. Idempotent: repeating a decision returns the case and
+  // finishes any ledger step left undone. Staff only.
+  rpc ResolveScreeningMatch(ResolveScreeningMatchRequest) returns (ResolveScreeningMatchResponse);
+
+  // ApproveScreeningDismissal is the second person's approval of a dismissal
+  // that waits on the ledger's maker-checker. The approver must be a
+  // different person from the one who dismissed it (SAME_MAKER_AND_CHECKER).
+  // Staff only.
+  rpc ApproveScreeningDismissal(ApproveScreeningDismissalRequest) returns (ApproveScreeningDismissalResponse);
+
+  // RequestCustomerChange records one person's (the maker's) request for a
+  // sensitive change to a customer: a limit override, a tier change, lifting
+  // a confirmed sanctions freeze, clearing enhanced due diligence, or new
+  // contact details. Nothing changes until a different person approves it
+  // (ApproveCustomerChange) before expires_at. One request per customer and
+  // kind may be pending (CHANGE_ALREADY_PENDING). For a freeze lift the
+  // ledger's request to unfreeze the account is made here, as the maker; if
+  // the ledger is down the request is recorded and repeating it (same key)
+  // finishes the ledger step. Idempotent per (calling service,
+  // idempotency_key). Staff only, a person only.
+  rpc RequestCustomerChange(RequestCustomerChangeRequest) returns (RequestCustomerChangeResponse);
+
+  // ApproveCustomerChange is the checker's approval: it applies the change.
+  // The approver must not be the maker (SAME_MAKER_AND_CHECKER), and an
+  // expired request cannot be approved (CHANGE_REQUEST_EXPIRED). For a freeze
+  // lift the same person also approves the ledger's request, so the ledger's
+  // own maker-checker is satisfied by the same two people. Approving an
+  // approved request returns it and changes nothing. Staff only, a person only.
+  rpc ApproveCustomerChange(ApproveCustomerChangeRequest) returns (ApproveCustomerChangeResponse);
+
+  // RejectCustomerChange is the checker's refusal; nothing changes. The maker
+  // cannot reject their own request (it lapses at expires_at instead).
+  // Rejecting a rejected request returns it. Staff only, a person only.
+  rpc RejectCustomerChange(RejectCustomerChangeRequest) returns (RejectCustomerChangeResponse);
+
+  // ListCustomerChanges returns change requests, oldest first: pending ones by
+  // default, or one customer's, or those in one state. Staff only.
+  rpc ListCustomerChanges(ListCustomerChangesRequest) returns (ListCustomerChangesResponse);
+
+  // ResolveCustomerActor returns the customer bound to the calling customer
+  // actor (`customer:<subject>`, the subject of the customer's token): the
+  // only place a login subject becomes a customer id. Services that act for
+  // a customer call it instead of reading the actor as a customer id.
+  // CUSTOMER_NOT_FOUND if the subject is bound to no customer (not yet
+  // onboarded); INVALID_REQUEST for a staff or job actor, which has none.
+  rpc ResolveCustomerActor(ResolveCustomerActorRequest) returns (ResolveCustomerActorResponse);
+
+  // GetPaymentOriginator returns the originator information an outbound
+  // credit transfer must carry (FATF Recommendation 16, the UAE wire
+  // transfer rule): the customer's full name, the full IBAN of the debtor
+  // account and the customer identification number. Payments only, for one
+  // payment it is about to send; payments never stores the answer. Every
+  // call that names an existing customer writes an audit row (ids and an
+  // outcome code only, purpose "payment_originator") in the same
+  // transaction as the read, refusals included.
+  //
+  // CUSTOMER_NOT_FOUND: no such customer (or, for a customer actor, not
+  // theirs). ACCOUNT_NOT_FOUND: the account is not this customer's.
+  // ORIGINATOR_NOT_ALLOWED: the customer may not originate a payment now;
+  // the ErrorInfo metadata `cause` says why: `kyc_not_verified`,
+  // `customer_pending`, `customer_suspended`, `customer_frozen` (a confirmed
+  // sanctions match) or `customer_closed`.
+  rpc GetPaymentOriginator(GetPaymentOriginatorRequest) returns (GetPaymentOriginatorResponse);
+}
+
+// ---------------------------------------------------------------------------
+// Enums. Each mirrors a database enum; zero is always UNSPECIFIED.
+// ---------------------------------------------------------------------------
+
+// CustomerStatus is where a customer is in their life with the bank.
+enum CustomerStatus {
+  CUSTOMER_STATUS_UNSPECIFIED = 0;
+  // Created; KYC not yet verified. No accounts.
+  CUSTOMER_STATUS_PENDING = 1;
+  // KYC verified; may hold accounts.
+  CUSTOMER_STATUS_ACTIVE = 2;
+  // Blocked pending review: a potential sanctions match, or KYC expired.
+  CUSTOMER_STATUS_SUSPENDED = 3;
+  // No longer a customer. Final.
+  CUSTOMER_STATUS_CLOSED = 4;
+}
+
+// KycState is the state of one KYC record.
+enum KycState {
+  KYC_STATE_UNSPECIFIED = 0;
+  // Submitted, not yet decided.
+  KYC_STATE_PENDING = 1;
+  // Identity verified. Lapses at expires_at.
+  KYC_STATE_VERIFIED = 2;
+  // Refused. Final; the customer may submit again.
+  KYC_STATE_REJECTED = 3;
+  // Lapsed or abandoned. Final; the customer must submit again.
+  KYC_STATE_EXPIRED = 4;
+  // The customer has never submitted KYC. Only in GetKycStatusResponse.
+  KYC_STATE_NOT_SUBMITTED = 5;
+}
+
+// KycMethod is how identity is checked.
+enum KycMethod {
+  KYC_METHOD_UNSPECIFIED = 0;
+  // A mocked Emirates ID check (no real ICP integration).
+  KYC_METHOD_EMIRATES_ID_MOCK = 1;
+}
+
+// ScreeningStatus is the result of the latest sanctions and PEP screening.
+enum ScreeningStatus {
+  SCREENING_STATUS_UNSPECIFIED = 0;
+  SCREENING_STATUS_NOT_SCREENED = 1;
+  SCREENING_STATUS_CLEAR = 2;
+  // Needs review; the customer is suspended meanwhile.
+  SCREENING_STATUS_POTENTIAL_MATCH = 3;
+  // Confirmed; the customer's accounts are frozen.
+  SCREENING_STATUS_CONFIRMED_MATCH = 4;
+}
+
+// ScreeningCaseState is where a sanctions case is.
+enum ScreeningCaseState {
+  SCREENING_CASE_STATE_UNSPECIFIED = 0;
+  // Suspended, waiting for a person to confirm or dismiss it.
+  SCREENING_CASE_STATE_OPEN = 1;
+  // Confirmed: the customer is frozen (status SUSPENDED, screening status
+  // CONFIRMED_MATCH) and their ledger accounts are frozen.
+  SCREENING_CASE_STATE_CONFIRMED = 2;
+  // Dismissed by one person; the ledger unblock waits for a second.
+  SCREENING_CASE_STATE_DISMISSAL_REQUESTED = 3;
+  // Dismissed; the customer is restored. Final.
+  SCREENING_CASE_STATE_DISMISSED = 4;
+}
+
+// ScreeningBand is how strong a screening candidate scored.
+enum ScreeningBand {
+  SCREENING_BAND_UNSPECIFIED = 0;
+  SCREENING_BAND_CLEAR = 1;
+  // Needs a person's review.
+  SCREENING_BAND_POTENTIAL = 2;
+  // A near-certain name match. Still needs a person's confirmation: nothing
+  // is frozen on a score alone.
+  SCREENING_BAND_STRONG = 3;
+}
+
+// ScreeningDecision is a person's decision on a case.
+enum ScreeningDecision {
+  SCREENING_DECISION_UNSPECIFIED = 0;
+  SCREENING_DECISION_CONFIRM = 1;
+  SCREENING_DECISION_DISMISS = 2;
+}
+
+// ChangeKind is what a change request changes.
+enum ChangeKind {
+  CHANGE_KIND_UNSPECIFIED = 0;
+  // Set or remove a per-customer limit that replaces the tier's.
+  CHANGE_KIND_LIMIT_OVERRIDE = 1;
+  // Move an active customer to another tier.
+  CHANGE_KIND_TIER_CHANGE = 2;
+  // Lift a confirmed sanctions freeze: the case is closed, the customer
+  // restored and their ledger account made active.
+  CHANGE_KIND_FREEZE_LIFT = 3;
+  // Clear the enhanced due diligence flag.
+  CHANGE_KIND_EDD_CLEAR = 4;
+  // Replace the mobile number, the email address, or both.
+  CHANGE_KIND_CONTACT_CHANGE = 5;
+}
+
+// ChangeState is where a change request is.
+enum ChangeState {
+  CHANGE_STATE_UNSPECIFIED = 0;
+  // Waiting for a second person. Nothing has changed yet.
+  CHANGE_STATE_PENDING = 1;
+  // Approved by a second person and applied. Final.
+  CHANGE_STATE_APPROVED = 2;
+  // Refused by a second person. Final.
+  CHANGE_STATE_REJECTED = 3;
+  // Nobody decided before expires_at. Final.
+  CHANGE_STATE_EXPIRED = 4;
+}
+
+// LimitKind is what a limit bounds.
+enum LimitKind {
+  LIMIT_KIND_UNSPECIFIED = 0;
+  // The largest single outbound payment.
+  LIMIT_KIND_SINGLE_PAYMENT = 1;
+  // Total outbound in a calendar day (Asia/Dubai).
+  LIMIT_KIND_DAILY_OUTFLOW = 2;
+  // Total outbound in a calendar month (Asia/Dubai).
+  LIMIT_KIND_MONTHLY_OUTFLOW = 3;
+  // The highest balance the customer may hold across their accounts.
+  LIMIT_KIND_MAX_BALANCE = 4;
+}
+
+// RevealPurpose is why a person needs a customer's full personal data. It is
+// recorded in the audit log with the read.
+enum RevealPurpose {
+  REVEAL_PURPOSE_UNSPECIFIED = 0;
+  REVEAL_PURPOSE_KYC_REVIEW = 1;
+  REVEAL_PURPOSE_SANCTIONS_REVIEW = 2;
+  REVEAL_PURPOSE_CUSTOMER_SUPPORT = 3;
+  REVEAL_PURPOSE_REGULATORY_REQUEST = 4;
+}
+
+// ErrorReason is the `reason` in the google.rpc.ErrorInfo of every error the
+// customers service returns, with domain `customers.mizan`. The gRPC code is
+// shown for each value.
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  // INVALID_ARGUMENT. A field is missing, malformed or out of range. The
+  // ErrorInfo metadata names the field; the value is never echoed.
+  ERROR_REASON_INVALID_REQUEST = 1;
+  // UNAUTHENTICATED. The caller's service or actor is missing or malformed.
+  ERROR_REASON_IDENTITY_MISSING = 2;
+  // PERMISSION_DENIED. The calling service may not call this RPC.
+  ERROR_REASON_RPC_NOT_ALLOWED = 3;
+  // ALREADY_EXISTS. The idempotency key was used before for a different
+  // request.
+  ERROR_REASON_IDEMPOTENCY_KEY_REUSED = 4;
+  // NOT_FOUND. No such customer, or (for a customer actor) not the actor's
+  // own customer: the two are not told apart.
+  ERROR_REASON_CUSTOMER_NOT_FOUND = 5;
+  // ALREADY_EXISTS. Another customer has this Emirates ID number. Staff and
+  // system callers only; a customer actor gets CANNOT_ONBOARD instead.
+  ERROR_REASON_DUPLICATE_EMIRATES_ID = 6;
+  // FAILED_PRECONDITION. The customer already has an open KYC record.
+  ERROR_REASON_KYC_ALREADY_OPEN = 7;
+  // FAILED_PRECONDITION. The KYC state change is not allowed, or the record
+  // is final.
+  ERROR_REASON_KYC_TRANSITION_NOT_ALLOWED = 8;
+  // FAILED_PRECONDITION. The customer status change is not allowed.
+  ERROR_REASON_STATUS_TRANSITION_NOT_ALLOWED = 9;
+  // UNAVAILABLE. The key service (OpenBao) did not answer. Retry with the
+  // same idempotency key.
+  ERROR_REASON_KEY_SERVICE_UNAVAILABLE = 10;
+  // INTERNAL. Not caused by the caller; do not retry blindly.
+  ERROR_REASON_INTERNAL = 11;
+  // UNAVAILABLE. The ledger did not answer while opening the customer's
+  // account. The KYC decision is recorded; retry the same request (same
+  // idempotency key) to finish opening the account.
+  ERROR_REASON_LEDGER_UNAVAILABLE = 12;
+  // UNAVAILABLE. The ID document check could not be run. The KYC record
+  // stays PENDING; retry the same request.
+  ERROR_REASON_ID_VERIFIER_UNAVAILABLE = 13;
+  // NOT_FOUND. No such screening case.
+  ERROR_REASON_SCREENING_CASE_NOT_FOUND = 14;
+  // FAILED_PRECONDITION. The case is not in a state that allows this.
+  ERROR_REASON_SCREENING_CASE_STATE_NOT_ALLOWED = 15;
+  // PERMISSION_DENIED. The approver is the person who made the request; the
+  // ledger requires a different person.
+  ERROR_REASON_SAME_MAKER_AND_CHECKER = 16;
+  // UNAVAILABLE. Sanctions screening could not run (the lists are not
+  // loaded). Nothing was recorded; retry.
+  ERROR_REASON_SCREENING_UNAVAILABLE = 17;
+  // NOT_FOUND. No such change request.
+  ERROR_REASON_CHANGE_REQUEST_NOT_FOUND = 18;
+  // FAILED_PRECONDITION. The change request is not in a state that allows
+  // this (it is already decided, or a ledger step is not done yet).
+  ERROR_REASON_CHANGE_REQUEST_STATE_NOT_ALLOWED = 19;
+  // FAILED_PRECONDITION. The change request expired before it was decided.
+  // Nothing changed; the maker makes a new request.
+  ERROR_REASON_CHANGE_REQUEST_EXPIRED = 20;
+  // FAILED_PRECONDITION. A request of this kind is already pending for the
+  // customer.
+  ERROR_REASON_CHANGE_ALREADY_PENDING = 21;
+  // FAILED_PRECONDITION. The customer's state does not allow this change (for
+  // example closed, not active for a tier change, no confirmed screening case
+  // for a freeze lift, no enhanced due diligence flag to clear).
+  ERROR_REASON_CHANGE_NOT_ALLOWED = 22;
+  // ALREADY_EXISTS. The customer actor's identity subject is already bound to
+  // a customer: one customer per subject.
+  ERROR_REASON_CUSTOMER_ALREADY_ONBOARDED = 23;
+  // RESOURCE_EXHAUSTED. This person has used today's allowance of
+  // RevealCustomerPii calls. Nothing was revealed or recorded.
+  ERROR_REASON_PII_REVEAL_LIMIT_REACHED = 24;
+  // NOT_FOUND. The account is not one of this customer's.
+  ERROR_REASON_ACCOUNT_NOT_FOUND = 25;
+  // FAILED_PRECONDITION. The customer may not originate a payment now (KYC
+  // not verified, or not active). The ErrorInfo metadata `cause` says which.
+  ERROR_REASON_ORIGINATOR_NOT_ALLOWED = 26;
+  // FAILED_PRECONDITION. A customer actor's onboarding cannot go ahead with
+  // these details. Deliberately says no more (for example, it does not say
+  // that the Emirates ID number is already registered); the cause is logged
+  // for staff.
+  ERROR_REASON_CANNOT_ONBOARD = 27;
+}
+
+// ---------------------------------------------------------------------------
+// Shared messages
+// ---------------------------------------------------------------------------
+
+// Customer is a customer with personal data masked. The date of birth and
+// the Emirates ID number are left out entirely.
+message Customer {
+  // Customer id (UUIDv7, assigned by the service).
+  string id = 1;
+  CustomerStatus status = 2;
+  // Tier code, for example "basic", "standard" or "premium".
+  string tier = 3;
+  // Each word's first letter, then "***", for example "M*** A***".
+  string full_name_masked = 4;
+  // Country code and last two digits, for example "+971*******67".
+  string mobile_masked = 5;
+  // First character of the local part, then "***@" and the domain.
+  string email_masked = 6;
+  // ISO 3166-1 alpha-2 code.
+  string nationality = 7;
+  ScreeningStatus screening_status = 8;
+  // The latest KYC record's state, or KYC_STATE_NOT_SUBMITTED.
+  KycState kyc_state = 9;
+  google.protobuf.Timestamp created_at = 10;
+  google.protobuf.Timestamp updated_at = 11;
+  // Politically exposed person: staff must apply enhanced due diligence.
+  // Not a block. Only for staff callers; false for every other caller, as is
+  // screening_status (UNSPECIFIED for them) so a customer-facing caller
+  // cannot tip a customer off. status is still shown.
+  bool enhanced_due_diligence = 12;
+}
+
+// ScreeningCase is a sanctions candidate a person decides. It holds ids and a
+// score, never a name.
+message ScreeningCase {
+  string id = 1;
+  string customer_id = 2;
+  ScreeningCaseState state = 3;
+  ScreeningBand band = 4;
+  // 0 to 1.
+  double score = 5;
+  // The id of the listed entry in the sanctions list.
+  string list_entry_id = 6;
+  // Which lists, as loaded, produced the match.
+  string list_version = 7;
+  google.protobuf.Timestamp opened_at = 8;
+  // `user:<id>` of the person who decided, and when. Empty while OPEN.
+  string decided_by = 9;
+  google.protobuf.Timestamp decided_at = 10;
+  // `user:<id>` of the person who approved the dismissal, and when.
+  string approved_by = 11;
+  google.protobuf.Timestamp approved_at = 12;
+  // False while the ledger accounts do not yet reflect an OPEN (debit
+  // blocked) or CONFIRMED (frozen) case; a background pass finishes it.
+  bool ledger_synced = 13;
+}
+
+// CustomerPii is a customer's full personal data. Returned only by
+// RevealCustomerPii.
+message CustomerPii {
+  string customer_id = 1;
+  string full_name = 2;
+  google.type.Date date_of_birth = 3;
+  // ISO 3166-1 alpha-2 code.
+  string nationality = 4;
+  // E.164, for example "+971501234567".
+  string mobile = 5;
+  string email = 6;
+  // 15 digits, written 784-YYYY-NNNNNNN-C.
+  string emirates_id = 7;
+  // True if the customer is closed and their mobile and email were replaced
+  // by placeholders (data retention); mobile and email are then those.
+  bool contact_anonymised = 8;
+}
+
+// KycRecord is one KYC submission and its outcome.
+message KycRecord {
+  // Record id (UUIDv7).
+  string id = 1;
+  string customer_id = 2;
+  KycMethod method = 3;
+  KycState state = 4;
+  // Expiry date of the identity document checked, if known.
+  google.type.Date document_expires_on = 5;
+  google.protobuf.Timestamp submitted_at = 6;
+  // When the record left PENDING. Unset while pending.
+  google.protobuf.Timestamp decided_at = 7;
+  // For VERIFIED: when it lapses.
+  google.protobuf.Timestamp expires_at = 8;
+  // For REJECTED: a reason code such as "document_expired". Never free text.
+  string rejection_reason = 9;
+}
+
+// CustomerAccount is a customer's ledger account. The full IBAN is personal
+// data and is not returned; only its masked form.
+message CustomerAccount {
+  // The ledger's account id.
+  string ledger_account_id = 1;
+  // For example "AE07****3456".
+  string iban_masked = 2;
+  // ISO 4217 code.
+  string currency = 3;
+  // For example "current".
+  string product_code = 4;
+}
+
+// Limit is one limit in minor units of its currency.
+message Limit {
+  LimitKind kind = 1;
+  // ISO 4217 code, for example "AED".
+  string currency = 2;
+  // Amount in minor units (fils for AED). The amount that applies now: the
+  // customer's override if overridden, else the tier's.
+  int64 amount_minor = 3;
+  // True if a per-customer override replaces the tier's limit. Only in
+  // GetCustomerLimitsResponse.
+  bool overridden = 4;
+  // The tier's limit, whether or not it is overridden. Only in
+  // GetCustomerLimitsResponse.
+  int64 tier_amount_minor = 5;
+}
+
+// LimitOverride sets or removes one per-customer limit.
+message LimitOverride {
+  LimitKind kind = 1;
+  // ISO 4217 code; a tier must have this limit in this currency.
+  string currency = 2;
+  // The new limit in minor units, 0 or more. Ignored when remove is true.
+  int64 amount_minor = 3;
+  // Remove the override: the tier's limit applies again.
+  bool remove = 4;
+}
+
+// TierChange moves the customer to another tier.
+message TierChange {
+  // A tier code, for example "premium".
+  string new_tier = 1;
+}
+
+// FreezeLift lifts the customer's confirmed sanctions freeze. The case is the
+// customer's live confirmed case; it is shown in CustomerChange.
+message FreezeLift {}
+
+// EddClear clears the enhanced due diligence flag.
+message EddClear {}
+
+// ContactChange replaces the mobile number, the email address, or both. In a
+// request they are the new values in full; in a CustomerChange they are
+// masked as in Customer.
+message ContactChange {
+  // E.164, for example "+971501234567". Empty leaves it unchanged.
+  string mobile = 1;
+  // Empty leaves it unchanged.
+  string email = 2;
+}
+
+// CustomerChange is a maker-checker change request.
+message CustomerChange {
+  string id = 1;
+  string customer_id = 2;
+  ChangeKind kind = 3;
+  ChangeState state = 4;
+  // What is asked for; set according to kind.
+  oneof change {
+    LimitOverride limit_override = 5;
+    TierChange tier_change = 6;
+    FreezeLift freeze_lift = 7;
+    EddClear edd_clear = 8;
+    ContactChange contact_change = 9;
+  }
+  // Why, as a code.
+  string reason_code = 10;
+  // `user:<id>` of the maker, and when.
+  string requested_by = 11;
+  google.protobuf.Timestamp requested_at = 12;
+  // After this the request can no longer be approved.
+  google.protobuf.Timestamp expires_at = 13;
+  // `user:<id>` of the checker who approved or rejected it, and when.
+  string decided_by = 14;
+  google.protobuf.Timestamp decided_at = 15;
+  // For REJECTED: the checker's reason code.
+  string decision_reason = 16;
+  // For a freeze lift: the confirmed screening case it lifts.
+  string screening_case_id = 17;
+  // For a pending freeze lift: true once the ledger's request to unfreeze the
+  // account is recorded and waits for the approver. False while it is not
+  // yet made (the maker repeats the request) or when no account is frozen.
+  bool ledger_change_requested = 18;
+}
+
+// ---------------------------------------------------------------------------
+// Requests and responses
+// ---------------------------------------------------------------------------
+
+message CreateCustomerRequest {
+  // The caller's key for this request: 1 to 128 of A-Z a-z 0-9 _ . : -
+  string idempotency_key = 1;
+  // As on the Emirates ID, 1 to 200 characters.
+  string full_name = 2;
+  google.type.Date date_of_birth = 3;
+  // ISO 3166-1 alpha-2 code.
+  string nationality = 4;
+  // E.164, for example "+971501234567".
+  string mobile = 5;
+  string email = 6;
+  // 784YYYYNNNNNNNC, or 784-YYYY-NNNNNNN-C with hyphens or spaces.
+  string emirates_id = 7;
+}
+
+message CreateCustomerResponse {
+  Customer customer = 1;
+  // True if this is the customer an earlier request with the same key
+  // created. Nothing was written this time.
+  bool replayed = 2;
+}
+
+message GetCustomerRequest {
+  string customer_id = 1;
+}
+
+message GetCustomerResponse {
+  Customer customer = 1;
+}
+
+message RevealCustomerPiiRequest {
+  string customer_id = 1;
+  RevealPurpose purpose = 2;
+  // The case or ticket this read is for, 1 to 64 of A-Z a-z 0-9 _ . : -
+  // Recorded in the audit log.
+  string case_ref = 3;
+}
+
+message RevealCustomerPiiResponse {
+  CustomerPii pii = 1;
+  // How many more reveals this person may make today.
+  int32 reveals_remaining_today = 2;
+}
+
+message SubmitKycRequest {
+  // The caller's key for this request.
+  string idempotency_key = 1;
+  string customer_id = 2;
+  KycMethod method = 3;
+  // Expiry date of the identity document presented.
+  google.type.Date document_expires_on = 4;
+}
+
+message SubmitKycResponse {
+  KycRecord record = 1;
+  // True if an earlier request with the same key created this record.
+  bool replayed = 2;
+  // The customer's ledger accounts, once KYC is VERIFIED and the account is
+  // open.
+  repeated CustomerAccount accounts = 3;
+}
+
+message GetKycStatusRequest {
+  string customer_id = 1;
+}
+
+message GetKycStatusResponse {
+  // The latest record's state, or KYC_STATE_NOT_SUBMITTED.
+  KycState state = 1;
+  // The latest record. Unset if none.
+  KycRecord latest = 2;
+  CustomerStatus customer_status = 3;
+  // The customer's ledger accounts. Empty until KYC is verified.
+  repeated CustomerAccount accounts = 4;
+}
+
+message GetCustomerLimitsRequest {
+  string customer_id = 1;
+}
+
+message GetCustomerLimitsResponse {
+  string tier = 1;
+  repeated Limit limits = 2;
+}
+
+// ResolveCustomerActorRequest is empty: the actor to resolve is the call's
+// own `x-mizan-actor`, so no caller can ask about someone else's subject.
+message ResolveCustomerActorRequest {}
+
+message ResolveCustomerActorResponse {
+  // The customer bound to the actor's subject.
+  string customer_id = 1;
+}
+
+message ListScreeningCasesRequest {
+  // Only cases in this state. Unspecified lists every case that is not
+  // DISMISSED.
+  ScreeningCaseState state = 1;
+  // Only this customer's cases, including dismissed ones.
+  string customer_id = 2;
+  // 1 to 100; default 50.
+  int32 page_size = 3;
+}
+
+message ListScreeningCasesResponse {
+  repeated ScreeningCase cases = 1;
+}
+
+message ResolveScreeningMatchRequest {
+  string case_id = 1;
+  ScreeningDecision decision = 2;
+}
+
+message ResolveScreeningMatchResponse {
+  ScreeningCase screening_case = 1;
+}
+
+message ApproveScreeningDismissalRequest {
+  string case_id = 1;
+}
+
+message ApproveScreeningDismissalResponse {
+  ScreeningCase screening_case = 1;
+}
+
+message RequestCustomerChangeRequest {
+  // The caller's key for this request.
+  string idempotency_key = 1;
+  string customer_id = 2;
+  // The change; exactly one.
+  oneof change {
+    LimitOverride limit_override = 3;
+    TierChange tier_change = 4;
+    FreezeLift freeze_lift = 5;
+    EddClear edd_clear = 6;
+    ContactChange contact_change = 7;
+  }
+  // Why, as a code: 1 to 64 of a-z 0-9 _ starting with a letter. Never free
+  // text.
+  string reason_code = 8;
+}
+
+message RequestCustomerChangeResponse {
+  CustomerChange change = 1;
+  // True if an earlier request with the same key made this change request.
+  bool replayed = 2;
+}
+
+message ApproveCustomerChangeRequest {
+  string change_id = 1;
+}
+
+message ApproveCustomerChangeResponse {
+  CustomerChange change = 1;
+}
+
+message RejectCustomerChangeRequest {
+  string change_id = 1;
+  // Why, as a code, like RequestCustomerChangeRequest.reason_code.
+  string reason_code = 2;
+}
+
+message RejectCustomerChangeResponse {
+  CustomerChange change = 1;
+}
+
+message ListCustomerChangesRequest {
+  // Only this customer's requests, in every state unless state is set.
+  string customer_id = 1;
+  // Only requests in this state. Unspecified, with no customer, lists the
+  // pending ones.
+  ChangeState state = 2;
+  // 1 to 100; default 50.
+  int32 page_size = 3;
+}
+
+message ListCustomerChangesResponse {
+  repeated CustomerChange changes = 1;
+}
+
+message GetPaymentOriginatorRequest {
+  string customer_id = 1;
+  // The debtor account: the ledger's account id. Must be this customer's.
+  string ledger_account_id = 2;
+  // The payment the originator is for. Recorded in the audit row.
+  string payment_id = 3;
+}
+
+message GetPaymentOriginatorResponse {
+  // The name for the payment message (pacs.008 Dbtr/Nm, Max140Text): the
+  // full name as on the Emirates ID when it is 140 characters or fewer,
+  // otherwise shortened by the fixed rule in docs/design/customers.md,
+  // "Payment originator" (issue #168). At most 140 characters (Unicode code
+  // points), never empty. The stored name is not changed.
+  string full_name = 1;
+  // The debtor account's IBAN in electronic form (no spaces).
+  string iban = 2;
+  // The customer identification number: the customer id without hyphens
+  // (32 characters, fits the ISO 20022 Max35Text identification). Sent as
+  // Dbtr/Id/PrvtId/Othr with scheme CUST, issued by Mizan.
+  string customer_reference = 3;
+}

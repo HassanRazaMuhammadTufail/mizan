@@ -1,0 +1,105 @@
+version: "2"
+sql:
+  - engine: postgresql
+    # The goose migration is the source of truth; sqlc reads only its Up section.
+    schema: migrations/ledger/00001_ledger_schema_v2.sql
+    queries: internal/ledger/store/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/ledger/store/sqlcgen
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.UUID
+          - db_type: date
+            go_type: time.Time
+          - db_type: date
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.Date
+  - engine: postgresql
+    # The customers migration is the source of truth, as for the ledger.
+    schema:
+      - migrations/customers/00001_customers_schema.sql
+      - migrations/customers/00002_account_numbers.sql
+      - migrations/customers/00003_screening.sql
+      - migrations/customers/00004_change_requests.sql
+      - migrations/customers/00005_identity_and_pii.sql
+    queries: internal/customers/store/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/customers/store/sqlcgen
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.UUID
+          - db_type: date
+            go_type: time.Time
+          - db_type: date
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.Date
+  - engine: postgresql
+    # The payments migrations are the source of truth, as for the ledger;
+    # sqlc reads every file's Up section in order.
+    schema: migrations/payments
+    queries: internal/payments/store/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/payments/store/sqlcgen
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.UUID
+          - db_type: date
+            go_type: time.Time
+          - db_type: date
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.Date
+  - engine: postgresql
+    # The aml migrations are the source of truth, as for the ledger.
+    schema: migrations/aml
+    queries: internal/aml/store/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/aml/store/sqlcgen
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.Timestamptz
+  - engine: postgresql
+    # The cards migrations are the source of truth, as for the ledger.
+    schema: migrations/cards
+    queries: internal/cards/store/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/cards/store/sqlcgen
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: uuid
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.UUID

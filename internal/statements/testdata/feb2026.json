@@ -1,0 +1,93 @@
+{
+  "schema_version": "mizan.statement/1",
+  "account": {
+    "id": "6f1d2c3e-0000-4000-8000-00000000a001",
+    "currency": "AED",
+    "exponent": 2,
+    "normal_side": "credit",
+    "iban_masked": "AE07****3456",
+    "holder": "Test Customer"
+  },
+  "period": {
+    "month": "2026-02",
+    "from": "2026-02-01",
+    "to": "2026-02-28",
+    "timezone": "Asia/Dubai",
+    "basis": "business_date"
+  },
+  "opening_balance_minor": 97500,
+  "entries": [
+    {
+      "seq": 1,
+      "business_date": "2026-02-01",
+      "posted_at": "2026-02-01T00:00:00+04:00",
+      "transaction_id": "6c1b9064-c25d-552c-b81e-ae9b357a2b39",
+      "kind": "posted",
+      "code": "payment_in",
+      "description": "Transfer from Sara",
+      "external_ref": "E2E-0002",
+      "debit_minor": 0,
+      "credit_minor": 50000,
+      "running_balance_minor": 147500
+    },
+    {
+      "seq": 2,
+      "business_date": "2026-02-03",
+      "posted_at": "2026-02-03T14:15:00+04:00",
+      "transaction_id": "650f624f-7d1f-5d6b-ad65-060d416eab98",
+      "kind": "posted",
+      "code": "transfer",
+      "description": "Groceries\nsplit <with> & friends",
+      "debit_minor": 12000,
+      "credit_minor": 0,
+      "running_balance_minor": 135500
+    },
+    {
+      "seq": 3,
+      "business_date": "2026-02-10",
+      "posted_at": "2026-02-10T13:00:00+04:00",
+      "transaction_id": "d0a893d1-67ab-541b-9259-f20d8c2904ea",
+      "kind": "post_pending",
+      "code": "card_auth",
+      "description": "Card capture, Carrefour",
+      "external_ref": "AUTH-77",
+      "debit_minor": 1800,
+      "credit_minor": 0,
+      "running_balance_minor": 133700
+    },
+    {
+      "seq": 4,
+      "business_date": "2026-02-28",
+      "posted_at": "2026-03-01T00:30:00+04:00",
+      "transaction_id": "2e0677fb-e641-53f2-8520-e3ad5b883526",
+      "kind": "posted",
+      "code": "payment_in",
+      "description": "Refund",
+      "external_ref": "E2E-0003",
+      "debit_minor": 0,
+      "credit_minor": 7500,
+      "running_balance_minor": 141200
+    }
+  ],
+  "closing_balance_minor": 141200,
+  "totals": {
+    "debits_minor": 13800,
+    "credits_minor": 57500,
+    "debit_count": 2,
+    "credit_count": 2,
+    "hold_count": 1
+  },
+  "holds": [
+    {
+      "business_date": "2026-02-01",
+      "posted_at": "2026-02-01T09:30:00+04:00",
+      "transaction_id": "82941259-8c5d-5238-aa88-99cf1b5cebfc",
+      "code": "card_auth",
+      "description": "Card authorisation, Carrefour",
+      "external_ref": "AUTH-77",
+      "side": "debit",
+      "amount_minor": 3000
+    }
+  ],
+  "content_hash": "sha256:aae9952839a360868ab763cb93788783f793392f30960389851828e02f3eab6f"
+}

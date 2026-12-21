@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Document xmlns="urn:iso:std:iso:20022:tech:xsd:pacs.008.001.08">
+  <FIToFICstmrCdtTrf>
+    <GrpHdr>
+      <MsgId>MZN20260314000001</MsgId>
+      <CreDtTm>2026-03-14T09:26:53Z</CreDtTm>
+      <NbOfTxs>1</NbOfTxs>
+      <SttlmInf>
+        <SttlmMtd>CLRG</SttlmMtd>
+      </SttlmInf>
+    </GrpHdr>
+    <CdtTrfTxInf>
+      <PmtId>
+        <InstrId>INSTR0000000001</InstrId>
+        <EndToEndId>E2E-INV-2026-0042</EndToEndId>
+        <UETR>7b5a1c2e-3d4f-4a6b-8c7d-9e0f1a2b3c4d</UETR>
+      </PmtId>
+      <IntrBkSttlmAmt Ccy="AED">1250.50</IntrBkSttlmAmt>
+      <ChrgBr>SLEV</ChrgBr>
+      <Dbtr>
+        <Nm>Layla Example</Nm>
+        <Id>
+          <PrvtId>
+            <Othr>
+              <Id>0190a5dcac96774bbccebb02099a8057</Id>
+              <SchmeNm>
+                <Cd>CUST</Cd>
+              </SchmeNm>
+              <Issr>MIZNAEA0XXX</Issr>
+            </Othr>
+          </PrvtId>
+        </Id>
+      </Dbtr>
+      <DbtrAcct>
+        <Id>
+          <IBAN>AE879990000000000000001</IBAN>
+        </Id>
+      </DbtrAcct>
+      <DbtrAgt>
+        <FinInstnId>
+          <BICFI>MIZNAEA0XXX</BICFI>
+        </FinInstnId>
+      </DbtrAgt>
+      <CdtrAgt>
+        <FinInstnId>
+          <BICFI>FKRLAEA0XXX</BICFI>
+        </FinInstnId>
+      </CdtrAgt>
+      <Cdtr>
+        <Nm>Omar Sample Trading LLC</Nm>
+      </Cdtr>
+      <CdtrAcct>
+        <Id>
+          <IBAN>AE859980000000000000002</IBAN>
+        </Id>
+      </CdtrAcct>
+      <RmtInf>
+        <Ustrd>Invoice 2026-0042</Ustrd>
+      </RmtInf>
+    </CdtTrfTxInf>
+  </FIToFICstmrCdtTrf>
+</Document>

@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<report>
+  <rentity_id>1001</rentity_id>
+  <submission_code>E</submission_code>
+  <report_code>SAR</report_code>
+  <entity_reference>MZN-SAR-0102</entity_reference>
+  <submission_date>2026-03-20T09:00:00</submission_date>
+  <currency_code_local>AED</currency_code_local>
+  <reason>Inbound transfers moved out within minutes.</reason>
+  <transaction>
+    <transactionnumber>F1</transactionnumber>
+    <date_transaction>2026-03-05T09:00:00</date_transaction>
+    <transmode_code>O</transmode_code>
+    <amount_local>125000.01</amount_local>
+    <t_from>
+      <funds_code>L</funds_code>
+      <account>
+        <institution_name>Fictional Gulf Bank</institution_name>
+        <account>****0021</account>
+        <currency_code>AED</currency_code>
+        <account_name>Hamda Zuhayr</account_name>
+        <iban>AE38****0021</iban>
+      </account>
+      <country>AE</country>
+    </t_from>
+    <t_to_my_client>
+      <funds_code>L</funds_code>
+      <account>
+        <institution_name>Mizan Bank (fictional)</institution_name>
+        <swift>MIZNAEAA</swift>
+        <account>****0012</account>
+        <currency_code>AED</currency_code>
+        <account_name>Tariq Belmont</account_name>
+        <iban>AE81****0012</iban>
+        <client_number>C-0000000012</client_number>
+      </account>
+      <person>
+        <first_name>Tariq</first_name>
+        <last_name>Belmont</last_name>
+        <nationality1>AE</nationality1>
+      </person>
+      <country>AE</country>
+    </t_to_my_client>
+  </transaction>
+  <transaction>
+    <transactionnumber>F2</transactionnumber>
+    <date_transaction>2026-03-05T09:12:00</date_transaction>
+    <transmode_code>O</transmode_code>
+    <amount_local>124000.00</amount_local>
+    <t_from_my_client>
+      <funds_code>L</funds_code>
+      <account>
+        <institution_name>Mizan Bank (fictional)</institution_name>
+        <swift>MIZNAEAA</swift>
+        <account>****0012</account>
+        <currency_code>AED</currency_code>
+        <account_name>Tariq Belmont</account_name>
+        <iban>AE81****0012</iban>
+        <client_number>C-0000000012</client_number>
+      </account>
+      <person>
+        <first_name>Tariq</first_name>
+        <last_name>Belmont</last_name>
+        <nationality1>AE</nationality1>
+      </person>
+      <country>AE</country>
+    </t_from_my_client>
+    <t_to>
+      <funds_code>L</funds_code>
+      <account>
+        <institution_name>Fictional Gulf Bank</institution_name>
+        <account>****0022</account>
+        <currency_code>AED</currency_code>
+        <account_name>Yusra Kenzi</account_name>
+        <iban>AE11****0022</iban>
+      </account>
+      <country>AE</country>
+    </t_to>
+  </transaction>
+  <report_indicators>
+    <indicator>RAPID_IN_OUT</indicator>
+  </report_indicators>
+</report>

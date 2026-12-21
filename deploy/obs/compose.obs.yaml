@@ -1,0 +1,43 @@
+# Tracing for the demo stack (docs/design/tracing.md, "Trying it"). Layer it on
+# the base file and name the profile; nothing here changes the default stack:
+#
+#   docker compose -f compose.yaml -f deploy/obs/compose.obs.yaml \
+#     --profile core --profile obs up -d
+#
+# The trace viewer (Jaeger, one container, traces kept in memory) is on
+# http://127.0.0.1:16686 only. Its OTLP/gRPC port 4317 is not published: the
+# services reach it on the compose network, in plaintext
+# (TRACING_INSECURE_FOR_TESTS), which is acceptable for this local demo only.
+# A real collector is reached over mutual TLS, the default (ADR-007).
+#
+# Only services that are wired for tracing get TRACING_ENDPOINT.
+services:
+  jaeger:
+    profiles: [obs]
+    image: jaegertracing/jaeger:2.11.0@sha256:b585df1b6299bbbd16bf7c679da30389349736e4b6bc8f4f500142a75bf26ca8
+    # Listen on the container's network interface, not only its loopback.
+    command: ["--set=receivers.otlp.protocols.grpc.endpoint=0.0.0.0:4317"]
+    restart: on-failure:5
+    mem_limit: 512m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    ports:
+      - "127.0.0.1:${JAEGER_UI_PORT:-16686}:16686"
+
+  ledger:
+    environment: &tracing
+      TRACING_ENDPOINT: jaeger:4317
+      TRACING_INSECURE_FOR_TESTS: "true"
+  cardnet:
+    environment: *tracing
+  statements:
+    environment: *tracing
+  product:
+    environment: *tracing
+  eod:
+    environment: *tracing
+  customers:
+    environment: *tracing
+  payments:
+    environment: *tracing

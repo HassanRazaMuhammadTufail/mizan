@@ -1,0 +1,81 @@
+// Payment event payloads, version 1: what the payments service publishes on
+// payments.events.v1 inside a mizan.events.v1.Envelope (envelope.proto), and
+// what the AML service consumes (docs/design/aml.md).
+//
+// Defined here, ahead of the producer (P4.3), so the AML consumer (P5.1) has
+// a contract to read. The payments service owns the meaning of each field;
+// changes follow the envelope's schema_version rule.
+//
+// Like every event, these carry ids and amounts only, never personal data
+// (ADR-007): no names, no IBANs, no remittance text. An account at another
+// bank is named by an opaque reference, not by its IBAN.
+syntax = "proto3";
+
+package mizan.events.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1;eventsv1";
+
+// PaymentSettled says money moved: a payment reached its settled state.
+// Published once per payment, in the transaction that settles it.
+//
+// Envelope: event_type "payment.settled", aggregate_type "payment",
+// aggregate_id the payment id, producer "payments", schema_version 1,
+// payload type URL "type.googleapis.com/mizan.events.v1.PaymentSettled".
+message PaymentSettled {
+  // The payment, also the envelope's aggregate_id.
+  string payment_id = 1;
+
+  // How the money moved.
+  PaymentChannel channel = 2;
+
+  // Amount in minor units (fils for AED); always positive.
+  int64 amount_minor = 3;
+
+  // ISO 4217 code, for example "AED".
+  string currency = 4;
+
+  // When the money moved (the ledger posting's time).
+  google.protobuf.Timestamp settled_at = 5;
+
+  // The paying side and the receiving side. A side at Mizan names the
+  // customer and the account; a side at another bank names only an
+  // external_ref.
+  PaymentParty debtor = 6;
+  PaymentParty creditor = 7;
+
+  // The debtor's saved beneficiary, for a payment to a payee; empty
+  // otherwise.
+  string payee_id = 8;
+
+  // When that payee was created. Unset when there is no payee.
+  google.protobuf.Timestamp payee_created_at = 9;
+}
+
+// PaymentParty is one side of a payment.
+message PaymentParty {
+  // The Mizan customer, when this side is a Mizan account. AML evaluates
+  // every side that names a customer.
+  string customer_id = 1;
+
+  // The Mizan account (ledger account id), when this side is a Mizan
+  // account.
+  string account_id = 2;
+
+  // An account at another bank: a stable, opaque reference to it (a keyed
+  // hash of the IBAN, computed by payments), never the IBAN itself. Equal
+  // references mean the same account. Empty for a Mizan account.
+  string external_ref = 3;
+}
+
+// PaymentChannel is how a payment moved.
+enum PaymentChannel {
+  PAYMENT_CHANNEL_UNSPECIFIED = 0;
+  // An account-to-account transfer, inside Mizan or over the rail.
+  PAYMENT_CHANNEL_TRANSFER = 1;
+  // A salary credit through the UAE Wage Protection System.
+  PAYMENT_CHANNEL_PAYROLL = 2;
+  // A card settlement (phase 7).
+  PAYMENT_CHANNEL_CARD = 3;
+}

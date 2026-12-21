@@ -1,0 +1,8 @@
+# README: SYNTHETIC TEST DATA. Every name, alias, date, id and country here is
+# invented. None refers to a real PEP, sanctioned person or any real
+# individual; any resemblance is coincidence. Do not replace with real data.
+id,name,aliases,date_of_birth,nationality
+3001,Salim Ardovane Quiretti,S. Quiretti,1962-04-18,Kestria
+3002,Layla Demerhan,,1985-12-01,Norvania
+3003,Tariq Osmenti Valk,Tarek Valk;T. Osmenti,1970,Valdoran
+3004,Noor Alvendi,,,Kestria

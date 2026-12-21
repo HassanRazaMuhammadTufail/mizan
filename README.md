@@ -36,10 +36,11 @@ Mizan is an attempt at those problems rather than at feature count.
 - **Claims are tested.** The proof harness ([ADR-008](docs/adr/008-proof-harness.md))
   checks invariants from outside the system and must fail when a safeguard is removed.
 
-## Architecture (planned)
+## Architecture
 
-Five Go services, one simulator binary (a UAE payment rail and a card network), and a
-TypeScript operations console. Only the ledger schema exists so far; see [Status](#status).
+Five Go services, two simulators (a UAE payment rail and a card network), and a
+TypeScript operations console. This is the target design. What runs today, and what
+is still in review or planned, is in [Status](#status).
 
 ```
                        clients
@@ -72,30 +73,82 @@ per service), keeps an append-only audit log, and talks to the others over gRPC 
 mutual TLS or over Kafka events. Mizan models one Islamic digital bank: savings are a
 Wakala deposit with an expected profit rate, and financing is Murabaha.
 
-A **proof harness** runs concurrent transfers, retries, and crashes against the
-whole stack, then checks the invariants from its own record of what it sent: every
-transaction sums to zero, every balance matches its entries, nothing is posted twice,
-every event is delivered ([ADR-008](docs/adr/008-proof-harness.md)).
+A **proof harness** runs concurrent transfers, retries, and crashes, then checks the
+invariants from its own record of what it sent: every transaction sums to zero, every
+balance matches its entries, nothing is posted twice, every committed event is
+delivered ([ADR-008](docs/adr/008-proof-harness.md)). It runs the ledger and, for the
+gate scenarios, the other services in process, not the compose stack.
 
 ## Status
 
-**Before code**
+Checked against `develop` at `a142070` on 2026-12-22. Status words:
+**Built** (merged to `develop`, with tests), **In review** (open pull request),
+**Partial** (the row says what is missing), **Planned** (no code yet).
+
+`make prove` on `4f8592f`: `VERDICT: PASS`. The ledger run passes I1 to I6, both
+negative controls are caught, and the 15 gate scenarios for phases 2 to 8 pass,
+each with its own negative control. The scenarios start the services in process;
+they are not the compose stack. `make up` runs every service in compose and
+`make smoke` drives all of them (see [Running it](#running-it)).
+
+**Phase 1: built and verified**, gate review pending (each row links to where it is, and how it was checked)
 
 | Item | State |
 |---|---|
-| Decision records (8) | **written**; ADR-006 accepted, the others proposed and under review |
-| Ledger schema v2, from 24 written requirements | **written and tested in Postgres 17**: 94 rule checks, a negative control, a 20,000-request concurrency test ([design](docs/design/ledger-schema.md)); waiting for approval |
-| Threat model and security baseline | **written** ([ADR-007](docs/adr/007-security-baseline.md)), design |
-| Proof harness design | **written** ([ADR-008](docs/adr/008-proof-harness.md)), nothing built |
-| Repo foundations: one Go module, CI (golangci-lint with gosec, race-detector tests, govulncheck, gitleaks, the schema tests), actions and images pinned by digest, compose with Postgres, a log masker | **built**; contract and migration folders set up, empty until phase 1 |
+| Ledger schema v2, from 24 written requirements | **Built** as the first migration ([`migrations/ledger`](migrations/ledger)), applied as the owner role, never a superuser; CI runs the rule checks, a 20,000-request concurrency test and up-down-up ([design](docs/design/ledger-schema.md)) |
+| Ledger gRPC service | **Built** ([`internal/ledger/service`](internal/ledger/service), [contract](proto/mizan/ledger/v1/ledger.proto), [design](docs/design/ledger-api.md)): accounts, postings, holds (create, settle in full or part, void), reversals, account changes with approval, business day by date; replays return the first answer; every ledger rule maps to a gRPC status and reason, tested rule by rule |
+| Ledger workers | **Built**: hold expiry, hot-account balance deltas, business-day close at a Dubai cut-off with seals signed through OpenBao transit; safe to run twice; metrics at `/debug/vars` |
+| Service identity and authorisation | **Built**: mTLS (TLS 1.3) between services, identity from the verified client certificate, a per-call allow-list that denies by default, and the database's own per-service transaction-code check behind it. A 600-cell matrix test covers payments, customers and the ledger ([`internal/mtlsmatrix`](internal/mtlsmatrix)) |
+| Postgres and secrets | **Built**: TLS-only Postgres with `verify-full`; separate owner, app, reader and auditor roles; secrets in files created locally, never in the repo or in env |
+| Container image | **Built**: distroless, non-root, no shell; Trivy scan and a CycloneDX SBOM in CI |
+| Proof harness | **Built** ([`internal/prove`](internal/prove), [ADR-008](docs/adr/008-proof-harness.md), [gate scenarios](docs/design/proof-harness.md)): `make prove` drives concurrent load with retries, duplicate races, client aborts, hold expiry races and worker kills, then checks invariants I1 to I6 against its own record of what it sent. It cuts connections after the commit (client to ledger, and ledger to Postgres) and SIGKILLs a separate ledger process mid-transfer. Two deliberately broken runs must fail, and do. It then runs the gate scenarios listed above. Runs in CI on every pull request |
+| Phase 1 demo | **Built**: `make up && make demo` opens accounts, transfers, holds and captures over mTLS and shows two refusals ([runbook](docs/runbooks/ledger.md)) |
 
-**Phases**, each finished and shown working before the next. Everything below is planned.
+**Known gaps in phase 1:** OpenBao runs in dev mode, so keys live in memory and a
+restart loses them. The `prove` CI job runs on every pull request but is not a
+required check: `develop` has no branch protection.
+
+**Phases 2 to 9: built since phase 1, and what is still open.** No phase has passed
+its gate yet. Phase 1's gate is P1.13 (issue #15): this README, then `develop`
+merged into `main` (the earlier pull request for that, #107, was closed unmerged).
+The gate documents for phases 2 to 8 are in [docs/gates](docs/gates/README.md);
+each one says **NOT PASSED** and lists what stands in the way.
+
+| Phase | Item | State |
+|---|---|---|
+| 2 | Customers service: KYC states and tiers, limits, IBANs, Emirates ID numbers envelope-encrypted with a blind index, sanctions and PEP screening (synthetic lists), re-screening on a list change, maker-checker for staff changes | **Built** ([`internal/customers`](internal/customers), [design](docs/design/customers.md)); runs in `make up`. Gate scenarios `p2-onboarding`, `p2-screening`, `p2-maker-checker` pass |
+| 2 | A customer acts only on their own record; customers maps the login subject to the customer id; onboarding requires a customer actor | **Built** (#160, #171); gate scenario `p2-customer-isolation` passes |
+| 2 | PII protection: masked reads, no personal data in logs, every full read audited and capped per person per day; customer events carry ids only | **Built** (#160, #167) |
+| 3 | Payments service: internal transfers, the outbound saga to the rail (hold, send, settle or void; an unknown outcome keeps the hold), returns, payees | **Built** ([`internal/payments`](internal/payments), [design](docs/design/payments.md)); runs in `make up`. Gate scenarios `p3-3`, `p3-6`, `p3-7`, `p3-8` pass |
+| 3 | Inbound payments | **Partial**: payments records an inbound pacs.008 but does not credit it, because customers has no IBAN lookup yet; `make smoke` and `make demo-full` fund accounts with a direct ledger posting instead, and say so |
+| 3 | Fraud rules: new-payee cap, velocity, step-up; decided before any hold, fail closed | **Partial** (#147, #173): the rules are built and wired into payments. Step-up has no real second factor; it is a mock that is off by default ([design](docs/design/fraud-rules.md)) |
+| 3 | Outbound pacs.008 names the customer as debtor (FATF R.16); names over 140 characters are truncated in the message only | **Built** (#162, #178) |
+| 3 | Rail simulator (ISO 20022) and ISO 20022 messages | **Built** ([`cmd/rail`](cmd/rail), [`internal/iso20022`](internal/iso20022)); the rail runs in `make up`. The golden files validate against the official XSDs locally (#180), but the XSDs are not in the repo, so in CI the test skips (#92) |
+| 3 | Reconciliation against the rail's camt.053, payments and the ledger | **Built** ([`internal/recon`](internal/recon), [design](docs/design/reconciliation.md); #142, #166, #177); end of day reconciles the closed day in compose (#189) |
+| 4 | Kafka: KRaft, TLS 1.3 with client certificates, per-service topic permissions | **Built**; runs in `make up`, checked by `make kafka-check`, which CI does not run ([runbook](docs/runbooks/kafka.md)) |
+| 4 | Outbox publisher and inbox consumer (one leader, order per aggregate, dedupe, dead letters, broker outage) | **Built** as packages ([`internal/platform/outbox`](internal/platform/outbox), [`internal/platform/inbox`](internal/platform/inbox)); gate scenario `p4-6-publisher-kill` passes with a test aggregate |
+| 4 | Every service publishes through its outbox | **Partial**: publishers are wired into the ledger, cards, product, customers and payments binaries (#161, #167, #182), but compose turns none of them on. `make smoke` publishes `payment.settled` itself, as the payments certificate. Nothing consumes `cards.events.v1` |
+| 4 | Tracing across services | **Partial**: wired into the ledger, customers, payments, cards, product, AML, eod, statements and cardnet (#149, #170, #172, #176, #179); not into the staff API, recon or the rail. `make up` has no trace viewer; an opt-in Jaeger overlay is in [`deploy/obs`](deploy/obs) (#40) |
+| 5 | AML service: rules on payment events, one alert per pattern, alert store, synthetic labelled data, rule evaluation | **Built** ([`internal/aml`](internal/aml), [`cmd/amleval`](cmd/amleval), [design](docs/design/aml.md)); runs in `make up`. Gate scenario `p5-aml-typologies` passes. No rule precision and recall table yet |
+| 5 | STR workflow and goAML-style export: draft, second-person approval, audited | **Built** (#127, #145); gate scenario `p5-str-four-eyes` passes. Not checked against the UAE FIU schema |
+| 5 | AI triage agent (DeepSeek) and its evaluation and prompt-injection suite | **Built** ([`cmd/amltriage`](cmd/amltriage), [`cmd/triageeval`](cmd/triageeval), [design](docs/design/aml-triage.md); #156, #163). One capped live run of 10 model calls (#190): it shows the live path works, not the model's accuracy. Data-residency sign-off recorded in the design. The worker is not in compose |
+| 6 | Kong (client auth, rate limits, validation) and Keycloak for staff | **Built**; runs in `make up`, checked by `make edge-check` (72 checks), which CI does not run ([runbook](docs/runbooks/edge.md)). The staff API puts the error reason in `grpc-message`, so Kong needs no Lua for it (#191). Customers and payments trust the identity headers Kong sets rather than verifying the customer token themselves |
+| 6 | Staff API: re-verifies the staff token, a per-RPC role table, audited; Kong's staff traffic goes through it | **Built** ([`internal/staffapi`](internal/staffapi); #137, #174, #175); runs in `make up`. Gate scenario `p6-staff-roles` passes |
+| 6 | Operations console: login, maker-checker, AML alert and STR screens, the triage agent's draft in the case view | **Built** ([`console`](console); #148, #151, #188); runs in `make up`. Browser tests run in CI against a mock server; `make console-e2e` runs the main path against the real stack, but not in CI (#185) |
+| 7 | Cards: ISO 8583-style messages, card network simulator, token vault, authorisations as ledger holds, captures, reversals, refunds, chargebacks | **Built** ([`internal/cards`](internal/cards), [`cmd/cardnet`](cmd/cardnet), [PCI scope note](docs/design/pci-scope.md)); the cards service and cardnet run in `make up`. Gate scenarios `p7-5-card-journey` and `p7-5-no-pan` pass. No card issuance API yet. No PCI DSS claim is made |
+| 8 | End-of-day orchestrator and monthly statements | **Partial**: built (#112, #125, #158) and runs as a job (`make eod-run`), reconciling the closed day (#189). Its close and product steps exist but are off in compose: the ledger closes the day itself at its cut-off, and the product step reports NOT BUILT. Gate scenario `p8-4-eod-crash-rerun` passes with both turned on |
+| 8 | Reconciliation breaks to suspense, by maker-checker | **Built** (#146; `cmd/recon suspense`) |
+| 9 | Product engine: Wakala savings with daily profit accrual, Murabaha financing, day-count and rounding rules | **Built** (#99, #111, #131) as a one-shot job (`make product-run`); end of day does not run it in compose. `make demo-full` (#184) walks the whole platform; the phase 9 gate has not been reviewed |
+
+**Phases**, each to be finished and shown working before the next. In practice
+work on phases 2 to 9 started before phase 1's gate closed; the tables above say
+where each part stands.
 
 | Phase | Scope |
 |---|---|
 | 1. Ledger | gRPC service on the v2 schema; hot accounts; audit log; seal signing; separate database roles; TLS to Postgres; secrets out of the repo; CI security checks; proof harness v1 |
 | 2. Customers | KYC status, tiers and limits; sanctions and PEP screening; IBAN validation; Emirates ID numbers envelope-encrypted; personal data only here, masked in logs and events |
-| 3. Payments and rail | Saga to the rail over ISO 20022 (pacs.008, pacs.002, pacs.004 returns); payees; KYC, limit and payee screening checks; fraud rules (new-payee cap, velocity, step-up); mTLS and per-call authorisation; daily reconciliation against camt.053 |
+| 3. Payments and rail | Saga to the rail over ISO 20022 (pacs.008, pacs.002, pacs.004 returns); payees; KYC, limit and payee screening checks; fraud rules (new-payee cap, velocity, step-up); mTLS from payments to customers and the ledger; daily reconciliation against camt.053 |
 | 4. Outbox and Kafka | Every service publishes through its outbox; one publisher at a time; TLS and per-service topic permissions; traces across services |
 | 5. AML and the AI agent | Rules on the event stream, one alert per pattern; agent drafts STR/SAR reports for the compliance officer, in a goAML-style format; read-only, measured on a labelled set, tested against prompt injection; synthetic data only |
 | 6. Console and Kong | Alerts, report approval, maker-checker approvals; Kong client auth, rate limits, validation, no internal errors leaked |
@@ -103,16 +156,16 @@ every event is delivered ([ADR-008](docs/adr/008-proof-harness.md)).
 | 8. End of day | Business date close, expired holds, monthly customer statements, reconciliation breaks to suspense |
 | 9. Product engine | Wakala savings with daily profit accrual; Murabaha financing; written day-count and rounding rules |
 
-**Later:** goAML freeze and partial-match reports (FFR, PNMR); re-screening customers
-when sanctions lists change; device binding and account-takeover controls; SLOs; a local
-backup-and-restore drill; hot customer accounts (e.g. a large merchant); open finance;
-ClickHouse reporting; Terraform validated in CI (design only, not applied).
+**Later:** goAML freeze and partial-match reports (FFR, PNMR); device binding and
+account-takeover controls; SLOs; a local backup-and-restore drill; hot customer
+accounts (e.g. a large merchant); open finance; ClickHouse reporting; Terraform
+validated in CI (design only, not applied).
 
 ## Decision records
 
 Design reasoning lives in [`docs/adr/`](docs/adr/). These are the point of the
 repository as much as the code is. Eight are written. ADR-006 is **accepted**; the
-others are **proposed** and under review before code is built against them.
+others are still marked **proposed**, although code has since been built against them.
 
 - [ADR-001 — Double-entry ledger with immutable entries](docs/adr/001-double-entry-ledger.md)
 - [ADR-002 — Idempotency for money movement](docs/adr/002-idempotency.md)
@@ -134,32 +187,85 @@ behaviour such as interest and fees configured as code — and integrates nothin
 
 ## Running it
 
-No service runs yet. You need Go 1.27.5 or later and Docker.
+You need Docker, and Go 1.27.5 or later for the Go targets.
+
+```bash
+make up
+make smoke
+make down V=1
+```
+
+`make up` creates local secrets and certificates (git-ignored), then starts the
+whole platform, all over mutual TLS and bound to localhost: Postgres (one
+database per service), OpenBao, the ledger, customers, payments, the cards
+service, the rail and card network simulators, Kafka, the AML service, Kong,
+Keycloak, the staff API and the console (about 1.3 GB of memory), and builds
+the one-shot jobs. The smoke then drives it end to end in about half a
+minute: customers through KYC, internal transfers and an outbound payment
+settled by the rail, a card authorised and captured through the card
+network, payment events over Kafka raising an AML structuring alert, the
+ledger balances, then end of day, reconciliation and a statement as
+one-shot jobs for the business day it paid in. `make up-core` starts only
+the core. The runbook is [`docs/runbooks/services.md`](docs/runbooks/services.md).
+
+```bash
+make up
+make demo-full
+```
+
+A narrated walk through the same platform for a reviewer, in about a
+minute: onboarding with sanctions screening (and an applicant who matches
+the synthetic list), a maker-checker limit change by two members of staff
+signed in through Keycloak and Kong, an internal transfer and an outbound
+payment settled by the rail simulator with balances before and after, a
+card authorised and captured, a structuring pattern raising an AML alert
+that an analyst reads through the staff API, end of day and reconciliation
+against the rail's statement, and a customer token refused another
+customer's data at the edge. Each step prints the calls it made and the
+system's real answers. Where something is not built or not turned on in
+compose (payments crediting inbound payments, a card issuance API, payments'
+event publisher; and compose loads no sanctions list into payments, so the
+payee is written to its store) the demo does that step directly and its
+output says so.
+
+```bash
+make demo
+```
+
+The ledger on its own: opens accounts, moves money, holds and captures over
+mTLS, and shows two refusals. The [ledger runbook](docs/runbooks/ledger.md)
+covers metrics, the day close and `verify_ledger()`.
+
+```bash
+make prove
+```
+
+The proof harness: load with faults, the invariant report, the negative
+controls, and the gate scenarios.
 
 ```bash
 make check
 ```
 
-Runs what CI runs on the Go code: lint (including gosec), tests with the race
+What CI runs on the Go code: lint (including gosec), tests with the race
 detector, govulncheck and a secret scan of the whole history.
+`make schema-test` and `make concurrency-test` run the ledger schema's rule
+and load tests, each in a throwaway Postgres 17 container. `make help` lists
+every target.
 
-```bash
-make schema-test
-```
+What runs where:
 
-```bash
-make concurrency-test
-```
-
-The ledger schema's rule tests and load test, each in a throwaway Postgres 17
-container.
-
-```bash
-make up
-```
-
-Starts Postgres with one database per service, listening on localhost only.
-`make help` lists every target.
+| | How it runs |
+|---|---|
+| ledger, customers, payments, rail simulator | `make up` (or `make up-core`) |
+| cards service, card network simulator | `make up` (`make cards-up` on a running core) |
+| Kafka, AML service | `make up` (`make kafka-up`); no service's outbox publisher is turned on |
+| Kong, Keycloak, staff API, console | `make up` (`make edge-up`) |
+| statements, product engine, end of day, reconciliation | one-shot jobs: `make statements`, `make product-run`, `make eod-run`, `make recon-run` |
+| edge checks (72) | `make edge-check` against the running stack; not in CI |
+| console main path in Chromium (Keycloak login, customer lookup, maker-checker, an analyst refused) | `make console-e2e`: its own stack (project `mizane2e`), removed afterwards; not in CI |
+| AI triage worker | built ([`cmd/amltriage`](cmd/amltriage)), not in compose; the capped live evaluation is in [`docs/design/aml-triage.md`](docs/design/aml-triage.md) |
+| trace viewer (Jaeger) | opt-in overlay, [`deploy/obs/compose.obs.yaml`](deploy/obs/compose.obs.yaml); not started by `make up` |
 
 ## Licence
 

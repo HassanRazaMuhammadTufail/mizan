@@ -1,0 +1,4 @@
+[
+  {"bic": "MIZNAEA0XXX", "name": "payments", "statement_readers": ["recon"], "callback_url": "https://payments:8443/"},
+  {"bic": "FKRLAEA0XXX", "name": "otherbank"}
+]

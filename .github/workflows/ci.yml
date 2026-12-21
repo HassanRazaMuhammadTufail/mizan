@@ -2,7 +2,7 @@ name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, develop]
   pull_request:
 
 # Read-only token: CI never writes to the repository.
@@ -14,8 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  go:
-    name: lint, test, vulnerabilities
+  # Lint and the vulnerability check run beside the tests, not after them.
+  lint:
+    name: lint, vulnerabilities
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,9 +25,54 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make lint
-      - run: make test
-      - run: make vuln
+      # The pinned tools, built once as binaries (same versions as the
+      # Makefile's `go run`) and cached; rebuilt only when the Makefile or
+      # go.mod changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
+        with:
+          path: ~/.mizan-tools
+          key: tools-${{ runner.os }}-${{ hashFiles('Makefile', 'go.mod') }}
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          for pkg in $(sed -nE 's/^(GOLANGCI|GOVULN|BUF_PKG) *[?:]?= *(go run )?([^ ]+@v[^ ]+).*/\3/p' Makefile); do
+            GOBIN="$HOME/.mizan-tools" go install "$pkg"
+          done
+      # golangci-lint's own analysis cache, refreshed every run.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ github.sha }}
+          restore-keys: golangci-lint-${{ runner.os }}-
+      - run: make lint GOLANGCI="$HOME/.mizan-tools/golangci-lint"
+      - run: make vuln GOVULN="$HOME/.mizan-tools/govulncheck"
+
+  # The tests in three shards, balanced by measured package times
+  # (scripts/test-shard.sh); every package lands in exactly one shard.
+  test-shard:
+    name: test (race detector) ${{ matrix.shard }}/3
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: make test-shard SHARD=${{ matrix.shard }} SHARDS=3
+
+  # One status for all the shards, whatever their number.
+  test:
+    name: test (race detector)
+    needs: test-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.test-shard.result }}" = success
 
   secrets:
     name: secret scan (full history)
@@ -52,9 +98,27 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make proto-lint
+      # The pinned tools, built once as binaries (same versions as the
+      # Makefile's `go run`) and cached; rebuilt only when the Makefile or
+      # go.mod changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
+        with:
+          path: ~/.mizan-tools
+          key: tools-${{ runner.os }}-${{ hashFiles('Makefile', 'go.mod') }}
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          for pkg in $(sed -nE 's/^(GOLANGCI|GOVULN|BUF_PKG) *[?:]?= *(go run )?([^ ]+@v[^ ]+).*/\3/p' Makefile); do
+            GOBIN="$HOME/.mizan-tools" go install "$pkg"
+          done
+      # buf's module cache (googleapis and the like).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/buf
+          key: buf-${{ runner.os }}-${{ hashFiles('buf.yaml', 'buf.lock') }}
+      - run: make proto-lint BUF="$HOME/.mizan-tools/buf"
       - if: github.event_name == 'pull_request'
-        run: make proto-breaking
+        run: make proto-breaking BASE=origin/${{ github.base_ref }} BUF="$HOME/.mizan-tools/buf"
 
   ledger-schema:
     name: ledger schema tests (Postgres 17)
@@ -65,3 +129,57 @@ jobs:
           persist-credentials: false
       - run: make schema-test
       - run: make concurrency-test
+
+  image:
+    name: container image, scan, SBOM
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: make image
+      - run: make image-scan
+      - run: make sbom
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-ledger
+          path: sbom-ledger.cdx.json
+          if-no-files-found: error
+
+  prove:
+    name: proof harness (invariants, scenarios 1-5 and 9, negative controls)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # make prove runs the harness in the pinned Go container on the
+      # runner's network (see the Makefile), so no host Go is needed.
+      - run: make prove PROVE_SEED=20261220
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: prove-report
+          path: bin/prove-report.json
+          if-no-files-found: error
+
+  console:
+    name: console (generated code, typecheck, unit tests, build, browser tests, image)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The runner's own Node runs npm ci and protoc-gen-es; buf is the
+      # Makefile's pinned version.
+      - run: make console-gen-check
+      # Typecheck, unit tests, build and Playwright, all in the pinned
+      # Playwright image (console/test/e2e/run-in-docker.sh).
+      - run: make console-test
+      # The served image builds (its build stage runs the unit tests again).
+      - run: docker build -f deploy/console/Dockerfile -t mizan/console:dev .

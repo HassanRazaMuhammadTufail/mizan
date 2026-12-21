@@ -1,0 +1,229 @@
+// Command smoke drives the whole running platform end to end (`make smoke`
+// after `make up`). It runs in the pinned Go container inside the rail's
+// network namespace, which the card network simulator shares: both
+// simulators' loopback-only control APIs are on 127.0.0.1 there, and the
+// compose network's names resolve. Every call presents the certificate of
+// the service that would make it in production.
+//
+//	smoke run     the money: customers, payments, the rail, cards, AML over
+//	              Kafka, ledger balances, then waits for the ledger to close
+//	              the business day it paid in; writes /state/state.json and
+//	              /state/state.env for the jobs
+//	smoke verify  after make smoke has run eod, recon and statements as
+//	              docker compose jobs: checks their output against the run
+//	smoke demo    the narrated demo's first part (make demo-full, demo.go):
+//	              the same journeys, plus screening, a maker-checker change
+//	              and AML alerts read by staff through Kong and the staff API
+//	smoke demo-finish  after make demo-full has run eod and recon: their
+//	              reports, then a customer token refused another
+//	              customer's data through Kong
+//
+// `smoke run`, step by step (run.go):
+//
+//  1. onboarding -> customers: four customers (Alpha, Beta, Gamma, Delta)
+//     and their KYC; customers opens each one's ledger account.
+//  2. A saved, screened payee for Alpha, written through the payments store
+//     as AddPayee and its screening would (payments has the AddPayee RPC,
+//     but the local stack loads no sanctions list into payments, so it would
+//     answer SCREENING_NOT_CONFIGURED).
+//  3. In one business day D with time left before the ledger closes it
+//     (D is never the last day of a month: eod would then need December's
+//     statements before December is over): the rail's business date is set
+//     to D; payments -> ledger funds Alpha, Gamma and Delta with one
+//     payment_in from the rail settlement account (standing in for inbound
+//     payments, which payments cannot credit yet); api -> payments sends
+//     100.00 AED from Alpha to the payee over the rail and waits for the
+//     rail's pacs.002.
+//  4. api -> payments: internal transfers, 250.00 Alpha -> Beta, and five of
+//     9,000.00 into Beta (three from Gamma, two from Delta): a structuring
+//     pattern (five inbound transfers just under 10,000.00 within a week).
+//  5. Cards: a card for Alpha's account is issued the way the cards service
+//     does it (processing.Engine.Issue: the card vault through OpenBao, then
+//     the card row; there is no issuance API yet), loaded into the card
+//     network, then authorised (75.00, a ledger hold) and captured through
+//     cardnet -> cards -> ledger.
+//  6. AML: the payment.settled events of those payments go to
+//     payments.events.v1 as the "payments" certificate, exactly as the
+//     outbox would publish them (payments has no outbox publisher yet); the
+//     AML service's consumer stores them and its rules raise a structuring
+//     alert on Beta, read back as the staff API would.
+//  7. The ledger's balances: Alpha 575.00, Beta 45,250.00, Gamma 13,000.00,
+//     Delta 12,000.00.
+//  8. The ledger closes D (LEDGER_DAY_CLOSE_EVERY) and signs its seal.
+//
+// Every run uses new customers, keys and a new business day, so it can be
+// repeated. Synthetic data only.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+)
+
+// State is what `smoke run` hands to the jobs and to `smoke verify`.
+type State struct {
+	RunID        string `json:"run_id"`
+	BusinessDate string `json:"business_date"` // D, YYYY-MM-DD
+	// StatementMonth is the last month that is over in Asia/Dubai: the
+	// statements job refuses one that is not.
+	StatementMonth    string            `json:"statement_month"`
+	StatementAccount  string            `json:"statement_account"`
+	Accounts          map[string]string `json:"accounts"` // name -> ledger account id
+	FundingTxn        string            `json:"funding_txn"`
+	FundingMinor      int64             `json:"funding_minor"`
+	OutboundPaymentID string            `json:"outbound_payment_id"`
+	OutboundUETR      string            `json:"outbound_uetr"`
+	OutboundMinor     int64             `json:"outbound_minor"`
+	PaymentIDs        []string          `json:"payment_ids"` // every payment the run made
+	LedgerTxns        []string          `json:"ledger_txns"` // every ledger transaction they made
+	// The demo's customers (name -> login subject, name -> customer id), for
+	// the refusal demo-finish shows.
+	Subjects    map[string]string `json:"subjects,omitempty"`
+	CustomerIDs map[string]string `json:"customer_ids,omitempty"`
+}
+
+const stateDir = "/state"
+
+func main() {
+	cmds := map[string]func(context.Context) error{
+		"run":         run,
+		"verify":      func(context.Context) error { return verify() },
+		"demo":        demo,
+		"demo-finish": demoFinish,
+	}
+	if len(os.Args) != 2 || cmds[os.Args[1]] == nil {
+		fmt.Fprintln(os.Stderr, "usage: smoke run|verify|demo|demo-finish (see make smoke, make demo-full)")
+		os.Exit(2)
+	}
+	demoMode = strings.HasPrefix(os.Args[1], "demo")
+	if err := cmds[os.Args[1]](context.Background()); err != nil {
+		if demoMode {
+			fmt.Fprintln(os.Stderr, "\ndemo: FAILED:", err)
+		} else {
+			fmt.Fprintln(os.Stderr, "\nsmoke: FAILED:", err)
+		}
+		os.Exit(1)
+	}
+	if !demoMode {
+		fmt.Printf("\nsmoke %s: OK\n", os.Args[1])
+	}
+}
+
+// dial opens a mutual-TLS connection to addr presenting the certificate of
+// service as, verifying the server's certificate names server.
+func dial(as, addr, server string) (*grpc.ClientConn, error) {
+	cfg, err := mtls.ClientConfig(certs(as), server)
+	if err != nil {
+		return nil, err
+	}
+	return grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
+}
+
+func certs(as string) mtls.Files {
+	return mtls.Files{Cert: "/certs/" + as + ".crt", Key: "/certs/" + as + ".key", CA: "/certs/ca.crt"}
+}
+
+func actor(ctx context.Context, kv ...string) context.Context {
+	return metadata.AppendToOutgoingContext(ctx, kv...)
+}
+
+// demoMode is set for the demo's subcommands: the same steps then print as
+// indented detail under the demo's narration (demo.go).
+var demoMode bool
+
+// step names the call a step makes: a heading in the smoke, an indented
+// "> " line under the narration in the demo.
+func step(f string, a ...any) {
+	if demoMode {
+		fmt.Printf("    > "+f+"\n", a...)
+		return
+	}
+	fmt.Printf("\n== "+f+"\n", a...)
+}
+
+// outf prints a step's result: as is in the smoke, indented in the demo.
+func outf(f string, a ...any) {
+	s := fmt.Sprintf(f, a...)
+	if !demoMode {
+		fmt.Print(s)
+		return
+	}
+	for _, l := range strings.SplitAfter(s, "\n") {
+		if l != "" {
+			fmt.Print("      " + l)
+		}
+	}
+}
+
+func aed(minor int64) string {
+	sign := ""
+	if minor < 0 {
+		sign, minor = "-", -minor
+	}
+	s := fmt.Sprintf("%d", minor/100)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return fmt.Sprintf("%s%s.%02d", sign, s, minor%100)
+}
+
+// poll calls f every interval until it reports done, fails, or timeout
+// passes; then it returns f's last reason as the error.
+func poll(ctx context.Context, timeout, interval time.Duration, f func() (bool, string, error)) error {
+	deadline := time.Now().Add(timeout)
+	for {
+		done, why, err := f()
+		if err != nil {
+			return err
+		}
+		if done {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("after %s: %s", timeout, why)
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(interval):
+		}
+	}
+}
+
+func writeState(st *State) error {
+	b, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err := os.WriteFile(stateDir+"/state.json", append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	env := fmt.Sprintf("SMOKE_DATE=%s\nSMOKE_MONTH=%s\nSMOKE_ACCOUNT=%s\n", st.BusinessDate, st.StatementMonth, st.StatementAccount)
+	return os.WriteFile(stateDir+"/state.env", []byte(env), 0o600)
+}
+
+func readState() (*State, error) {
+	b, err := os.ReadFile(stateDir + "/state.json")
+	if err != nil {
+		return nil, fmt.Errorf("no state from smoke run: %w", err)
+	}
+	var st State
+	if err := json.Unmarshal(b, &st); err != nil {
+		return nil, err
+	}
+	if st.BusinessDate == "" {
+		return nil, errors.New("state.json has no business date")
+	}
+	return &st, nil
+}

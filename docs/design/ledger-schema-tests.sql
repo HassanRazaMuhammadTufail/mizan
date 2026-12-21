@@ -1,6 +1,5 @@
--- Rule tests for ledger schema v2. Run as a superuser on a database where
--- ledger-schema.sql has just been loaded:
---   psql -v ON_ERROR_STOP=1 -f ledger-schema.sql -f ledger-schema-tests.sql
+-- Rule tests for ledger schema v2. Run as a superuser on a ledger database
+-- freshly built by bootstrap and the goose migrations (run-schema-tests.sh).
 -- Every check asserts the exact SQLSTATE and, where there is one, the
 -- constraint name or message. A test that fails for a different reason FAILS.
 -- The last statement raises an error if any check failed.
@@ -374,18 +373,125 @@ SELECT harness.check('R17 actions are in the audit log', $q$
                   AND count(*) FILTER (WHERE action = 'business_day.closed') = 1
                   AND count(*) FILTER (WHERE action = 'account.opened') >= 12, 'audit rows')
   FROM ledger.audit_log $q$);
-SELECT harness.check('R20 publish an event', $q$
-  INSERT INTO ledger.outbox (event_id, topic, aggregate_id, event_type, payload, headers)
-  VALUES ('00000000-0000-4000-8000-000000000001', 'ledger.transactions', harness.v('P'),
-          'transaction.posted', '{"id":"x"}', '{"traceparent":"00-abc-def-01"}') $q$);
+-- R20 since migration 00006: the shared outbox (internal/platform/outbox).
+SELECT harness.check('R20 write an event through outbox_write', $q$
+  SELECT harness.must(ledger.outbox_write('00000000-0000-4000-8000-000000000001', 'ledger.events.v1',
+      'transaction', harness.v('P')::text, 'transaction.posted', 1,
+      'type.googleapis.com/mizan.events.v1.TransactionPosted', '\x0a01'::bytea, '00-abc-def-01') = 1, 'sequence 1') $q$);
+SELECT harness.check('R20 the next event of the aggregate is sequence 2', $q$
+  SELECT harness.must(ledger.outbox_write('00000000-0000-4000-8000-000000000002', 'ledger.events.v1',
+      'transaction', harness.v('P')::text, 'transaction.posted', 1,
+      'type.googleapis.com/mizan.events.v1.TransactionPosted', '\x0a01'::bytea) = 2, 'sequence 2') $q$);
+SELECT harness.check('R20 the app role cannot insert outbox rows directly', $q$
+  INSERT INTO ledger.outbox (event_id, topic, aggregate_type, aggregate_id, sequence, event_type,
+    schema_version, producer, occurred_at, payload_type, payload)
+  VALUES (gen_random_uuid(), 'ledger.events.v1', 'transaction', 'x', 9, 'transaction.posted', 1,
+    'payments', now(), 'x', '\x00') $q$, '42501');
+SELECT harness.check('R20 the app role cannot read the outbox', $q$
+  SELECT count(*) FROM ledger.outbox $q$, '42501');
+RESET ROLE;   -- the guards hold even for the superuser
 SELECT harness.check('R20 delete an unpublished event', $q$
-  DELETE FROM ledger.outbox WHERE event_id = '00000000-0000-4000-8000-000000000001' $q$, 'ML016');
-SELECT harness.check('R20 delete a published event', $q$
+  DELETE FROM ledger.outbox WHERE event_id = '00000000-0000-4000-8000-000000000001' $q$, 'MO002');
+SET ROLE mizan_ledger_publisher;
+SELECT harness.check('R20 the publisher marks an event published', $q$
   WITH p AS (UPDATE ledger.outbox SET published_at = now()
              WHERE event_id = '00000000-0000-4000-8000-000000000001' RETURNING 1)
-  SELECT count(*) FROM p $q$);
-SELECT harness.check('R20 reap it', $q$
+  SELECT harness.must(count(*) = 1, 'one row marked') FROM p $q$);
+SELECT harness.check('R20 a published event cannot change', $q$
+  UPDATE ledger.outbox SET published_at = now()
+  WHERE event_id = '00000000-0000-4000-8000-000000000001' $q$, 'MO001');
+RESET ROLE;
+SELECT harness.check('R20 delete a published event (reaping)', $q$
   DELETE FROM ledger.outbox WHERE event_id = '00000000-0000-4000-8000-000000000001' $q$);
+SET ROLE mizan_ledger_app;
+
+-- ---------------------------------------------------------------------------
+-- 00003: closing a named day (R15), cancelling and expiring account-change
+-- requests (R13, R14)
+-- ---------------------------------------------------------------------------
+SELECT harness.as_identity('eod', 'system:eod');
+SELECT harness.check('R15 close a day after the open one', $q$
+  SELECT ledger.close_business_date((SELECT business_date FROM ledger.business_days WHERE status = 'open') + 1) $q$,
+  'ML018', 'is not open');
+SELECT harness.check('R15 close a day never opened', $q$
+  SELECT ledger.close_business_date('2000-01-01') $q$, 'ML019', 'never opened');
+SELECT harness.check('R15 close without a date', $q$ SELECT ledger.close_business_date(NULL) $q$, 'ML019');
+SELECT harness.check('R15 close a closed day: nothing happens', $q$
+  SELECT harness.must(NOT ledger.close_business_date((SELECT max(business_date) FROM ledger.day_seals))
+                  AND (SELECT count(*) FROM ledger.business_days WHERE status = 'closed') = 1, 'idempotent') $q$);
+SELECT harness.check('R15 close the open day by its date', $q$
+  SELECT harness.must(ledger.close_business_date((SELECT business_date FROM ledger.business_days WHERE status = 'open')),
+                      'closed by this call') $q$);
+SELECT harness.check('R15 it closed that day and opened the next', $q$
+  SELECT harness.must((SELECT count(*) FROM ledger.day_seals) = 2
+                  AND (SELECT count(*) FROM ledger.business_days WHERE status = 'open'
+                       AND business_date = (SELECT max(business_date) FROM ledger.day_seals) + 1) = 1, 'closed one') $q$);
+SELECT harness.as_identity('', 'system:eod');
+SELECT harness.check('R15 close by date without identity', $q$
+  SELECT ledger.close_business_date((SELECT business_date FROM ledger.business_days WHERE status = 'open')) $q$, 'ML017');
+
+SELECT harness.as_identity('customers', 'system:sanctions-screening');
+INSERT INTO ledger.accounts (id, code, type, account_class, currency, customer_id, balance_limit) VALUES
+  (gen_random_uuid(), 'cust:X:AED', 'liability', 'customer', 'AED', gen_random_uuid(), 'debits_within_credits');
+SELECT harness.keep('FRZ_X', ledger.request_account_change(harness.acc('cust:X:AED'), 'frozen', 'sanctions'));
+SELECT harness.as_identity('customers', 'user:analyst1');
+SELECT harness.keep('LIFT_X1', ledger.request_account_change(harness.acc('cust:X:AED'), 'active', 'none'));
+SELECT harness.keep('LIFT_X2', ledger.request_account_change(harness.acc('cust:X:AED'), 'active', 'none'));
+SELECT harness.keep('LIFT_X3', ledger.request_account_change(harness.acc('cust:X:AED'), 'active', 'none'));
+SELECT harness.check('R14 a request expires in seven days by default', $q$
+  SELECT harness.must(expires_at BETWEEN ledger.clock_now() + interval '7 days' - interval '1 minute'
+                                     AND ledger.clock_now() + interval '7 days', 'expires_at')
+  FROM ledger.account_change_requests WHERE id = harness.v('LIFT_X1') $q$);
+SELECT harness.as_identity('payments', 'user:ops1');
+SELECT harness.check('R14 another service cancels a request', $q$
+  SELECT ledger.cancel_account_change(harness.v('LIFT_X1'), 'not mine') $q$, 'ML022', 'may cancel');
+SELECT harness.as_identity('customers', 'system:screening');
+SELECT harness.check('R14 the requesting service cancels', $q$
+  SELECT harness.must(ledger.cancel_account_change(harness.v('LIFT_X1'), 'lift rejected'), 'cancelled') $q$);
+SELECT harness.check('R14 cancelling again writes nothing', $q$
+  SELECT harness.must(NOT ledger.cancel_account_change(harness.v('LIFT_X1'), 'again')
+                  AND (SELECT reason FROM ledger.account_change_cancellations
+                       WHERE request_id = harness.v('LIFT_X1')) = 'lift rejected', 'idempotent') $q$);
+SELECT harness.check('R14 cancel a change that needed no approval', $q$
+  SELECT ledger.cancel_account_change(harness.v('FRZ_X'), 'x') $q$, 'ML015', 'needs no approval');
+SELECT harness.check('R14 cancel without a reason', $q$
+  SELECT ledger.cancel_account_change(harness.v('LIFT_X2'), '') $q$, '23514', 'account_change_cancellations_reason_check');
+SELECT harness.check('R14 the app role inserts a cancellation itself', $q$
+  INSERT INTO ledger.account_change_cancellations (request_id, cancelled_service, cancelled_by, reason)
+  VALUES (harness.v('LIFT_X2'), 'customers', 'user:x', 'x') $q$, '42501');
+SELECT harness.as_identity('customers', 'user:checker1');
+SELECT harness.check('R14 approve a cancelled request', $q$
+  SELECT ledger.approve_account_change(harness.v('LIFT_X1')) $q$, 'ML020', 'cancelled');
+SELECT harness.check('R14 a second person approves a live request', $q$
+  SELECT ledger.approve_account_change(harness.v('LIFT_X3')) $q$);
+SELECT harness.as_identity('customers', 'user:analyst1');
+SELECT harness.check('R14 cancel an approved request', $q$
+  SELECT ledger.cancel_account_change(harness.v('LIFT_X3'), 'too late') $q$, 'ML023', 'already approved');
+-- Re-freeze, then let LIFT_X2 expire.
+SELECT harness.as_identity('customers', 'system:sanctions-screening');
+SELECT ledger.request_account_change(harness.acc('cust:X:AED'), 'frozen', 'sanctions');
+RESET ROLE; SET ROLE mizan_ledger_owner;
+INSERT INTO ledger.test_clock (at) VALUES (now() + interval '7 days 1 minute');
+SET ROLE mizan_ledger_app;
+SELECT harness.as_identity('customers', 'user:checker1');
+SELECT harness.check('R14 approve an expired request', $q$
+  SELECT ledger.approve_account_change(harness.v('LIFT_X2')) $q$, 'ML021', 'expired');
+SELECT harness.check('R14 a second approval after expiry is still a duplicate', $q$
+  SELECT ledger.approve_account_change(harness.v('LIFT_X3')) $q$, '23505', 'account_change_approvals_pkey');
+SELECT harness.check('R14 the account stays frozen', $q$
+  SELECT harness.must(status = 'frozen', 'X frozen') FROM ledger.accounts WHERE code = 'cust:X:AED' $q$);
+RESET ROLE; SET ROLE mizan_ledger_owner;
+DELETE FROM ledger.test_clock;
+SELECT harness.as_identity('customers', 'user:owner');
+SELECT harness.check('R14 owner inserts an approval of a cancelled request', $q$
+  INSERT INTO ledger.account_change_approvals (request_id, approved_service, approved_by)
+  VALUES (harness.v('LIFT_X1'), 'customers', 'user:x') $q$, 'ML020');
+SELECT harness.check('R2 owner deletes a cancellation', $q$ DELETE FROM ledger.account_change_cancellations $q$, 'ML014');
+SELECT harness.check('R2 owner truncates cancellations', $q$ TRUNCATE ledger.account_change_cancellations $q$, 'ML014');
+SELECT harness.check('R17 cancellations are audited', $q$
+  SELECT harness.must(count(*) = 1, 'one cancel row') FROM ledger.audit_log WHERE action = 'account.change_cancelled' $q$);
+RESET ROLE; SET ROLE mizan_ledger_app;
+SELECT harness.as_identity('payments', 'user:ops1');
 
 -- ---------------------------------------------------------------------------
 -- R21 other roles
@@ -442,6 +548,51 @@ UPDATE ledger.entries SET amount = amount - 1
 WHERE id = (SELECT min(id) FROM ledger.entries WHERE effective_date = (SELECT min(business_date) FROM ledger.day_seals));
 SET session_replication_role = origin;
 -- (the audit row stays tampered: its chain cannot be repaired without the original)
+
+-- ---------------------------------------------------------------------------
+-- Codes for cards, products and payments suspense (migration 00004)
+-- ---------------------------------------------------------------------------
+SELECT harness.check('codes 00004 exist with the right services', $q$
+  SELECT harness.must((SELECT count(*) FROM ledger.txn_codes WHERE
+      (code = 'card_capture' AND allowed_services = '{cards}' AND allowed_kinds = '{posted}'
+         AND allowed_classes = '{customer,settlement,suspense}')
+   OR (code IN ('wakala_closure', 'murabaha_early_settlement') AND allowed_services = '{product}'
+         AND allowed_kinds = '{posted}' AND allowed_classes = '{customer}')
+   OR (code = 'payment_suspense' AND allowed_services = '{payments}' AND allowed_kinds = '{posted}'
+         AND allowed_classes = '{customer,settlement,suspense}')) = 4, 'four new codes') $q$);
+SELECT harness.check('cards may post the card codes, payments keeps them', $q$
+  SELECT harness.must((SELECT count(*) FROM ledger.txn_codes WHERE code IN ('card_auth','card_refund','chargeback')
+      AND allowed_services @> '{payments,cards}') = 3, 'card codes') $q$);
+SELECT harness.check('cards cannot use payment codes', $q$
+  SELECT harness.must(NOT EXISTS (SELECT 1 FROM ledger.txn_codes WHERE 'cards' = ANY (allowed_services)
+      AND code IN ('transfer','payment_out','payment_in','payment_return','payment_suspense')), 'cards on payment code') $q$);
+SELECT harness.as_identity('cards', 'user:ops1');
+SELECT harness.check('R9 cards posting a payment code is refused', $q$
+  SELECT harness.move('payment_in','posted','cust:A:AED','cust:B:AED',100) $q$, 'ML010', 'may not post code');
+SELECT harness.as_identity('payments', 'user:ops1');
+
+-- ---------------------------------------------------------------------------
+-- Reconciliation suspense (migration 00005)
+-- ---------------------------------------------------------------------------
+SELECT harness.check('code 00005 recon_suspense is recon''s only code', $q$
+  SELECT harness.must((SELECT count(*) FROM ledger.txn_codes WHERE code = 'recon_suspense' AND allowed_services = '{recon}'
+      AND allowed_kinds = '{posted}' AND allowed_classes = '{settlement,suspense}') = 1
+    AND (SELECT count(*) FROM ledger.txn_codes WHERE 'recon' = ANY (allowed_services)) = 1, 'recon_suspense') $q$);
+SELECT harness.check('00005 opens suspense:recon:AED, a liability suspense account', $q$
+  SELECT harness.must(EXISTS (SELECT 1 FROM ledger.accounts WHERE code = 'suspense:recon:AED' AND type = 'liability'
+      AND account_class = 'suspense' AND currency = 'AED' AND NOT is_hot AND balance_limit = 'none'), 'account') $q$);
+SELECT harness.as_identity('recon', 'user:ops1');
+SELECT harness.check('recon posts a break to suspense', $q$
+  SELECT harness.move('recon_suspense','posted','settlement:aani:AED','suspense:recon:AED',3300) $q$);
+SELECT harness.check('R12 recon_suspense may not touch a customer account', $q$
+  SELECT harness.move('recon_suspense','posted','settlement:aani:AED','cust:A:AED',100) $q$, 'ML011', 'may not touch');
+SELECT harness.check('R9 recon posting a payment code is refused', $q$
+  SELECT harness.move('payment_in','posted','settlement:aani:AED','suspense:recon:AED',100) $q$, 'ML010', 'may not post code');
+SELECT harness.check('recon_suspense is posted only, never a hold', $q$
+  SELECT harness.move('recon_suspense','pending','settlement:aani:AED','suspense:recon:AED',100) $q$, 'ML010', 'does not allow kind');
+SELECT harness.as_identity('payments', 'user:ops1');
+SELECT harness.check('R9 payments posting recon_suspense is refused', $q$
+  SELECT harness.move('recon_suspense','posted','settlement:aani:AED','suspense:recon:AED',100) $q$, 'ML010', 'may not post code');
 
 -- ---------------------------------------------------------------------------
 -- Report

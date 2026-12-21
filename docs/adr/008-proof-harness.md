@@ -1,6 +1,6 @@
 # ADR-008: The proof harness
 
-**Status:** proposed · **Date:** 2026-12-19 · nothing built yet
+**Status:** proposed · **Date:** 2026-12-19 · built so far: `cmd/prove` with scenarios 1–5 and 9, invariants I1–I6 and both negative controls (phase 1 evidence); the gate scenarios of phases 2, 3, 4, 5 (AML typologies and the STR four-eyes workflow; not the agent), 6 (staff API roles; not Kong or the browser), 7 and 8, each with a negative control ([docs/design/proof-harness.md](../design/proof-harness.md))
 
 ## Context
 
@@ -125,3 +125,16 @@ been seen to fail.
 ship.
 
 **Bad.** The harness is real work in every phase, not a one-off.
+
+## Running it (#106)
+
+`make prove` runs the harness in the pinned Go container on the Docker host's
+own network (`--network host`, #113), so it reaches the Postgres container's
+published port inside the Docker VM and not through Docker Desktop's macOS
+port forwarder, which stalls under memory pressure. On Linux CI the same
+command runs on the runner's network.
+
+`--idle-in-tx-timeout` (`make prove PROVE_IDLE_IN_TX=5s`) sets
+`idle_in_transaction_session_timeout` on the ledger's database login for the
+run. It is off by default; it is a safety net, not a fix, because it only
+bounds how long a transaction abandoned by a broken network holds its locks.
