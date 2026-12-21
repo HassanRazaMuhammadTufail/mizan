@@ -1,11 +1,13 @@
 # Every check CI runs can be run locally with the same tool versions.
 # Tools are pinned here and run with `go run`, so nothing is installed globally.
+# CI overrides GOLANGCI, GOVULN and BUF with binaries it builds once, at these
+# same versions, and caches (.github/workflows/ci.yml).
 
-GOLANGCI  := go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
-GOVULN    := go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
+GOLANGCI  ?= go run github.com/golangci/golangci-lint/v2/cmd/golangci-lint@v2.16.0
+GOVULN    ?= go run golang.org/x/vuln/cmd/govulncheck@v1.11.0
 GITLEAKS  := go run github.com/zricethezav/gitleaks/v8@v8.30.1
 BUF_PKG   := github.com/bufbuild/buf/cmd/buf@v1.76.0
-BUF       := go run $(BUF_PKG)
+BUF       ?= go run $(BUF_PKG)
 BASE      ?= origin/develop
 PROTO     := $(shell find proto -name '*.proto' 2>/dev/null)
 

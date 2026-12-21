@@ -14,8 +14,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  go:
-    name: lint, test, vulnerabilities
+  # Lint and the vulnerability check run beside the tests, not after them.
+  lint:
+    name: lint, vulnerabilities
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -24,9 +25,39 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make lint
+      # The pinned tools, built once as binaries (same versions as the
+      # Makefile's `go run`) and cached; rebuilt only when the Makefile or
+      # go.mod changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
+        with:
+          path: ~/.mizan-tools
+          key: tools-${{ runner.os }}-${{ hashFiles('Makefile', 'go.mod') }}
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          for pkg in $(sed -nE 's/^(GOLANGCI|GOVULN|BUF_PKG) *[?:]?= *(go run )?([^ ]+@v[^ ]+).*/\3/p' Makefile); do
+            GOBIN="$HOME/.mizan-tools" go install "$pkg"
+          done
+      # golangci-lint's own analysis cache, refreshed every run.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/golangci-lint
+          key: golangci-lint-${{ runner.os }}-${{ github.sha }}
+          restore-keys: golangci-lint-${{ runner.os }}-
+      - run: make lint GOLANGCI="$HOME/.mizan-tools/golangci-lint"
+      - run: make vuln GOVULN="$HOME/.mizan-tools/govulncheck"
+
+  test:
+    name: test (race detector)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
       - run: make test
-      - run: make vuln
 
   secrets:
     name: secret scan (full history)
@@ -52,9 +83,27 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make proto-lint
+      # The pinned tools, built once as binaries (same versions as the
+      # Makefile's `go run`) and cached; rebuilt only when the Makefile or
+      # go.mod changes.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: tools
+        with:
+          path: ~/.mizan-tools
+          key: tools-${{ runner.os }}-${{ hashFiles('Makefile', 'go.mod') }}
+      - if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          for pkg in $(sed -nE 's/^(GOLANGCI|GOVULN|BUF_PKG) *[?:]?= *(go run )?([^ ]+@v[^ ]+).*/\3/p' Makefile); do
+            GOBIN="$HOME/.mizan-tools" go install "$pkg"
+          done
+      # buf's module cache (googleapis and the like).
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/buf
+          key: buf-${{ runner.os }}-${{ hashFiles('buf.yaml', 'buf.lock') }}
+      - run: make proto-lint BUF="$HOME/.mizan-tools/buf"
       - if: github.event_name == 'pull_request'
-        run: make proto-breaking BASE=origin/${{ github.base_ref }}
+        run: make proto-breaking BASE=origin/${{ github.base_ref }} BUF="$HOME/.mizan-tools/buf"
 
   ledger-schema:
     name: ledger schema tests (Postgres 17)
