@@ -135,7 +135,7 @@ behaviour such as interest and fees configured as code — and integrates nothin
 
 ## Running it
 
-No service runs yet. You need Go 1.27.5 or later and Docker.
+You need Go 1.27.5 or later and Docker.
 
 ```bash
 make check
@@ -157,10 +157,25 @@ container.
 
 ```bash
 make up
+make smoke
 ```
 
-Starts Postgres with one database per service, listening on localhost only.
-`make help` lists every target.
+Starts Postgres (one database per service, localhost only), OpenBao, the
+ledger, customers, payments and the instant-payment rail simulator, all over
+mutual TLS, then drives them end to end: two customers through KYC, an
+internal transfer, an outbound payment settled by the rail, and the ledger
+balances. `make help` lists every target; the runbook is
+[`docs/runbooks/services.md`](docs/runbooks/services.md).
+
+What runs where:
+
+| | How it runs |
+|---|---|
+| ledger, customers, payments, rail simulator | `make up` |
+| statements, product engine, end of day | one-shot jobs: `make statements`, `make product-run`, `make eod-run` |
+| card network simulator | `make sims-up`; its issuer (the cards service) is not built, so journeys cannot complete |
+| Kafka | `make kafka-up`; no service publishes to it yet |
+| Kong, Keycloak | `make edge-up` |
 
 ## Licence
 
