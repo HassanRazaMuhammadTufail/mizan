@@ -111,8 +111,8 @@ required check: `develop` has no branch protection.
 **Phases 2 to 9: built since phase 1, and what is still open.** No phase has passed
 its gate yet. Phase 1's gate is P1.13 (issue #15): this README, then `develop`
 merged into `main` (the earlier pull request for that, #107, was closed unmerged).
-The gate documents for phases 2 to 8 are in review (#159); each one says
-**NOT PASSED** and lists what stands in the way.
+The gate documents for phases 2 to 8 are in [docs/gates](docs/gates/README.md);
+each one says **NOT PASSED** and lists what stands in the way.
 
 | Phase | Item | State |
 |---|---|---|
