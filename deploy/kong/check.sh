@@ -142,7 +142,7 @@ if [ ! -x bin/edge-echo ] || [ deploy/kong/echo/main.go -nt bin/edge-echo ]; the
   mkdir -p bin
   docker run --rm -v "$PWD:/src:ro" -v "$PWD/bin:/out" -w /src -e CGO_ENABLED=0 \
     -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build "$GO_IMAGE" \
-    go build -trimpath -o /out/edge-echo ./deploy/kong/echo || { echo "edge-check: build failed"; exit 1; }
+    go build -trimpath -buildvcs=false -o /out/edge-echo ./deploy/kong/echo || { echo "edge-check: build failed"; exit 1; }
 fi
 
 echo "== upstream: Kong's errors leak nothing; Kong verifies the backend's certificate"
