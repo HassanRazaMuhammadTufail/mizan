@@ -242,11 +242,11 @@ func writeState(st *State) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(stateDir+"/state.json", append(b, '\n'), 0o644); err != nil {
+	if err := os.WriteFile(stateDir+"/state.json", append(b, '\n'), 0o644); err != nil { // #nosec G306 -- dates and ids, no secret; read by make as the host user
 		return err
 	}
 	env := fmt.Sprintf("SMOKE_DATE=%s\nSMOKE_MONTH=%s\nSMOKE_ACCOUNT=%s\n", st.BusinessDate, st.StatementMonth, st.StatementAccount)
-	return os.WriteFile(stateDir+"/state.env", []byte(env), 0o644)
+	return os.WriteFile(stateDir+"/state.env", []byte(env), 0o644) // #nosec G306 -- as state.json
 }
 
 func readState() (*State, error) {
