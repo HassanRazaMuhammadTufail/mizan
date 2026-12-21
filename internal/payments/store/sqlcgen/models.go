@@ -287,6 +287,30 @@ type PaymentsInboundReturn struct {
 	RailRefusedStatus pgtype.Int4
 }
 
+type PaymentsOutbox struct {
+	ID            int64
+	EventID       uuid.UUID
+	Topic         string
+	AggregateType string
+	AggregateID   string
+	Sequence      int64
+	EventType     string
+	SchemaVersion int32
+	Producer      string
+	OccurredAt    pgtype.Timestamptz
+	PayloadType   string
+	Payload       []byte
+	Traceparent   string
+	Tracestate    string
+	PublishedAt   pgtype.Timestamptz
+}
+
+type PaymentsOutboxSequence struct {
+	AggregateType string
+	AggregateID   string
+	LastSequence  int64
+}
+
 type PaymentsPayee struct {
 	ID                   uuid.UUID
 	CustomerID           uuid.UUID
@@ -339,6 +363,7 @@ type PaymentsPayment struct {
 	ScreeningStatus        NullPaymentsScreeningStatus
 	ScreeningListVersion   pgtype.Text
 	LedgerSuspenseTxnID    pgtype.UUID
+	CreditorCustomerID     pgtype.UUID
 }
 
 type PaymentsPaymentApproval struct {

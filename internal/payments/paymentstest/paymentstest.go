@@ -41,7 +41,14 @@ type DB struct {
 	App, Reader, Auditor *pgxpool.Pool
 	// Migrations applies migrations/payments as mizan_payments_owner.
 	Migrations *goose.Provider
+	// Publisher is the DSN of mizan_payments_publisher_login, for the
+	// outbox publisher.
+	Publisher string
 }
+
+// RefKey is the counterparty reference key the tests give the store
+// (store.WithCounterpartyKey). A test value.
+var RefKey = []byte("payments-test-counterparty-reference-key-0123456789")
 
 // New starts Postgres in a container, bootstraps and migrates it and
 // returns the pools. Everything is removed when the test ends.
@@ -99,6 +106,7 @@ func New(t testing.TB) DB {
 	out := DB{Super: open("postgres", "test")}
 	for _, q := range []string{
 		fmt.Sprintf("ALTER ROLE mizan_payments_migrate PASSWORD '%s'", password),
+		fmt.Sprintf("ALTER ROLE mizan_payments_publisher_login PASSWORD '%s'", password),
 		fmt.Sprintf("CREATE ROLE payments_svc LOGIN PASSWORD '%s' IN ROLE mizan_payments_app", password),
 		fmt.Sprintf("CREATE ROLE payments_report LOGIN PASSWORD '%s' IN ROLE mizan_payments_reader", password),
 		fmt.Sprintf("CREATE ROLE payments_audit LOGIN PASSWORD '%s' IN ROLE mizan_payments_auditor", password),
@@ -124,6 +132,7 @@ func New(t testing.TB) DB {
 	out.App = open("payments_svc", password)
 	out.Reader = open("payments_report", password)
 	out.Auditor = open("payments_audit", password)
+	out.Publisher = dsn("mizan_payments_publisher_login", password)
 	return out
 }
 

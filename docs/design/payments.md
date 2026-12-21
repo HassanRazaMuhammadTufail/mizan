@@ -166,8 +166,10 @@ key, then moves to `settled`.
   and break tables are in its own database (docs/design/reconciliation.md).
   It reads payments only through `ListPaymentsForReconciliation` (below),
   never the payments database.
-- **Phase 4 outbox (ADR-003).** A new migration adds `payments.outbox`;
-  `TransitionPayment` then writes the event in the same transaction.
+- **Phase 4 outbox (ADR-003).** Built (P4.3, migration 00006): a move to
+  `settled`, in `TransitionPayment` or `SettleReturn`, writes
+  `payment.settled` to `payments.outbox` in the same transaction; nothing
+  else is published. See "Events (P4.3)" below and `docs/design/events.md`.
   `payment_events` is history, not the outbox: it is never published or
   deleted.
 
@@ -1002,6 +1004,52 @@ as small as the rail allows.
 - Retention: payment records with originator and beneficiary details are kept
   at least five years (ADR-007, wire transfer rule). Erasure after that is
   design only.
+
+## Events (P4.3)
+
+Payments publishes one event, `payment.settled` on `payments.events.v1`
+(`proto/mizan/events/v1/payment_events.proto`), which the AML service
+consumes. The field-by-kind table, the counterparty reference and what is
+not published are in `docs/design/events.md` ("Payments").
+
+- **Where.** `internal/payments/store/events.go`, called by
+  `TransitionPayment` and `SettleReturn` after the update, before the key
+  is finished: a refused or stale settlement, a rolled-back transaction or
+  an idempotent retry writes no event.
+- **Migration 00006.** `outbox.SQL("payments")` (checked by
+  `TestMigrationOutboxBlockIsCurrent`); `CONNECT` for
+  `mizan_payments_publisher`; column `creditor_customer_id` (internal
+  only, set once and only by the update that settles, MP008; app UPDATE,
+  reader and auditor SELECT). The roles file adds `mizan_payments_publisher`
+  and `mizan_payments_publisher_login`.
+- **Internal transfers** set `creditor_customer_id` from the ledger's
+  account (the customer `checkCreditor` already required): from the decision
+  on the first attempt, or by asking the ledger again when a retry or
+  recovery finds the payment already approved.
+- **Counterparty reference.** `COUNTERPARTY_REF_KEY(_FILE)`, required with
+  `RAIL_URL`; compose reads `.secrets/payments_counterparty_ref_key`
+  (`make secrets`). Losing or changing the key changes every reference, so
+  AML's ring rule would see new accounts: rotate only with a plan for that.
+- **Publisher.** `cmd/payments/publisher.go` (as the ledger's), with
+  `OUTBOX_DATABASE_URL(_FILE)`, `KAFKA_BROKERS`, `KAFKA_SERVER_NAME`, and
+  `tracing.TracerProvider()`. Compose does not run it yet (no
+  `OUTBOX_DATABASE_URL`): events wait in the outbox.
+- **Mismatches with the contract, for review.** `settled_at` is the
+  payments commit time of the settlement, not the ledger posting's time
+  the proto names (payments does not receive it; the two are milliseconds
+  apart for an internal transfer, and for an outbound payment the ledger
+  settles the hold just before the update). Internal transfers settled
+  before 00006 have no `creditor_customer_id` (none was published anyway).
+  The proto models only `PaymentSettled`, so the other states are not
+  published (events.md).
+- **Tests.** `store.TestOutbox` (one row per settlement of every kind, none
+  for other changes, rollbacks, stale retries or a missing key; no IBAN or
+  name in a payload; sequences gap-free; AML's `consumer.Movements` accepts
+  each event; the publisher delivers them to Kafka) and
+  `service.TestPaymentsToAMLEndToEnd` (five transfers through the gRPC API
+  reach the real AML consumer and engine and raise one structuring alert on
+  the receiver; one trace from the server span through outbox, Kafka and
+  the AML consumer span; redelivery changes nothing).
 
 ## Roles
 

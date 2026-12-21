@@ -219,6 +219,9 @@ services:
       RAIL_URL: https://rail:8443
       RAIL_BIC: MIZNAEA0XXX
       RAIL_CALLBACK_ADDR: ":8443"
+      # Events name an account at another bank by HMAC(key, IBAN), never the
+      # IBAN (docs/design/events.md).
+      COUNTERPARTY_REF_KEY_FILE: /run/secrets/payments_counterparty_ref_key
       # The local stack pays a new payee at once so make smoke can add one and
       # pay it in the same run; the service's own default is 1h
       # (payments.md decision 40). To try the wait, set it for both:
@@ -227,6 +230,7 @@ services:
       PAYEE_COOLING_OFF: ${PAYEE_COOLING_OFF:-0s}
     secrets:
       - payments_database_url
+      - payments_counterparty_ref_key
     ports:
       - "127.0.0.1:${PAYMENTS_HTTP_PORT:-8182}:8080"
     volumes:
@@ -683,6 +687,8 @@ secrets:
     file: ./.secrets/customers_database_url
   payments_database_url:
     file: ./.secrets/payments_database_url
+  payments_counterparty_ref_key:
+    file: ./.secrets/payments_counterparty_ref_key
   eod_database_url:
     file: ./.secrets/eod_database_url
   eod_ledger_database_url:

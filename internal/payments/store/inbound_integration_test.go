@@ -20,7 +20,7 @@ import (
 func TestInboundRules(t *testing.T) {
 	d := paymentstest.New(t)
 	ctx := context.Background()
-	st, err := store.New(d.App)
+	st, err := store.New(d.App, store.WithCounterpartyKey(paymentstest.RefKey))
 	if err != nil {
 		t.Fatal(err)
 	}

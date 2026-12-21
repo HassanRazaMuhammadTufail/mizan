@@ -120,7 +120,7 @@ func reconAs(svc string) context.Context {
 func TestIntegrationListPaymentsForReconciliation(t *testing.T) {
 	pdb := paymentstest.New(t)
 	ctx := context.Background()
-	pst, err := store.New(pdb.App)
+	pst, err := store.New(pdb.App, store.WithCounterpartyKey(paymentstest.RefKey))
 	if err != nil {
 		t.Fatal(err)
 	}

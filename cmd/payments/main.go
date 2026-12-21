@@ -46,6 +46,10 @@
 //	                     payments from a potential sanctions match wait there. Optional;
 //	                     inbound payments are only stored (not credited) until it is set
 //	                     and the customers service can resolve IBANs (see below)
+//	COUNTERPARTY_REF_KEY(_FILE)  the key events name an account at another bank with:
+//	                     HMAC-SHA256(key, IBAN), never the IBAN (docs/design/events.md).
+//	                     At least 32 characters, the same in every replica and kept
+//	                     across restarts (secret; required with RAIL_URL)
 //
 // Payees and screening:
 //
@@ -71,6 +75,15 @@
 // service offers an IBAN lookup (docs/design/payments.md, "Needed from
 // customers"); until then this command has no account resolver and leaves
 // them stored for recovery.
+//
+// Events (payment.settled on payments.events.v1, docs/design/events.md):
+//
+//	OUTBOX_DATABASE_URL(_FILE)  Postgres DSN of a mizan_payments_publisher login,
+//	                     sslmode=verify-full (secret). With KAFKA_BROKERS, runs the
+//	                     outbox publisher; with neither, publishing is off and events
+//	                     wait in payments.outbox
+//	KAFKA_BROKERS        comma-separated seed brokers, host:port
+//	KAFKA_SERVER_NAME    the name the broker's certificate must carry, default "kafka"
 //
 //	TRACING_ENDPOINT     OTLP/gRPC collector host:port; empty (default) = tracing off, see
 //	                     docs/design/tracing.md for TRACING_SAMPLE_RATIO and the rest
@@ -137,6 +150,12 @@ type paymentsConfig struct {
 	PayeeCoolingOff time.Duration
 
 	Fraud fraudConfig
+
+	// CounterpartyRefKey names accounts at other banks in events; set
+	// whenever the rail is.
+	CounterpartyRefKey string
+	// Publisher sends payments.outbox to Kafka; off unless configured.
+	Publisher publisherConfig
 
 	// Tracing is off unless TRACING_ENDPOINT is set (docs/design/tracing.md).
 	Tracing otel.Config
@@ -232,6 +251,10 @@ func loadPaymentsConfig(lookup func(string) (string, bool), readFile func(string
 			}
 			c.Rail.Service.SettlementAccountID = id
 		}
+		if c.CounterpartyRefKey = l.Secret("COUNTERPARTY_REF_KEY"); c.CounterpartyRefKey != "" &&
+			len(c.CounterpartyRefKey) < store.MinCounterpartyKeyLen {
+			problems = append(problems, fmt.Errorf("COUNTERPARTY_REF_KEY (want at least %d characters)", store.MinCounterpartyKeyLen))
+		}
 		if s := l.Optional("RAIL_SUSPENSE_ACCOUNT_ID", ""); s != "" {
 			id, err := uuid.Parse(s)
 			if err != nil || id == uuid.Nil {
@@ -246,6 +269,12 @@ func loadPaymentsConfig(lookup func(string) (string, bool), readFile func(string
 	if c.CallTimeout >= c.Lease && c.Lease >= time.Second {
 		problems = append(problems, errors.New("CALL_TIMEOUT (must be shorter than IDEMPOTENCY_LEASE, or a slow attempt could be taken over while it runs)"))
 	}
+
+	pub, perr := loadPublisherConfig(l, lookup)
+	if perr != nil {
+		problems = append(problems, perr)
+	}
+	c.Publisher = pub
 
 	tc, terr := otel.LoadConfig(l)
 	if terr != nil {
@@ -313,7 +342,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	st, err := store.New(pool)
+	var storeOpts []store.Option
+	if pc.CounterpartyRefKey != "" {
+		storeOpts = append(storeOpts, store.WithCounterpartyKey([]byte(pc.CounterpartyRefKey)))
+	}
+	st, err := store.New(pool, storeOpts...)
 	if err != nil {
 		pool.Close()
 		return err
@@ -400,6 +433,15 @@ func run(ctx context.Context) error {
 					}
 				}()
 			}
+			// The outbox publisher stops with the server, whichever ends
+			// first; it carries each event's stored trace into Kafka.
+			pctx, stopPublisher := context.WithCancel(ctx)
+			defer stopPublisher()
+			publisherDone, err := startPublisher(pctx, store.Schema, pc.Publisher, pc.TLS, pc.Insecure, tracing.TracerProvider(), log)
+			if err != nil {
+				_ = ln.Close()
+				return err
+			}
 			log.Info("grpc listening", "addr", ln.Addr().String(), "reflection", pc.Reflection, "mtls", !pc.Insecure)
 			stopped := make(chan struct{})
 			go func() {
@@ -410,6 +452,8 @@ func run(ctx context.Context) error {
 				srv.Stop(sctx)
 			}()
 			err = srv.Serve(ln)
+			stopPublisher()
+			<-publisherDone
 			if ctx.Err() != nil {
 				<-stopped
 				return nil

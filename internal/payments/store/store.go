@@ -97,16 +97,27 @@ var (
 type Store struct {
 	pool  *pgxpool.Pool
 	audit audit.Recorder
+	// refKey makes the references events give accounts at other banks
+	// (WithCounterpartyKey).
+	refKey []byte
 }
 
 // New returns a Store over a pool connected as a member of
-// mizan_payments_app.
-func New(pool *pgxpool.Pool) (*Store, error) {
+// mizan_payments_app. Without WithCounterpartyKey, internal transfers
+// settle and publish as usual, but settling a payment with an account at
+// another bank fails with ErrNoCounterpartyKey.
+func New(pool *pgxpool.Pool, opts ...Option) (*Store, error) {
 	rec, err := audit.NewRecorder(Schema)
 	if err != nil {
 		return nil, err
 	}
-	return &Store{pool: pool, audit: rec}, nil
+	s := &Store{pool: pool, audit: rec}
+	for _, o := range opts {
+		if err := o(s); err != nil {
+			return nil, err
+		}
+	}
+	return s, nil
 }
 
 func (s *Store) run(ctx context.Context, id db.Identity, fn func(tx pgx.Tx, q *sqlcgen.Queries) error) error {
@@ -448,16 +459,20 @@ type Finish struct {
 // TransitionPayment applies t as a compare-and-set on t.FromState
 // (ErrStaleState if the payment has moved on) and, if f is not nil,
 // finishes the key in the same transaction. The database enforces the
-// transition table and the set-once fields.
+// transition table and the set-once fields. A move to settled writes its
+// payment.settled event to the outbox in the same transaction (events.go).
 func (s *Store) TransitionPayment(ctx context.Context, id db.Identity, t Transition, f *Finish) (Payment, error) {
 	var out Payment
-	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) error {
+	err := s.run(ctx, id, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		var err error
 		out, err = q.TransitionPayment(ctx, t)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrStaleState
 		}
-		if err != nil || f == nil {
+		if err != nil {
+			return err
+		}
+		if err := s.afterTransition(ctx, tx, q, out); err != nil || f == nil {
 			return err
 		}
 		state := KeyCompleted
@@ -834,10 +849,10 @@ func (s *Store) GetLiveReturn(ctx context.Context, id db.Identity, originalID uu
 
 // SettleReturn records a posted return (created -> settled with its
 // ledger transaction) and moves the payment it returns from settled to
-// returned, in one transaction.
+// returned, in one transaction, with the return's payment.settled event.
 func (s *Store) SettleReturn(ctx context.Context, id db.Identity, ret Payment, ledgerTxnID uuid.UUID) (Payment, error) {
 	var out Payment
-	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) error {
+	err := s.run(ctx, id, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		var err error
 		out, err = q.TransitionPayment(ctx, Transition{ID: ret.ID, FromState: StateCreated, ToState: StateSettled,
 			LedgerTxnID: pgtype.UUID{Bytes: ledgerTxnID, Valid: true}})
@@ -852,7 +867,10 @@ func (s *Store) SettleReturn(ctx context.Context, id db.Identity, ret Payment, l
 		if errors.Is(err, pgx.ErrNoRows) {
 			return ErrStaleState
 		}
-		return err
+		if err != nil {
+			return err
+		}
+		return s.afterTransition(ctx, tx, q, out)
 	})
 	return out, err
 }
