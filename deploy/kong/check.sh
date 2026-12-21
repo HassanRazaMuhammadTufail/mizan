@@ -63,9 +63,10 @@ jwt() {
   printf '%s.%s.%s' "$h" "$p" "$s"
 }
 now=$(date +%s)
+# The services also require aud mizan-customer-api, which Kong cannot check.
 customer_token() { # SUB [EXP_OFFSET] [KEYFILE] [ISS]
   jwt "${3:-.secrets/customer_idp_rsa.key}" \
-    "$(printf '{"iss":"%s","sub":"%s","iat":%d,"exp":%d}' "${4:-$ISS_CUSTOMER}" "$1" "$now" $((now + ${2:-300})))"
+    "$(printf '{"iss":"%s","aud":"mizan-customer-api","sub":"%s","iat":%d,"exp":%d}' "${4:-$ISS_CUSTOMER}" "$1" "$now" $((now + ${2:-300})))"
 }
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/forger.key" 2>/dev/null
 

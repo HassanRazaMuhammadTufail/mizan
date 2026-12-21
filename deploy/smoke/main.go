@@ -126,7 +126,30 @@ func dial(as, addr, server string) (*grpc.ClientConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
+	opts := []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(cfg))}
+	if as == "onboarding" || as == "api" {
+		// Kong's customer-plane identities: customers and payments verify the
+		// customer's token themselves, so the smoke sends one, as Kong would.
+		opts = append(opts, grpc.WithUnaryInterceptor(withCustomerToken))
+	}
+	return grpc.NewClient(addr, opts...)
+}
+
+// withCustomerToken gives a call whose actor is customer:<sub>, and that
+// carries no authorization, a fresh token for sub (customerToken, the demo
+// identity provider's key): what Kong forwards after checking it.
+func withCustomerToken(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+	md, _ := metadata.FromOutgoingContext(ctx)
+	if a := md.Get("x-mizan-actor"); len(a) == 1 && len(md.Get("authorization")) == 0 {
+		if sub, ok := strings.CutPrefix(a[0], "customer:"); ok {
+			tok, err := customerToken(sub)
+			if err != nil {
+				return err
+			}
+			ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+tok)
+		}
+	}
+	return invoker(ctx, method, req, reply, cc, opts...)
 }
 
 func certs(as string) mtls.Files {

@@ -248,6 +248,33 @@ Staff and job actors are not resolved (no call). The customers calls that
 follow (`GetKycStatus`, `GetCustomerLimits`) still carry the customer actor,
 so customers checks the same binding a second time on its side.
 
+**The token behind the actor (phase 10, defence in depth).** Before any of
+this, `CertIdentity` accepts a `customer:<sub>` actor, from whatever
+certificate (`api`, `prove`, `console`...), only with the customer's token
+in `authorization` whose subject is `sub`, verified against the pinned key
+Kong also holds (`internal/platform/usertoken`, including the audience Kong
+cannot check). Every call from the `api` certificate (Kong's customer
+plane) must be such a customer actor. Anything else (no token, a forged,
+expired, wrong-issuer or wrong-audience one, someone else's, or a `user:`
+or `system:` actor from `api`) is `UNAUTHENTICATED` `IDENTITY_MISSING`
+before a key is claimed or anything is read. Staff and job actors of other
+services need no token.
+
+Payments' calls to customers for a customer request carry that request's
+token with the customer actor (`customersclient` copies `authorization`
+from the incoming metadata, which detached contexts keep), because
+customers accepts a customer actor from no certificate without it. Work
+with no live request already runs as system actors and sends no token:
+recovery (`system:payments-recovery`: stale payments, keys and unknown
+outbound payments, including the originator re-read for a resubmission)
+and the rail (`system:rail`: callbacks, inbound payments, returns).
+Customers' policy allows those actors what they need (GetKycStatus,
+GetCustomerLimits and GetPaymentOriginator by `payments`, unscoped for
+non-customer actors). Payments' calls to the ledger carry the actor, not
+the token. `CUSTOMER_TOKEN_ISSUER`, `CUSTOMER_TOKEN_AUDIENCE` and
+`CUSTOMER_TOKEN_KEY_FILE` are required under mutual TLS
+(`docs/runbooks/edge.md`, "The customer token, checked twice").
+
 ### Flow
 
 1. **Validate** the request and the caller (nothing written on a refusal here).

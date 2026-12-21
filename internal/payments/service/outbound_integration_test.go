@@ -970,7 +970,8 @@ func TestOutboundPayments(t *testing.T) {
 			{callAs(Console, "user:staff1", ""), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_RPC_NOT_ALLOWED},
 			{callAs("customers", "system:x", ""), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_RPC_NOT_ALLOWED},
 			{asCustomer(bob), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH},
-			{callAs(API, "user:staff1", "mobile-app"), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH},
+			// The customer plane carries customer actors only: refused before actFor.
+			{callAs(API, "user:staff1", "mobile-app"), codes.Unauthenticated, paymentsv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING},
 		} {
 			_, err := e.client.CreateOutboundPayment(c.ctx, req)
 			wantReason(t, err, c.code, c.reason)

@@ -19,7 +19,13 @@ run next to the embedded ledger:
 - Every hop uses mutual TLS with the production policy (`CustomersPolicy`,
   `PaymentsPolicy`, `LedgerPolicy`) and certificate identity. The
   certificates come from the run's throwaway CA: customers, payments, and the
-  callers onboarding, console, api and prove.
+  callers onboarding, console, api and prove. Customers and payments accept
+  a `customer:<sub>` actor from no certificate without a valid token for
+  `sub`, so the harness has a throwaway customer identity provider, whose
+  key, issuer and audience the services are configured with: every harness
+  client of customers and payments attaches a fresh token for the subject
+  of each customer actor it sends, as Kong would
+  (`usertokentest.KongInterceptor`), and payments forwards it to customers.
 - The rail simulator (`internal/rail`) runs over mutual TLS and calls the
   payments callback endpoint back. Faults are set with the rail's own rules.
 - The customers service gets the published synthetic sanctions and PEP lists
@@ -55,7 +61,7 @@ within each scenario.
 | p2-onboarding | A customer is created pending, with no ledger account. After KYC: verified, active, one account, and that account is the single active `cust:<id>:AED` customer account in the ledger. A KYC retry with the same key opens nothing new. | The onboarded check is run over a customer whose ID check was rejected. It must fail. |
 | p2-screening | A clear customer proceeds. A potential match is suspended, with an open case and no account. A PEP is flagged for enhanced due diligence, has no case, and is activated. A funded customer who is listed later is debit-blocked by the rescreen, and the ledger refuses the debit. A system actor cannot confirm the match. A person confirms it, the account is frozen for sanctions, and the ledger refuses the debit. | The clear-outcome check is run over the potential match. It must fail. |
 | p2-maker-checker | A console user requests a limit change. Another service cannot approve it, and neither can a system actor. The maker's own approval is refused with SAME_MAKER_AND_CHECKER and changes nothing. A second person approves, and only then is the limit applied. The change is audited. | The self-approval check is run over the second person's approval, which succeeded. It must fail. |
-| p2-customer-isolation | Customers are created as `customer:<login subject>` (issue #123). Customer A reading customer B gets NOT_FOUND from GetCustomer, GetKycStatus and GetCustomerLimits; A's subject resolves to A (ResolveCustomerActor) and an actor carrying B's customer id is not B; through payments A paying as or listing B is CUSTOMER_MISMATCH, B's id as the actor is CUSTOMER_NOT_FOUND, and nothing is recorded for B. | The same resolver checks run against a resolver that trusts the actor string as a customer id: it resolves `customer:<B's id>` to B and must be caught. |
+| p2-customer-isolation | Customers are created as `customer:<login subject>` (issue #123). Customer A reading customer B gets NOT_FOUND from GetCustomer, GetKycStatus and GetCustomerLimits; A's subject resolves to A (ResolveCustomerActor) and an actor carrying B's customer id is not B; through payments A paying as or listing B is CUSTOMER_MISMATCH, B's id as the actor is CUSTOMER_NOT_FOUND, and nothing is recorded for B. A's actor with B's customer token (customers) or with a forged token (payments) is UNAUTHENTICATED, and so is the prove or payments certificate asserting A's actor without a valid token. | The same resolver checks run against a resolver that trusts the actor string as a customer id: it resolves `customer:<B's id>` to B and must be caught. |
 | p3-3-transfer-retries | Eight concurrent copies of one internal transfer use one key. There is one fresh answer, every answer is the identical payment, the payment settles, and the ledger has one posting. The same key with a different body is refused. | Four copies are sent, each with a fresh key. The one-posting check must fail. |
 | p3-7-rail-timeout | The rail times out (it settles silently), so the payment is UNKNOWN. The hold is kept, and nothing is released or posted. After the lease, recovery resubmits and the ACSC settles the payment once: one hold, one settlement, no void, the debtor charged once, one rail record, and Mizan's position moved once. A client retry is answered as a replay. | The same payment is sent again under a fresh key. The settled-once check must fail. |
 | p3-8-rail-duplicate | The rail sends pacs.002 twice. The ACSC is applied once, and the payment is settled once. | None. |
