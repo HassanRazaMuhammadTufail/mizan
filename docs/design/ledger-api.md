@@ -162,6 +162,12 @@ computed when read: there is no sweep.
 `customers` `CancelAccountChange`. The table is in
 `internal/ledger/service/authz.go`.
 
+Later, reconciliation (issue #141): a service `recon` may call
+`GetAccount`, `ListEntries`, `GetBusinessDay`, `Post` and `Reverse` only.
+The database allows it one code, `recon_suspense` (migration 00005), posted,
+on settlement and suspense accounts; the same migration opens
+`suspense:recon:AED`. See docs/design/reconciliation.md.
+
 ### Decisions for review
 
 1. **The close decision lives in the database** (`close_business_date`), not

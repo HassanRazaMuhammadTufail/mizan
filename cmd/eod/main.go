@@ -23,10 +23,29 @@
 //	                            named "statements", for month-end statements (run only)
 //	EOD_OWNER                   this orchestrator's name in the lease, default host:pid
 //
+// Reconciliation (run only; all of it, or none of it). Setting
+// RECON_DATABASE_URL turns it on, and then every other setting is required:
+//
+//	RECON_DATABASE_URL(_FILE)   recon's database, a member of mizan_recon_app
+//	PAYMENTS_DATABASE_URL(_FILE) payments as a member of mizan_payments_reader
+//	RECON_TLS_CERT_FILE, RECON_TLS_KEY_FILE
+//	                            the "recon" certificate for the ledger (CA: TLS_CA_FILE)
+//	RAIL_URL, RAIL_SERVER_NAME (default "simulators"), RAIL_TLS_CERT_FILE,
+//	RAIL_TLS_KEY_FILE, RAIL_TLS_CA_FILE
+//	                            the rail and Mizan's participant certificate
+//	RAIL_STATEMENT_ACCOUNTS     comma-separated IBANs whose camt.053 to read
+//	RAIL_SETTLEMENT_ACCOUNT_ID  the ledger id of settlement:aani:AED
+//	SUSPENSE_ACCOUNT_ID         the ledger id of suspense:recon:AED (ledger migration 00005)
+//	SUSPENSE_CURRENCY           default AED
+//
+// The reconcile step then reconciles the closed date (as `recon run`) and
+// moves its breaks to suspense (as `recon suspense sync`); its outcome
+// carries both. Without RECON_DATABASE_URL eod logs that reconciliation is
+// off and the step reports NOT BUILT ("reconciliation not configured").
+//
 // The day is closed by the ledger at its own cut-off (DAY_CLOSE_CUTOFF); the
 // close step waits for it, since the ledger has no RPC to close a named day.
-// The product engine (P9.2) and reconciliation (P3.9) are not wired in: their
-// steps report NOT BUILT.
+// The product engine (P9.2) is not wired in: its step reports NOT BUILT.
 package main
 
 import (
@@ -49,6 +68,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/recon"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/statements"
 )
 
@@ -57,6 +77,7 @@ type runConfig struct {
 	LedgerAddr, LedgerServer string
 	TLS                      mtls.Files
 	Owner                    string
+	Recon                    *reconConfig // nil: reconciliation is off
 }
 
 type lookupFunc func(string) (string, bool)
@@ -69,6 +90,9 @@ func loadConfig(lookup lookupFunc, readFile func(string) ([]byte, error), forRun
 		c.LedgerAddr = l.Required("LEDGER_ADDR")
 		c.LedgerServer = l.Optional("LEDGER_SERVER_NAME", "ledger")
 		c.TLS = mtls.LoadFiles(l)
+		rc, err := loadReconConfig(lookup, readFile)
+		c.Recon = rc
+		return c, errors.Join(l.Err(), err)
 	}
 	return c, l.Err()
 }
@@ -222,6 +246,19 @@ func runDay(ctx context.Context, args []string, lookup lookupFunc, readFile func
 	}
 	defer func() { _ = conn.Close() }()
 
+	logger := logging.New(os.Stderr, eod.Service, slog.LevelInfo)
+	var rec eod.Reconciler = reconOff{}
+	if cfg.Recon == nil {
+		logger.WarnContext(ctx, "reconciliation is off: RECON_DATABASE_URL is not set; the reconcile step will report not configured")
+	} else {
+		r, closeRecon, err := openReconciler(ctx, cfg.Recon, cfg.LedgerAddr, cfg.LedgerServer, logging.New(os.Stderr, recon.Service, slog.LevelInfo))
+		if err != nil {
+			return err
+		}
+		defer closeRecon()
+		rec = r
+	}
+
 	view := eod.PGLedgerView{Pool: ledgerPool}
 	var date time.Time
 	if *d == "open" {
@@ -231,10 +268,9 @@ func runDay(ctx context.Context, args []string, lookup lookupFunc, readFile func
 	} else {
 		date, _ = eod.ParseDate(*d)
 	}
-	plan := eod.Config{Ledger: view, SkipSeal: *skipSeal,
+	plan := eod.Config{Ledger: view, SkipSeal: *skipSeal, Reconciler: rec,
 		Statements: &eod.StatementsJob{Generator: &statements.Generator{Ledger: client}, Dir: *dir}}
-	o, err := eod.New(eod.PGStore{Pool: eodPool}, plan.Plan, eod.Options{Owner: cfg.Owner,
-		Logger: logging.New(os.Stderr, eod.Service, slog.LevelInfo)})
+	o, err := eod.New(eod.PGStore{Pool: eodPool}, plan.Plan, eod.Options{Owner: cfg.Owner, Logger: logger})
 	if err != nil {
 		return err
 	}

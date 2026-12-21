@@ -182,7 +182,15 @@ staff (no item).
 
 ## Needed elsewhere (not made here)
 
-1. **Ledger policy** (`internal/ledger/service/authz.go`): a `recon` caller,
+Status (issue #141): items 1, 4, 6, 7 and 8 are done (ledger migration
+00005, the `recon` policy rows, the `recon` certificate, `cmd/eod` building
+the reconciler and its suspense from `RECON_*`;
+`cmd/eod/recon_integration_test.go` runs end of day with it against the
+real ledger). Items 2, 3 and 5 (rail, payments, compose and `make migrate`)
+remain open. docs/design/end-of-day.md still says eod wires in no
+reconciliation.
+
+1. **Done.** **Ledger policy** (`internal/ledger/service/authz.go`): a `recon` caller,
    read-only, in three rows, plus the table in the comment:
 
    ```go
@@ -239,14 +247,14 @@ staff (no item).
    Same semantics as `PGPayments.Lookup` (the payments, their originals, their
    returns). Until then a recon login that is a member of
    `mizan_payments_reader` is created per environment.
-4. **eod wiring** (`cmd/eod/main.go`): build a `recon.Reconciler` (the same
+4. **Done.** **eod wiring** (`cmd/eod/main.go`): build a `recon.Reconciler` (the same
    configuration as `cmd/recon run`) and set `eod.Config.Reconciler`; drop
    "reconciliation (P3.9) is not wired in" from its comment and
    docs/design/end-of-day.md.
 5. **Compose and `make migrate`**: the recon database, its migrate login and
    secrets, like eod's.
 
-6. **Ledger code and policy for suspense** (P8.2). A migration
+6. **Done** (with `suspense:recon:AED`, item 8, in the same migration). **Ledger code and policy for suspense** (P8.2). A migration
    `migrations/ledger/00005_recon_suspense.sql`:
 
    ```sql
@@ -276,7 +284,7 @@ staff (no item).
    The database keeps recon to `recon_suspense` on settlement and suspense
    accounts only. The integration test applies exactly this row
    (`pendingSuspenseCode`, `ON CONFLICT DO NOTHING`) and these policy rows.
-7. **eod wiring for suspense** (`cmd/eod/main.go`): with item 4, also set
+7. **Done.** **eod wiring for suspense** (`cmd/eod/main.go`): with item 4, also set
    `Reconciler.Suspense = &recon.Suspense{Pool: <recon pool>, Ledger:
    <ledger client as recon>, SettlementAccountID, SuspenseAccountID,
    Currency: "AED"}` from `SUSPENSE_ACCOUNT_ID`. No new eod step: the
@@ -284,7 +292,7 @@ staff (no item).
    in Sync fails the step for a retry (Run is idempotent). A separate
    `suspense` step after `reconcile` would need a new step name and plan
    edge in `internal/eod/steps.go`; not needed now.
-8. **Bank set-up**: open the suspense account the items post to (the seeded
+8. **Done** (opened by migration 00005, like the accounts 00001 seeds; its id goes in `SUSPENSE_ACCOUNT_ID`). **Bank set-up**: open the suspense account the items post to (the seeded
    `suspense:AED` is shared with payments' held inbound payments and
    chargebacks; a dedicated `suspense:recon:AED`, liability, class suspense,
    keeps recon's items apart) and configure its id.

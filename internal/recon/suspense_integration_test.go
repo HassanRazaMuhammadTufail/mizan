@@ -15,10 +15,9 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/recon"
 )
 
-// pendingSuspenseCode is the proposed ledger migration
-// 00005_recon_suspense.sql (docs/design/reconciliation.md, "Breaks to
-// suspense"), applied the way goose would. Until the ledger carries it the
-// test adds the code itself; once it does, ON CONFLICT makes this a no-op.
+// pendingSuspenseCode is the row ledger migration 00005_recon_suspense.sql
+// adds. The ledger now carries it, so ON CONFLICT makes this a no-op; it is
+// kept so the test still states exactly the row it relies on.
 const pendingSuspenseCode = `INSERT INTO ledger.txn_codes VALUES
  ('recon_suspense', 'Reconciliation break moved to suspense by maker-checker, or its reversal when the break is resolved', '{recon}', '{posted}', '{settlement,suspense}')
 ON CONFLICT (code) DO NOTHING`
@@ -30,12 +29,11 @@ func TestIntegrationBreaksToSuspense(t *testing.T) {
 	if _, err := e.ldb.Owner.Exec(ctx, pendingSuspenseCode); err != nil {
 		t.Fatal(err)
 	}
-	a, err := e.prove.OpenAccount(e.as(), &ledgerv1.OpenAccountRequest{Code: "suspense:recon:AED",
-		Type: ledgerv1.AccountType_ACCOUNT_TYPE_LIABILITY, AccountClass: ledgerv1.AccountClass_ACCOUNT_CLASS_SUSPENSE, Currency: "AED"})
-	if err != nil {
+	// Ledger migration 00005 opens the account.
+	var suspAcct string
+	if err := e.ldb.Owner.QueryRow(ctx, `SELECT id::text FROM ledger.accounts WHERE code = 'suspense:recon:AED'`).Scan(&suspAcct); err != nil {
 		t.Fatal(err)
 	}
-	suspAcct := a.GetId()
 	sus := &recon.Suspense{Pool: e.d.reconApp, Ledger: e.ledgerAs(recon.Service), SettlementAccountID: e.settle,
 		SuspenseAccountID: suspAcct, Currency: "AED", Logger: e.rec.Logger}
 	e.rec.Suspense = sus

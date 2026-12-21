@@ -184,6 +184,22 @@ func TestLedgerPolicy(t *testing.T) {
 	}
 }
 
+// TestReconPolicy checks the recon caller against every ledger RPC: the
+// three reads and Post and Reverse (for recon_suspense), nothing else.
+func TestReconPolicy(t *testing.T) {
+	p := LedgerPolicy()
+	allowed := map[string]bool{"GetAccount": true, "ListEntries": true, "GetBusinessDay": true, "Post": true, "Reverse": true}
+	for _, d := range ledgerv1.LedgerService_ServiceDesc.Methods {
+		m := "/mizan.ledger.v1.LedgerService/" + d.MethodName
+		if got := p.Allows(m, "recon"); got != allowed[d.MethodName] {
+			t.Errorf("recon calling %s: allowed = %v, want %v", d.MethodName, got, allowed[d.MethodName])
+		}
+	}
+	if !p.Allows("/grpc.health.v1.Health/Check", "recon") {
+		t.Error("recon may not call the health check")
+	}
+}
+
 // TestPolicyCoversEveryRPC makes the policy and the server agree: every
 // method the server serves has its own row (so a new RPC is neither
 // silently open nor silently closed), and every row names a method that
