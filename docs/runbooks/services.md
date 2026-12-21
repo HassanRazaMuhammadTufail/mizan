@@ -124,9 +124,9 @@ make recon-run ARGS='show -date 2026-12-21'
   `RAIL_STATEMENT_ACCOUNTS`, one IBAN at a time, and outbound payments name
   each customer's own IBAN as debtor, so no fixed list covers them. Run the
   recon job after eod instead (it reads the participant-wide camt.053).
-- recon reads payments as `mizan_recon_payments_reader` (in
-  `mizan_payments_reader`, masked columns only; `make recon-login` creates
-  it), the ledger and the rail with the `recon` certificate.
+- recon reads payments over gRPC (`ListPaymentsForReconciliation`, the only
+  payments RPC the `recon` caller may use; it holds no payments database
+  login), and the ledger and the rail, all with the `recon` certificate.
 - The ledger closes a business day once it has been open
   `LEDGER_DAY_CLOSE_EVERY` (default 30s; the worker checks every 30s, so a
   day lasts 30 to 60s). Business dates therefore run ahead of the calendar
@@ -160,7 +160,8 @@ call presents the certificate of the service that would make it:
    ledger: authorise 75.00 (a 75.00 hold), capture it (posted).
 6. The `payment.settled` events of those payments, published to
    `payments.events.v1` as the `payments` certificate exactly as the outbox
-   publisher would (payments has none yet); AML must raise a structuring
+   publisher would (payments has one since #182, but compose does not turn
+   it on yet: see below); AML must raise a structuring
    alert on Beta with all five transfers in its evidence (read as staffapi).
 7. Balances: Alpha 575.00, Beta 45,250.00, Gamma 13,000.00, Delta 12,000.00,
    nothing pending.
@@ -181,13 +182,14 @@ Not wired here, because the code is not on develop yet:
   publishers to compose, their topics' ACLs are already in
   `deploy/kafka/init.sh` for ledger and customers; add `cards.events.v1` and
   `product.events.v1` with their producers' Write ACLs.
-- payments' own outbox publisher (none in any PR yet): then make smoke stops
-  publishing `payment.settled` itself and waits for payments' events.
+- payments' outbox publisher (#182): compose does not set payments'
+  `OUTBOX_DATABASE_URL` / `KAFKA_BROKERS` yet, so its events stay in
+  `payments.outbox` and make smoke publishes `payment.settled` itself.
+  Turning it on means the publisher login's DSN, the brokers, a Write ACL on
+  `payments.events.v1` for `payments`, and make smoke no longer publishing,
+  or AML would see each payment twice.
 - #156 (AML triage worker): a service in profile `ai`, with its model API
   key as a secret file.
-- #177 (recon reads payments over gRPC): drop `mizan_recon_payments_reader`,
-  `recon_payments_database_url` and `recon-login`'s reader part; give recon
-  `PAYMENTS_ADDR` and the recon certificate.
 - #158 (eod closes the day and runs the product engine): eod then needs the
   `eod` certificate for CloseBusinessDay and the product certificate or a
   product job; make smoke can then close D itself instead of waiting.

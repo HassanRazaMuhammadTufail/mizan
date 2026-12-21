@@ -488,11 +488,12 @@ services:
   # recon: reconciles the rail position for one closed business date
   # (docs/design/reconciliation.md): the rail's participant-wide camt.053,
   # the payments records and the ledger's settlement account. Its own
-  # database as mizan_recon_app_login; payments as
-  # mizan_recon_payments_reader (a member of mizan_payments_reader, masked
-  # columns only, created by `make recon-login`); the ledger and the rail
-  # with the "recon" certificate, which the rail lets read statements and
-  # nothing else (statement_readers in deploy/rail/participants.json).
+  # database as mizan_recon_app_login; payments over gRPC
+  # (ListPaymentsForReconciliation, the one payments RPC the "recon" caller
+  # may use; recon holds no payments database login), and the ledger and the
+  # rail, all with the "recon" certificate, which the rail lets read
+  # statements and nothing else (statement_readers in
+  # deploy/rail/participants.json).
   # RAIL_SETTLEMENT_ACCOUNT_ID and SUSPENSE_ACCOUNT_ID come from
   # .secrets/recon.env (`make service-env`).
   #   docker compose --profile jobs run --rm recon run -date YYYY-MM-DD
@@ -514,7 +515,7 @@ services:
     environment:
       MIZAN_SERVICE: recon
       RECON_DATABASE_URL_FILE: /run/secrets/recon_database_url
-      PAYMENTS_DATABASE_URL_FILE: /run/secrets/recon_payments_database_url
+      PAYMENTS_ADDR: payments:9090
       LEDGER_ADDR: ledger:9090
       TLS_CERT_FILE: /certs/recon.crt
       TLS_KEY_FILE: /certs/recon.key
@@ -525,7 +526,6 @@ services:
       RAIL_TLS_CA_FILE: /certs/ca.crt
     secrets:
       - recon_database_url
-      - recon_payments_database_url
     volumes:
       - ./.certs/recon.crt:/certs/recon.crt:ro
       - ./.certs/recon.key:/certs/recon.key:ro
@@ -878,8 +878,6 @@ secrets:
     file: ./.secrets/cards_database_url
   recon_database_url:
     file: ./.secrets/recon_database_url
-  recon_payments_database_url:
-    file: ./.secrets/recon_payments_database_url
   customers_database_url:
     file: ./.secrets/customers_database_url
   payments_database_url:

@@ -266,9 +266,11 @@ func onboard(ctx context.Context, c clients, runID string, i int, name string) (
 	fmt.Printf("customer %s status=%s screening=%s name=%s\n", cu.id, r.GetCustomer().GetStatus(),
 		r.GetCustomer().GetScreeningStatus(), r.GetCustomer().GetFullNameMasked())
 
-	sys := actor(ctx, "x-mizan-actor", "system:smoke")
-	step("customers.SubmitKyc (as onboarding): %s", cu.id)
-	k, err := c.customers.SubmitKyc(sys, &customersv1.SubmitKycRequest{
+	// The customer submits their own KYC through onboarding, which may only
+	// act for a customer actor (#171).
+	me := actor(ctx, "x-mizan-actor", "customer:"+cu.sub)
+	step("customers.SubmitKyc (as onboarding, customer:%s): %s", cu.sub, cu.id)
+	k, err := c.customers.SubmitKyc(me, &customersv1.SubmitKycRequest{
 		IdempotencyKey: fmt.Sprintf("smoke-%s-k%d", runID, i), CustomerId: cu.id,
 		Method:            customersv1.KycMethod_KYC_METHOD_EMIRATES_ID_MOCK,
 		DocumentExpiresOn: &date.Date{Year: 2030, Month: 6, Day: 30},
@@ -281,7 +283,7 @@ func onboard(ctx context.Context, c clients, runID string, i int, name string) (
 		if len(accounts) > 0 {
 			return true, "", nil
 		}
-		s, err := c.customers.GetKycStatus(sys, &customersv1.GetKycStatusRequest{CustomerId: cu.id})
+		s, err := c.customers.GetKycStatus(me, &customersv1.GetKycStatusRequest{CustomerId: cu.id})
 		if err != nil {
 			return false, "", fmt.Errorf("GetKycStatus: %w", err)
 		}

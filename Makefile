@@ -117,9 +117,9 @@ EDGE_SECRETS := kong_key_mobile_app kong_key_partner_demo keycloak_edge_check_se
 secrets: ## Create local secrets for compose (git-ignored)
 	@mkdir -p .secrets && chmod 700 .secrets
 	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token openbao_customers_token openbao_cards_token \
-	  customers_migrate_password customers_app_password payments_migrate_password payments_app_password \
+	  customers_migrate_password customers_app_password payments_migrate_password payments_app_password payments_counterparty_ref_key \
 	  eod_migrate_password eod_app_password eod_ledger_reader_password aml_migrate_password aml_app_password \
-	  cards_migrate_password cards_app_password recon_migrate_password recon_app_password recon_payments_reader_password $(EDGE_SECRETS); do \
+	  cards_migrate_password cards_app_password recon_migrate_password recon_app_password $(EDGE_SECRETS); do \
 	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
 	done
 	@for k in customer_idp_rsa keycloak_realm_rsa; do \
@@ -142,8 +142,7 @@ ledger-dsn:
 # The other services' DSNs, one secret file each, built the same way from
 # their app logins' passwords. eod has two: its own run log, and the ledger
 # database as mizan_eod_ledger_reader (a member of mizan_ledger_reader).
-# recon has two too: its own database, and payments as
-# mizan_recon_payments_reader (a member of mizan_payments_reader).
+# recon reads payments over gRPC, so it has only its own database.
 # dsn NAME,LOGIN,PASSWORD-FILE,DATABASE
 define dsn
 	@test -f .secrets/$(1) || (umask 077; \
@@ -158,7 +157,6 @@ service-dsns:
 	$(call dsn,aml_database_url,mizan_aml_app_login,aml_app_password,aml)
 	$(call dsn,cards_database_url,mizan_cards_app_login,cards_app_password,cards)
 	$(call dsn,recon_database_url,mizan_recon_app_login,recon_app_password,recon)
-	$(call dsn,recon_payments_database_url,mizan_recon_payments_reader,recon_payments_reader_password,payments)
 
 # Ledger account ids the ledger migrations generate, read after migrating
 # into env files compose passes on (.secrets/, git-ignored):
@@ -405,12 +403,6 @@ cards-login: secrets
 	$(call login_pair,cards)
 recon-login: secrets
 	$(call login_pair,recon)
-	@(echo "SELECT 'CREATE ROLE mizan_recon_payments_reader LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mizan_recon_payments_reader') \\gexec"; \
-	  echo "GRANT mizan_payments_reader TO mizan_recon_payments_reader WITH INHERIT TRUE, SET FALSE;"; \
-	  echo "GRANT CONNECT ON DATABASE payments TO mizan_recon_payments_reader;"; \
-	  printf '\\set pw '; cat .secrets/recon_payments_reader_password; \
-	  echo "ALTER ROLE mizan_recon_payments_reader PASSWORD :'pw';") \
-	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 
 SERVICE_LOGINS := ledger-login customers-login payments-login eod-login aml-login cards-login recon-login
 migrate: $(SERVICE_LOGINS) ## Apply every service's migrations (ledger, customers, payments, eod, aml, cards, recon), each as its owner role over TLS
