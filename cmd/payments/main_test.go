@@ -11,17 +11,69 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/fraud"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/service"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken/usertokentest"
 )
 
 func env(kv map[string]string) func(string) (string, bool) {
 	return func(k string) (string, bool) { v, ok := kv[k]; return v, ok }
 }
 
-func noFiles(string) ([]byte, error) { return nil, errors.New("no such file") }
+// customerKey is a throwaway customer identity provider's public key, the
+// one file every config here can read.
+var customerKey = func() []byte {
+	i, err := usertokentest.New()
+	if err != nil {
+		panic(err)
+	}
+	b, err := i.PublicPEM()
+	if err != nil {
+		panic(err)
+	}
+	return b
+}()
+
+func noFiles(p string) ([]byte, error) {
+	if p == "/run/secrets/customer_idp_rsa_pub" {
+		return customerKey, nil
+	}
+	return nil, errors.New("no such file")
+}
 
 var base = map[string]string{ //nolint:gosec // file paths, not credentials
 	"TLS_CERT_FILE": "/c/payments.crt", "TLS_KEY_FILE": "/c/payments.key", "TLS_CA_FILE": "/c/ca.crt",
 	"LEDGER_ADDR": "ledger:9090", "CUSTOMERS_ADDR": "customers:9090",
+	"CUSTOMER_TOKEN_ISSUER": "mizan-customer-idp-demo", "CUSTOMER_TOKEN_KEY_FILE": "/run/secrets/customer_idp_rsa_pub",
+}
+
+// The customer plane's token is verified again here (defence in depth):
+// without the issuer and key the service does not start, and the identity
+// it uses carries the verifier.
+func TestConfigCustomerToken(t *testing.T) {
+	kv := map[string]string{}
+	for k, v := range base {
+		if !strings.HasPrefix(k, "CUSTOMER_TOKEN_") {
+			kv[k] = v
+		}
+	}
+	_, err := loadPaymentsConfig(env(kv), noFiles)
+	if err == nil || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_ISSUER") || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_KEY_FILE") {
+		t.Fatalf("started without the customer token key: %v", err)
+	}
+	for name, bad := range map[string]map[string]string{
+		"unreadable key": {"CUSTOMER_TOKEN_KEY_FILE": "/nowhere"},
+		"long lifetime":  {"CUSTOMER_TOKEN_MAX_LIFETIME": "1h"},
+	} {
+		if _, err := loadPaymentsConfig(env(with(bad)), noFiles); err == nil || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+	c, err := loadPaymentsConfig(env(with(map[string]string{"CUSTOMER_TOKEN_AUDIENCE": "mizan-customer-api"})), noFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := c.CustomerTokens; v == nil || v.Key == nil || v.Issuer != "mizan-customer-idp-demo" || v.Audience != "mizan-customer-api" {
+		t.Fatalf("verifier = %+v", v)
+	}
 }
 
 func with(kv map[string]string) map[string]string {

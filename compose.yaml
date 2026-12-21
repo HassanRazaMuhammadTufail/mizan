@@ -186,10 +186,15 @@ services:
       OPENBAO_ADDR: http://openbao:8200
       OPENBAO_ALLOW_PLAINTEXT: "true"
       OPENBAO_TOKEN_FILE: /run/secrets/openbao_customers_token
+      # The customer token, checked again behind Kong (docs/runbooks/edge.md):
+      # the key Kong pins for the demo customer identity provider.
+      CUSTOMER_TOKEN_ISSUER: mizan-customer-idp-demo
+      CUSTOMER_TOKEN_KEY_FILE: /run/secrets/customer_idp_rsa_pub
     secrets:
       - customers_database_url
       - customers_outbox_database_url
       - openbao_customers_token
+      - customer_idp_rsa_pub
     ports:
       - "127.0.0.1:${CUSTOMERS_HTTP_PORT:-8181}:8080"
     volumes:
@@ -253,10 +258,14 @@ services:
       #   PAYEE_COOLING_OFF=10s make up smoke
       # make smoke then checks that the new payee is refused at once and paid after the wait.
       PAYEE_COOLING_OFF: ${PAYEE_COOLING_OFF:-0s}
+      # The customer token, checked again behind Kong (docs/runbooks/edge.md).
+      CUSTOMER_TOKEN_ISSUER: mizan-customer-idp-demo
+      CUSTOMER_TOKEN_KEY_FILE: /run/secrets/customer_idp_rsa_pub
     secrets:
       - payments_database_url
       - payments_outbox_database_url
       - payments_counterparty_ref_key
+      - customer_idp_rsa_pub
     ports:
       - "127.0.0.1:${PAYMENTS_HTTP_PORT:-8182}:8080"
     volumes:
@@ -981,6 +990,8 @@ secrets:
     file: ./.secrets/cards_outbox_database_url
   keycloak_realm_rsa_pub:
     file: ./.secrets/keycloak_realm_rsa.pub
+  customer_idp_rsa_pub:
+    file: ./.secrets/customer_idp_rsa.pub
   ledger_database_url:
     file: ./.secrets/ledger_database_url
   postgres_password:

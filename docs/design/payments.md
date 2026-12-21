@@ -248,6 +248,20 @@ Staff and job actors are not resolved (no call). The customers calls that
 follow (`GetKycStatus`, `GetCustomerLimits`) still carry the customer actor,
 so customers checks the same binding a second time on its side.
 
+**The token behind the actor (phase 10, defence in depth).** Before any of
+this, `CertIdentity` checks that a call from the `api` certificate (Kong's
+customer plane) carries the customer's token in `authorization`, verifies it
+against the pinned key Kong also holds (`internal/platform/usertoken`), and
+requires `x-mizan-actor` to be `customer:<token sub>`. Anything else (no
+token, a forged, expired or wrong-issuer one, someone else's, or a `user:` or
+`system:` actor) is `UNAUTHENTICATED` `IDENTITY_MISSING` before a key is
+claimed or anything is read. Other callers (`console`, `staffapi`, `recon`,
+`prove`) carry no customer token and are unchanged; payments' own calls to
+customers and the ledger carry the actor, not the token, since payments has
+verified it. `CUSTOMER_TOKEN_ISSUER` and `CUSTOMER_TOKEN_KEY_FILE` are
+required under mutual TLS (`docs/runbooks/edge.md`, "The customer token,
+checked twice").
+
 ### Flow
 
 1. **Validate** the request and the caller (nothing written on a refusal here).

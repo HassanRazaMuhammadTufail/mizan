@@ -234,8 +234,10 @@ pass on what a client wrote:
    (`[A-Za-z0-9_.-]{1,64}`), or the request is refused with 401.
 3. **Nothing else claims identity.** `x-mizan-service` is never set (the
    backend takes the service from Kong's certificate). The API key is not
-   forwarded (`hide_credentials`). The `Authorization` token is forwarded, so a
-   backend can verify the person again as ADR-007 asks; none does yet.
+   forwarded (`hide_credentials`). The `Authorization` token is forwarded
+   (the jwt plugin leaves it in place), and the backend verifies the person
+   again as ADR-007 asks: the staff API on the staff plane, customers and
+   payments on the customer plane (below).
 4. Kong also sends its own `x-consumer-id`, `x-consumer-username` and
    `x-credential-identifier`, and the usual `x-forwarded-*`. Backends must not
    use them for identity; only `x-mizan-*` counts.
@@ -250,6 +252,57 @@ token again itself and refuses an `x-mizan-actor` that is not
 `user:<token sub>`; it forwards neither the token nor Kong's
 `x-mizan-client-id` to the services, only the actor and Kong's correlation
 id.
+
+## The customer token, checked twice
+
+Kong is not the only check on the customer plane. Before phase 10 customers
+and payments believed `x-mizan-actor: customer:<sub>` from whoever held the
+`onboarding` or `api` client certificate (Kong's customer-plane identities):
+anything that obtained one of those certificates, or a Kong misconfiguration,
+could act as any customer. Now both services verify the customer's token
+themselves (`internal/platform/usertoken`, the same rules Kong applies, plus
+a required `iat`):
+
+| Caller certificate | Service | What is required |
+|---|---|---|
+| `onboarding` | customers | `authorization: Bearer <customer token>`: RS256, signed by the pinned key, `iss` = `CUSTOMER_TOKEN_ISSUER`, `aud` contains `CUSTOMER_TOKEN_AUDIENCE` if set, not expired (30 s leeway), `exp - iat` at most 15 minutes; and `x-mizan-actor` exactly `customer:<sub>` |
+| `api` | payments | the same |
+| `payments`, `staffapi`, `console`, `aml`, `recon`, `eod`, `prove` | either | unchanged: the actor is the calling service's word, from its certificate's authority |
+
+Refusals are `UNAUTHENTICATED` with ErrorInfo reason `IDENTITY_MISSING`, the
+services' existing reason for an identity they cannot accept, decided before
+any handler reads or writes. The message gives the reason in a word or two
+(`expired`, `signature`, `issuer`, `x-mizan-actor does not match the customer
+token`), never a claim value. Through Kong a customer never sees these:
+Kong refuses the same tokens first, and it sets the actor from the token it
+forwards. They show up when something other than Kong presents the
+customer-plane certificates.
+
+Configuration (both services; `compose.yaml` sets the first two):
+
+| Variable | Value |
+|---|---|
+| `CUSTOMER_TOKEN_ISSUER` | `mizan-customer-idp-demo` (required under mutual TLS) |
+| `CUSTOMER_TOKEN_KEY_FILE` | `/run/secrets/customer_idp_rsa_pub`, from `.secrets/customer_idp_rsa.pub`, the file Kong pins (required under mutual TLS) |
+| `CUSTOMER_TOKEN_AUDIENCE` | optional; unset means `aud` is not checked (the demo issuer sets none, Kong checks none) |
+| `CUSTOMER_TOKEN_MAX_LIFETIME` | optional, default and ceiling 15m (Kong's `maximum_expiration`) |
+
+The services refuse to start without the issuer and key under mutual TLS
+(fail closed), rather than start and log a warning: a deployment that
+forgets them would otherwise run with the old trust. The cost is that every
+environment must provision the customer issuer's public key to customers and
+payments as well as to Kong, and a key rotation now changes three places (no
+JWKS fetch, as for staff).
+
+The key is pinned, not fetched. A token Kong accepts but the services refuse
+is a configuration mismatch (different key file or issuer): the edge check
+then fails on the customer routes with `UNAUTHENTICATED`.
+
+What it does not cover: a holder of the `prove` certificate (the proof
+harness) may still assert a customer actor without a token, as may
+`payments` towards customers; both are service identities trusted to speak
+for a customer they checked. Keep the `prove` certificate out of deployed
+environments.
 
 Responses carry no `Server`, `Via` or `X-Kong-*` header. Kong's own errors are
 generic (`Unauthorized`, `Unavailable`, "The upstream server is timing out",
@@ -426,6 +479,9 @@ service in compose; in the #136 run they showed `Refused (unavailable)`).
 - Kong reaches the console's static server over plain HTTP on the compose
   network (public files, no tokens). Say if TLS is wanted for consistency.
 - Kong pins Keycloak's public key instead of fetching the JWKS.
-- Backends do not yet verify the forwarded token themselves. Customers scopes a
-  `customer:<sub>` actor to the customer bound to `sub`, and payments resolves
-  the subject through customers before its own checks (issue #123).
+- The customer-plane backends (customers, payments) and the staff API verify
+  the forwarded token themselves against a pinned key (no JWKS); services
+  further in (the ledger, customers when payments calls it) take the actor
+  from the calling service's certificate. Customers scopes a `customer:<sub>`
+  actor to the customer bound to `sub`, and payments resolves the subject
+  through customers before its own checks (issue #123).

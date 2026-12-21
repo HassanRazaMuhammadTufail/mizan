@@ -10,6 +10,8 @@ import (
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/service"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls/mtlstest"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken/usertokentest"
 )
 
 func env(kv map[string]string) func(string) (string, bool) {
@@ -29,9 +31,72 @@ var base = map[string]string{ //nolint:gosec // file paths, not credentials
 	"TLS_CERT_FILE": "/c/customers.crt", "TLS_KEY_FILE": "/c/customers.key", "TLS_CA_FILE": "/c/ca.crt",
 	"OPENBAO_ADDR": "https://openbao:8200", "OPENBAO_TOKEN_FILE": "/run/secrets/openbao_customers_token",
 	"LEDGER_ADDR": "ledger:9090", "SCREENING_UN_LIST_FILE": "/lists/un.xml", "SCREENING_PEP_LIST_FILE": "/lists/pep.csv",
+	"CUSTOMER_TOKEN_ISSUER": "mizan-customer-idp-demo", "CUSTOMER_TOKEN_KEY_FILE": "/run/secrets/customer_idp_rsa_pub",
 }
 
-var secretFiles = map[string]string{"/run/secrets/openbao_customers_token": "fake-token-for-tests\n"}
+var secretFiles = map[string]string{
+	"/run/secrets/openbao_customers_token": "fake-token-for-tests\n",
+	"/run/secrets/customer_idp_rsa_pub":    customerKeyPEM(),
+}
+
+// customerKeyPEM is a throwaway customer identity provider's public key.
+func customerKeyPEM() string {
+	i, err := usertokentest.New()
+	if err != nil {
+		panic(err)
+	}
+	b, err := i.PublicPEM()
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
+}
+
+// The customer plane's token is verified again here (defence in depth):
+// without the issuer and key the service does not start, and the identity
+// it uses carries the verifier.
+func TestConfigCustomerToken(t *testing.T) {
+	kv := map[string]string{}
+	for k, v := range base {
+		if !strings.HasPrefix(k, "CUSTOMER_TOKEN_") {
+			kv[k] = v
+		}
+	}
+	_, err := loadCustomersConfig(env(kv), files(secretFiles))
+	if err == nil || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_ISSUER") || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_KEY_FILE") {
+		t.Fatalf("started without the customer token key: %v", err)
+	}
+	for name, bad := range map[string]map[string]string{
+		"unreadable key": {"CUSTOMER_TOKEN_KEY_FILE": "/nowhere"},
+		"not a key":      {"CUSTOMER_TOKEN_KEY_FILE": "/run/secrets/openbao_customers_token"}, //nolint:gosec // a file path, not a credential
+		"long lifetime":  {"CUSTOMER_TOKEN_MAX_LIFETIME": "1h"},
+	} {
+		kv := map[string]string{}
+		for k, v := range base {
+			kv[k] = v
+		}
+		for k, v := range bad {
+			kv[k] = v
+		}
+		if _, err := loadCustomersConfig(env(kv), files(secretFiles)); err == nil || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_") {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+
+	c, err := loadCustomersConfig(env(base), files(secretFiles))
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := c.CustomerTokens
+	if v == nil || v.Key == nil || v.Issuer != "mizan-customer-idp-demo" || v.Audience != "" || v.MaxLifetime != usertoken.DefaultMaxLifetime {
+		t.Fatalf("verifier = %+v", v)
+	}
+	c.TLS = mtlstest.NewCA(t, "ca").Issue("customers")
+	_, id, err := transport(c, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if ci, ok := id.(service.CertIdentity); err != nil || !ok || ci.CustomerTokens != v {
+		t.Fatalf("identity %#v, err %v: want CertIdentity with the verifier", id, err)
+	}
+}
 
 func TestConfigDefaults(t *testing.T) {
 	c, err := loadCustomersConfig(env(base), files(secretFiles))

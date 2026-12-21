@@ -14,6 +14,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken"
 )
 
 // Metadata keys a caller sets. Service and actor are the same as the
@@ -60,10 +61,20 @@ type IdentityFromContext interface {
 // caller's verified mTLS client certificate, the actor and API client come
 // from headers the authenticated service asserts. An x-mizan-service
 // header, if present, must name the certificate's service.
-type CertIdentity struct{}
+//
+// On the customer plane (the api certificate, which Kong presents) the
+// actor header is not taken on trust: the call must carry the customer's
+// token, which Kong forwards in authorization, and the actor must be
+// customer:<the token's subject> (defence in depth, docs/design/payments.md
+// "Customer actors"). Every other caller is unchanged.
+type CertIdentity struct {
+	// CustomerTokens verifies the customer token on api calls. Nil refuses
+	// every api call: the customer plane is never trusted without it.
+	CustomerTokens *usertoken.Verifier
+}
 
 // Identity implements IdentityFromContext.
-func (CertIdentity) Identity(ctx context.Context) (Caller, error) {
+func (ci CertIdentity) Identity(ctx context.Context) (Caller, error) {
 	svc, err := CertService(ctx)
 	if err != nil {
 		return Caller{}, err
@@ -74,7 +85,30 @@ func (CertIdentity) Identity(ctx context.Context) (Caller, error) {
 			return Caller{}, identityError("x-mizan-service does not match the client certificate")
 		}
 	}
-	return callerFrom(svc, md)
+	c, err := callerFrom(svc, md)
+	if err != nil {
+		return Caller{}, err
+	}
+	if svc == API {
+		if err := customerTokenMatches(ci.CustomerTokens, md, c.Actor); err != nil {
+			return Caller{}, err
+		}
+	}
+	return c, nil
+}
+
+// customerTokenMatches refuses a customer-plane call whose token is
+// missing, invalid or names someone other than the actor. The refusal says
+// why in a few words (expired, signature...), never a claim value.
+func customerTokenMatches(v *usertoken.Verifier, md metadata.MD, actor string) error {
+	want, err := v.CustomerActor(md)
+	if err != nil {
+		return identityError("customer token refused: " + usertoken.RefusalReason(err))
+	}
+	if actor != want {
+		return identityError("x-mizan-actor does not match the customer token")
+	}
+	return nil
 }
 
 // CertService returns the calling service's name from its verified client
