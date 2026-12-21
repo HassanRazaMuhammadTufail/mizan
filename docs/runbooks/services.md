@@ -1,104 +1,213 @@
 # Runbook: the local service stack
 
-`make up` runs Postgres, OpenBao, the ledger, customers, payments and the
-instant-payment rail simulator (compose profile `core`). The card network
-simulator is profile `sims` (`make sims-up`); statements, the product engine
-and the end-of-day orchestrator are one-shot jobs in profile `jobs`. The
-ledger has its own runbook (ledger.md); Kafka and the edge have theirs.
+`make up` runs the whole platform: every service in `compose.yaml`, wired as
+production would be (mutual TLS between every pair, one database login per
+service, secrets as files, ports on 127.0.0.1 only). `make smoke` drives it
+end to end. The ledger has its own runbook (ledger.md); Kafka and the edge
+have theirs (kafka.md, edge.md).
+
+| Profile | Services | Started by |
+|---|---|---|
+| `core` | Postgres, OpenBao, ledger, customers, payments, rail simulator | `make up`, `make up-core` |
+| `cards` | cards service, card network simulator (cardnet) | `make up`, `make cards-up` |
+| `events` | Kafka, AML service | `make up`, `make kafka-up` (Kafka only) |
+| `edge` | Kong, Keycloak, staff API, console | `make up`, `make edge-up` |
+| `jobs` | statements, product, eod, recon (one-shot) | `docker compose run`, `make statements`, `make product-run`, `make eod-run`, `make recon-run` |
 
 ## Start, check, stop
 
 ```bash
-make up         # secrets, certs, Postgres + OpenBao, logins, migrations, services
-make smoke      # end to end: customers, internal transfer, outbound over the rail
+make up         # secrets, certs, Postgres + OpenBao, logins, migrations, every service, the jobs' images
+make smoke      # end to end, about 30s: see "The smoke test"
 make down       # stop, keep data; make down V=1 also deletes the volumes
+make up-core    # only the core profile (no Kafka, cards or edge), about 0.3 GB
 ```
+
+A second stack beside another one: set `COMPOSE_PROJECT_NAME` (its own
+containers, network and volumes), `MIZAN_TAG` (its own image tags, so
+another checkout's `make up` does not rebuild yours) and the host ports
+(`POSTGRES_PORT`, `OPENBAO_PORT`, `LEDGER_GRPC_PORT`, `LEDGER_HTTP_PORT`,
+`CUSTOMERS_HTTP_PORT`, `PAYMENTS_HTTP_PORT`, `RAIL_HTTP_PORT`,
+`CARDNET_HTTP_PORT`, `CARDS_HTTP_PORT`, `AML_HTTP_PORT`,
+`STAFFAPI_HTTP_PORT`, `KAFKA_PORT`, `KONG_PORT`, `KEYCLOAK_PORT`). Every make
+target, `make smoke` included, follows them.
 
 `make up` in order:
 
-1. `make secrets` and `make certs`: passwords and DSN files in `.secrets/`,
-   the local CA and one certificate per service in `.certs/`.
-2. Postgres and OpenBao, waited on by their healthchecks.
+1. `make secrets` and `make certs`: passwords, DSN files and OpenBao tokens
+   in `.secrets/`, the local CA and one certificate per service in `.certs/`.
+2. Postgres and OpenBao, waited on by their healthchecks. OpenBao's
+   entrypoint sets up the transit keys and one narrow token each for the
+   ledger (ledger-seal), customers (customers-pii) and cards
+   (cards-tokenize).
 3. `make migrate`: sets each migrate and app login's password from
    `.secrets/` (`ledger-login`, `customers-login`, `payments-login`,
-   `eod-login`), then goose runs every service's migrations (ledger,
-   customers, payments, eod) as that service's owner role over TLS.
-4. `make payments-env`: the ledger migration creates `settlement:aani:AED`
-   with a generated id; its id goes into `.secrets/payments.env` as
-   `RAIL_SETTLEMENT_ACCOUNT_ID` for payments.
-5. ledger, customers, payments and rail, then `make services-ready` waits
-   for each one's `/readyz` (the images have no shell, so there is no compose
-   healthcheck).
+   `eod-login`, `aml-login`, `cards-login`, `recon-login`; eod and recon also
+   get their per-environment reader logins), then goose runs every service's
+   migrations as that service's owner role over TLS.
+4. `make service-env`: ledger account ids the migrations generate, into
+   `.secrets/payments.env` (settlement:aani:AED), `.secrets/cards.env`
+   (settlement:cards:AED, suspense:AED) and `.secrets/recon.env`
+   (settlement:aani:AED, suspense:recon:AED).
+5. ledger, customers, payments, rail, cards and cardnet; `make
+   services-ready cards-ready` waits for each `/readyz` (the images have no
+   shell, so there is no compose healthcheck).
+6. `make kafka-up` (broker, then topics and ACLs), then AML.
+7. `make edge-up`: Keycloak, the console, the staff API, Kong.
+8. `make jobs-build`: the jobs' images.
 
 ## What runs where
 
-| Service | Certificate (CN) | Network | Health on the host | Memory limit |
-|---|---|---|---|---|
-| ledger | ledger | ledger:9090 (also 127.0.0.1:9090) | 127.0.0.1:8080 | 128m |
-| customers | customers | customers:9090 | 127.0.0.1:8181 | 128m |
-| payments | payments | payments:9090, rail callback payments:8443 | 127.0.0.1:8182 | 128m |
-| rail | simulators | rail:8443 (control API on its own loopback) | 127.0.0.1:8183 | 64m |
-| cardnet (`sims`) | simulators | control API on its own loopback | 127.0.0.1:8184 | 64m |
-| statements, product, eod (`jobs`) | statements, product, statements | — | — | 64m each |
+| Service | Certificate (CN) | Network | Health on the host | Memory limit | Measured |
+|---|---|---|---|---|---|
+| ledger | ledger | ledger:9090 (also 127.0.0.1:9090) | 127.0.0.1:8080 | 128m | 10 MiB |
+| customers | customers | customers:9090 | 127.0.0.1:8181 | 128m | 10 MiB |
+| payments | payments | payments:9090, rail callback payments:8443 | 127.0.0.1:8182 | 128m | 11 MiB |
+| rail | simulators | rail:8443, control API on its loopback (8081) | 127.0.0.1:8183 | 64m | 8 MiB |
+| cards | cards | ISO 8583 cards:8583, chargebacks cards:8443 | 127.0.0.1:8187 | 128m | 8 MiB |
+| cardnet | simulators | the rail's namespace; control API on its loopback (8082) | 127.0.0.1:8184 (published by rail) | 64m | 4 MiB |
+| aml | aml | aml:9090; Kafka group aml.alerts | 127.0.0.1:8186 | 128m | 11 MiB |
+| staffapi | staffapi | staffapi:9090 | 127.0.0.1:8185 | 64m | 3 MiB |
+| console | — (Kong presents "console") | console:8080 | — | 32m | 4 MiB |
+| kong | kong (server) | 127.0.0.1:8443 | — | 384m | 104 MiB |
+| keycloak | keycloak (server) | 127.0.0.1:8543 | — | 1g | 495 MiB |
+| kafka | kafka | kafka:9092, 127.0.0.1:9093 | — | 1g | 422 MiB |
+| postgres | postgres (server) | 127.0.0.1:5432 | — | 512m | 99 MiB |
+| openbao | — | 127.0.0.1:8200 | — | 128m | 37 MiB |
+| statements, product, eod, recon (`jobs`) | statements, product, statements (+ eod's ledger reader login), recon | — | — | 64m each | — |
 
-Postgres is limited to 512m and OpenBao to 128m. Health ports can be moved
-with `CUSTOMERS_HTTP_PORT`, `PAYMENTS_HTTP_PORT`, `RAIL_HTTP_PORT` and
-`CARDNET_HTTP_PORT`. Measured after `make smoke`: every Go service under
-10 MiB, Postgres about 66 MiB, OpenBao about 28 MiB.
+Measured with `docker stats --no-stream` after `make smoke`: about 1.25 GiB
+for the whole platform, of which Keycloak and Kafka are three quarters.
 
 - **customers** encrypts Emirates ID numbers through OpenBao transit with its
-  own token (`.secrets/openbao_customers_token`, set up by
-  `deploy/openbao/init.sh`) and opens a customer's ledger account when KYC
-  is verified. The ID check is a MOCK. Its sanctions and PEP lists are the
-  repository's synthetic test lists (`internal/screening/testdata`).
-- **payments** checks KYC and limits with customers, posts through the
-  ledger, submits pacs.008 to the rail and takes the rail's pacs.002 on its
-  callback listener, which accepts only the `simulators` certificate.
+  own token and opens a customer's ledger account when KYC is verified. The
+  ID check is a MOCK. Its sanctions and PEP lists are the repository's
+  synthetic test lists (`internal/screening/testdata`).
+- **payments** checks KYC and limits with customers, runs the fraud rules,
+  posts through the ledger, submits pacs.008 to the rail and takes the
+  rail's pacs.002 on its callback listener (`simulators` certificate only).
 - **rail** has two participants (`deploy/rail/participants.json`): Mizan,
   `MIZNAEA0XXX`, called back at `https://payments:8443/`, and another bank,
-  `FKRLAEA0XXX`. Mizan also lists `recon` as a read-only statement reader: that
-  certificate may fetch camt.053 (including the participant-wide statement) and
-  nothing else.
-- **cardnet** dials an issuer at `cards:8583`. The cards service (phase 7)
-  is not built, so cardnet starts and is ready, but a scripted journey cannot
-  reach the issuer.
+  `FKRLAEA0XXX`. Mizan lists `recon` as a read-only statement reader.
+- **cards** is the issuer: cardnet sends it 0100/0220/0400/0200 frames, it
+  holds, settles and voids through the ledger as `cards` and tokenises card
+  numbers through OpenBao with its own `cards-tokenize` token. Card issuance
+  has no API yet (`processing.Engine.Issue`).
+- **cardnet** shares the rail's network namespace (`network_mode:
+  service:rail`): both simulators' control APIs are loopback-only, and this
+  way one client (make smoke) reaches both and nothing else can. Restarting
+  the rail restarts cardnet.
+- **aml** consumes `payments.events.v1` (ACL: read that topic, groups `aml.`
+  only), turns `payment.settled` into movements and alerts, and serves its
+  alert RPCs to the console and the staff API only.
+- **Kafka** mounts its `/tmp` tmpfs `exec`: the broker loads its
+  compression codecs' native libraries from there, and with Docker's
+  default `noexec` every snappy-compressed produce (franz-go's default, so
+  the outbox publishers' too) failed with UNKNOWN_SERVER_ERROR.
 
 ## Jobs
 
 ```bash
 make statements ARGS='generate -account <ledger account id> -month 2026-11 -format text'
-make statements ARGS='generate -account <id> -month 2026-11 -out /out'   # files in bin/statements
 make product-run RUN_DATE=2026-12-21   # must be the ledger's open business day
 make eod-run                           # run -date open -statements-dir /out
 make eod-run ARGS='status -date 2026-12-21'
+make recon-run ARGS='run -date 2026-12-21'   # a closed business date
+make recon-run ARGS='show -date 2026-12-21'
 ```
 
-- statements refuses a month that is not over yet.
-- product runs over `deploy/product/book.json`, which is empty: it posts
-  nothing until contracts are added.
-- eod reads the ledger's day and holds as `mizan_eod_ledger_reader`, a login
-  in `mizan_ledger_reader` that `make eod-login` creates. It waits for the
-  ledger to close the day (every 2 minutes in compose, `LEDGER_DAY_CLOSE_EVERY`)
-  and for the seal. Its product and reconcile steps report NOT BUILT.
+- statements refuses a month that is not over yet (wall clock, Asia/Dubai).
+- product runs over `deploy/product/book.json`, which is empty.
+- eod reads the ledger's day and holds as `mizan_eod_ledger_reader`. It waits
+  for the ledger to close the day and for the seal. Its product step reports
+  NOT BUILT (#158), and so does its reconcile step: eod's reconciler needs
+  `RAIL_STATEMENT_ACCOUNTS`, one IBAN at a time, and outbound payments name
+  each customer's own IBAN as debtor, so no fixed list covers them. Run the
+  recon job after eod instead (it reads the participant-wide camt.053).
+- recon reads payments over gRPC (`ListPaymentsForReconciliation`, the only
+  payments RPC the `recon` caller may use; it holds no payments database
+  login), and the ledger and the rail, all with the `recon` certificate.
+- The ledger closes a business day once it has been open
+  `LEDGER_DAY_CLOSE_EVERY` (default 30s; the worker checks every 30s, so a
+  day lasts 30 to 60s). Business dates therefore run ahead of the calendar
+  while the stack is up. `LEDGER_DAY_CLOSE_EVERY= make up` gives the real
+  24:00 Asia/Dubai cut-off (make smoke then refuses to start, as it could not
+  run end of day). Note: when the open day is the last of a month, eod also
+  writes that month's statements, which the statements code refuses until
+  the month is over by the wall clock, so `make eod-run` fails on such a
+  date; make smoke skips month-end days for that reason.
 
 ## The smoke test
 
-`make smoke` runs `deploy/smoke` in the pinned Go container on the compose
-network. It presents the certificate of whichever service would make each
-call: onboarding creates two customers and submits their KYC, payments funds
-the first one's account with a `payment_in`, api makes an internal transfer
-of 250.00 AED and an outbound payment of 100.00 AED, and the client polls
-the outbound payment until the rail settles it. It then checks the balances:
-650.00 and 250.00 AED. There is no AddPayee RPC yet (P3.7), so the smoke
-saves and screens the payee through the payments store with the payments app
-login, as the api service and screening would. Every run uses new customers,
-so it can be repeated.
+`make smoke` runs `deploy/smoke` in the pinned Go container inside the
+rail's network namespace (where both simulators' control APIs are, and the
+compose names resolve), then the jobs, then `deploy/smoke verify`. Each
+call presents the certificate of the service that would make it:
+
+1. onboarding -> customers: four customers through KYC (Alpha, Beta, Gamma,
+   Delta), each its own login subject.
+2. A screened payee for Alpha, through the payments store (no AddPayee RPC
+   yet, P3.7).
+3. A business day D with at least 15s left (never a month end); the rail's
+   business date is set to D. payments -> ledger: one `payment_in` of
+   71,000.00 from the rail settlement account (stand-in for inbound
+   payments, which payments cannot credit yet); api -> payments: 100.00
+   outbound to the payee, settled by the rail. Both must be dated D.
+4. api -> payments: 250.00 Alpha -> Beta, and five transfers of 9,000.00
+   into Beta (three from Gamma, two from Delta).
+5. A card for Alpha, issued as `processing.Engine.Issue` does (vault through
+   OpenBao with the cards token, then the card row); cardnet -> cards ->
+   ledger: authorise 75.00 (a 75.00 hold), capture it (posted).
+6. The `payment.settled` events of those payments, published to
+   `payments.events.v1` as the `payments` certificate exactly as the outbox
+   publisher would (payments has one since #182, but compose does not turn
+   it on yet: see below); AML must raise a structuring
+   alert on Beta with all five transfers in its evidence (read as staffapi).
+7. Balances: Alpha 575.00, Beta 45,250.00, Gamma 13,000.00, Delta 12,000.00,
+   nothing pending.
+8. The ledger closes D and signs the seal; then the jobs: `eod run -date D`
+   (must be complete), `recon run -date D` (the outbound must be matched; the
+   only break touching the smoke's money must be its funding posting,
+   `ledger_without_payment`, which is expected), and the statements job for
+   Alpha's account and last month, checked with `statements verify`.
+
+Every run uses new customers, keys and business day, so it can be repeated.
+Output and the jobs' reports are in `bin/smoke/`.
+
+## When something lands
+
+Not wired here, because the code is not on develop yet:
+
+- #161 (outbox in ledger, cards, product) and #167 (customers): add the
+  publishers to compose, their topics' ACLs are already in
+  `deploy/kafka/init.sh` for ledger and customers; add `cards.events.v1` and
+  `product.events.v1` with their producers' Write ACLs.
+- payments' outbox publisher (#182): compose does not set payments'
+  `OUTBOX_DATABASE_URL` / `KAFKA_BROKERS` yet, so its events stay in
+  `payments.outbox` and make smoke publishes `payment.settled` itself.
+  Turning it on means the publisher login's DSN, the brokers, a Write ACL on
+  `payments.events.v1` for `payments`, and make smoke no longer publishing,
+  or AML would see each payment twice.
+- #156 (AML triage worker): a service in profile `ai`, with its model API
+  key as a secret file.
+- #158 (eod closes the day and runs the product engine): eod then needs the
+  `eod` certificate for CloseBusinessDay and the product certificate or a
+  product job; make smoke can then close D itself instead of waiting.
+- #170, #172, #176 (tracing): an `obs` profile with the collector, and
+  `OTEL_EXPORTER_OTLP_ENDPOINT` on each service.
+- eod's reconcile step reading the participant-wide statement (no PR yet):
+  then configure it in compose and drop the separate recon job from smoke.
 
 ## When something fails
 
 - A service exits at start: `docker compose logs <service>`. A failed
   database login usually means its migrations have not run (`make migrate`).
-- payments says `RAIL_SETTLEMENT_ACCOUNT_ID` is missing: run
-  `make payments-env` and start it again.
+- payments, cards or recon say an account id is missing: `make service-env`
+  and start them again.
 - An outbound payment stays SENT: the rail could not call payments back.
   Check `docker compose logs rail` for `callback failed`.
+- make smoke says the rail's business date is after the ledger's: the rail
+  only moves forward and was moved by hand; `make down V=1 up`.
+- OpenBao is in memory: after its restart, customers created before it can
+  no longer be decrypted and cards issued before it no longer tokenise to
+  the same token. Restart the stack (`make down V=1 up`).

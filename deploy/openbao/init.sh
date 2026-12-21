@@ -1,7 +1,8 @@
 #!/bin/sh
-# Sets up OpenBao for the ledger and the customers service. Run by
-# entrypoint.sh with BAO_ADDR, BAO_TOKEN (the root token), LEDGER_TOKEN and
-# optionally CUSTOMERS_TOKEN in the environment. Safe to run again.
+# Sets up OpenBao for the ledger, the customers service and the cards
+# service. Run by entrypoint.sh with BAO_ADDR, BAO_TOKEN (the root token),
+# LEDGER_TOKEN and optionally CUSTOMERS_TOKEN and CARDS_TOKEN in the
+# environment. Safe to run again.
 #
 #   transit/                        the transit engine
 #   transit/keys/ledger-seal        ed25519, not exportable, no plaintext backup
@@ -16,9 +17,7 @@
 #                                   backup: wraps the per-card data keys of the
 #                                   card token vault (internal/cards/tokens)
 #   transit/keys/cards-index        hmac, not exportable, no plaintext backup:
-#                                   the card number blind index key. The cards
-#                                   policies and tokens come with the cards
-#                                   service (P7.4)
+#                                   the card number blind index key
 #   policy ledger-seal              sign and verify with ledger-seal, nothing else
 #   policy customers-pii            datakey, decrypt and rewrap with
 #                                   customers-pii and hmac with customers-index,
@@ -29,6 +28,12 @@
 #   the customers service's token   policy customers-pii only, from the
 #                                   openbao_customers_token secret (skipped
 #                                   when CUSTOMERS_TOKEN is empty)
+#   policy cards-tokenize           datakey with cards-pan and hmac with
+#                                   cards-index, nothing else (no decrypt)
+#   the cards service's token       policy cards-tokenize only, from the
+#                                   openbao_cards_token secret (skipped when
+#                                   CARDS_TOKEN is empty). The detokenising
+#                                   side (cards-detokenize) has no service yet.
 set -eu
 
 DIR=/usr/local/share/openbao
@@ -88,4 +93,13 @@ if [ -n "$customers_token" ]; then
   service_token "$customers_token" customers-pii customers-pii
 else
   echo "openbao: no openbao_customers_token secret; customers token not created"
+fi
+
+cards_token=${CARDS_TOKEN:-}
+if [ -n "$cards_token" ]; then
+  bao policy write cards-tokenize "$DIR/cards-tokenize-policy.hcl" >/dev/null
+  echo "openbao: policy cards-tokenize written"
+  service_token "$cards_token" cards-tokenize cards-tokenize
+else
+  echo "openbao: no openbao_cards_token secret; cards token not created"
 fi

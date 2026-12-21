@@ -27,6 +27,11 @@ customers_token=
 if [ -e /run/secrets/openbao_customers_token ]; then
   customers_token=$(read_secret /run/secrets/openbao_customers_token)
 fi
+# The cards service's token, optional the same way.
+cards_token=
+if [ -e /run/secrets/openbao_cards_token ]; then
+  cards_token=$(read_secret /run/secrets/openbao_cards_token)
+fi
 export BAO_DEV_ROOT_TOKEN_ID
 
 # Dev mode prints the root token and unseal key at start. Mask them before
@@ -58,7 +63,7 @@ until wget -q -O /dev/null "$BAO_ADDR/v1/sys/health"; do
 done
 
 # The secrets are readable by root only, so pass them to init.sh here.
-BAO_TOKEN=$BAO_DEV_ROOT_TOKEN_ID LEDGER_TOKEN=$ledger_token CUSTOMERS_TOKEN=$customers_token su-exec openbao /bin/sh /usr/local/share/openbao/init.sh \
+BAO_TOKEN=$BAO_DEV_ROOT_TOKEN_ID LEDGER_TOKEN=$ledger_token CUSTOMERS_TOKEN=$customers_token CARDS_TOKEN=$cards_token su-exec openbao /bin/sh /usr/local/share/openbao/init.sh \
   || { echo "openbao: init failed" >&2; kill "$server"; exit 1; }
 touch "$READY"
 echo "openbao: ready (dev mode, in memory: do not use outside local development)"

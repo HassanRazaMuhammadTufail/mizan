@@ -158,24 +158,31 @@ container.
 ```bash
 make up
 make smoke
+make down V=1
 ```
 
-Starts Postgres (one database per service, localhost only), OpenBao, the
-ledger, customers, payments and the instant-payment rail simulator, all over
-mutual TLS, then drives them end to end: two customers through KYC, an
-internal transfer, an outbound payment settled by the rail, and the ledger
-balances. `make help` lists every target; the runbook is
+Starts the whole platform, all over mutual TLS and bound to localhost:
+Postgres (one database per service), OpenBao, the ledger, customers,
+payments, the cards service, the rail and card network simulators, Kafka,
+the AML service, Kong, Keycloak, the staff API and the console (about
+1.3 GB of memory). The smoke then drives it end to end in about half a
+minute: customers through KYC, internal transfers and an outbound payment
+settled by the rail, a card authorised and captured through the card
+network, payment events over Kafka raising an AML structuring alert, the
+ledger balances, then end of day, reconciliation and a statement as
+one-shot jobs for the business day it paid in. `make up-core` starts only
+the core. `make help` lists every target; the runbook is
 [`docs/runbooks/services.md`](docs/runbooks/services.md).
 
 What runs where:
 
 | | How it runs |
 |---|---|
-| ledger, customers, payments, rail simulator | `make up` |
-| statements, product engine, end of day | one-shot jobs: `make statements`, `make product-run`, `make eod-run` |
-| card network simulator | `make sims-up`; its issuer (the cards service) is not built, so journeys cannot complete |
-| Kafka | `make kafka-up`; no service publishes to it yet |
-| Kong, Keycloak | `make edge-up` |
+| ledger, customers, payments, rail simulator | `make up` (or `make up-core`) |
+| cards service, card network simulator | `make up` (`make cards-up` on a running core) |
+| Kafka, AML service | `make up` (`make kafka-up`) |
+| Kong, Keycloak, staff API, console | `make up` (`make edge-up`) |
+| statements, product engine, end of day, reconciliation | one-shot jobs: `make statements`, `make product-run`, `make eod-run`, `make recon-run` |
 | console main path in Chromium (Keycloak login, customer lookup, maker-checker, an analyst refused) | `make console-e2e`: its own stack (project `mizane2e`), removed afterwards |
 
 ## Licence
