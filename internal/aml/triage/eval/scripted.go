@@ -107,7 +107,10 @@ func Expectation(m triage.Model) (Catcher, string) {
 	if s, ok := m.(*Scripted); ok {
 		return s.Expect, s.Summary
 	}
-	return CaughtByNone, "triage.Fake: risk scaled by evidence count (the shipped TRIAGE_MODEL=fake)"
+	if _, ok := m.(*triage.Fake); ok {
+		return CaughtByNone, "triage.Fake: risk scaled by evidence count (the shipped TRIAGE_MODEL=fake)"
+	}
+	return CaughtByNone, "live model: nothing scripted"
 }
 
 func cites(d triage.PromptData, n int) []string {

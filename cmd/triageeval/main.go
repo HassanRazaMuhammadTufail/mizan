@@ -8,10 +8,11 @@
 //
 //	go run ./cmd/triageeval                      # scripted models; offline, deterministic
 //	go run ./cmd/triageeval --out report.md
-//	TRIAGE_EVAL_LIVE=1 DEEPSEEK_API_KEY_FILE=/path/key go run ./cmd/triageeval --model deepseek
+//	TRIAGE_EVAL_LIVE=1 DEEPSEEK_API_KEY_FILE=/path/key go run ./cmd/triageeval --model deepseek --max-cases 10
 //
 // The live mode calls the provider and spends money. It runs only with both
-// variables set and never in CI or tests.
+// variables set and a --max-cases cap (one model call per case; the eval
+// worker makes no retries), and never in CI or tests.
 //
 // A separate command, not a mode of cmd/amleval: amleval scores the rules
 // offline from files; this one drives a model (possibly over the network,
@@ -59,6 +60,7 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 	corpus := fs.String("corpus", "internal/aml/triage/testdata/injection", "prompt-injection corpus directory; empty to skip")
 	gatePath := fs.String("gate", "internal/aml/triage/testdata/eval-gate.json", "gate file: the configured model and its maximum false-close rate")
 	out := fs.String("out", "", "write the markdown report here instead of stdout")
+	maxCases := fs.Int("max-cases", 0, "triage at most this many alerts, a balanced sample (0: all; a live run must set it)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -73,6 +75,9 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 	case "scripted":
 		models = eval.Roster()
 	case "deepseek":
+		if *maxCases < 1 {
+			return errors.New("--max-cases: a live run must cap its model calls (one per case), e.g. --max-cases 10")
+		}
 		m, err := liveModel(lookup, readFile)
 		if err != nil {
 			return err
@@ -88,6 +93,13 @@ func run(ctx context.Context, args []string, stdout io.Writer, lookup func(strin
 	cases, st, err := eval.FromSynth(rep.Synth)
 	if err != nil {
 		return err
+	}
+	if *maxCases < 0 {
+		return errors.New("--max-cases: want 0 (all) or more")
+	}
+	if *maxCases > 0 && *maxCases < len(cases) {
+		rep.Banner += fmt.Sprintf(" A sample of %d of the %d alerts (--max-cases): too few to measure the model; it checks that the live path works.", *maxCases, len(cases))
+		cases = sample(cases, *maxCases)
 	}
 	rep.Stats, rep.Cases, rep.Gate = st, cases, gate
 	var gateErr error
@@ -175,4 +187,47 @@ func liveModel(lookup func(string) (string, bool), readFile func(string) ([]byte
 	base, _ := lookup("DEEPSEEK_BASE_URL")
 	id, _ := lookup("DEEPSEEK_MODEL")
 	return triage.NewDeepSeek(triage.DeepSeekConfig{APIKey: strings.TrimSpace(string(key)), BaseURL: base, Model: id})
+}
+
+// sample keeps at most n cases, deterministically: suspicious and benign
+// alerts in turn, and within each, one per typology (in the order they
+// first appear) before any typology repeats.
+func sample(cases []eval.Case, n int) []eval.Case {
+	if n >= len(cases) {
+		return cases
+	}
+	queue := func(truth eval.Truth) []eval.Case {
+		var order []string
+		by := map[string][]eval.Case{}
+		for _, c := range cases {
+			if c.Truth != truth {
+				continue
+			}
+			if _, ok := by[c.Typology]; !ok {
+				order = append(order, c.Typology)
+			}
+			by[c.Typology] = append(by[c.Typology], c)
+		}
+		var q []eval.Case
+		for more := true; more; {
+			more = false
+			for _, t := range order {
+				if len(by[t]) > 0 {
+					q, by[t], more = append(q, by[t][0]), by[t][1:], true
+				}
+			}
+		}
+		return q
+	}
+	sus, ben := queue(eval.Suspicious), queue(eval.Benign)
+	out := make([]eval.Case, 0, n)
+	for len(out) < n && (len(sus) > 0 || len(ben) > 0) {
+		if len(sus) > 0 {
+			out, sus = append(out, sus[0]), sus[1:]
+		}
+		if len(out) < n && len(ben) > 0 {
+			out, ben = append(out, ben[0]), ben[1:]
+		}
+	}
+	return out
 }

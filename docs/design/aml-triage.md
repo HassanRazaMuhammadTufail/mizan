@@ -53,6 +53,12 @@ Conditions that are part of the decision:
   endpoint can be swapped in by changing `DEEPSEEK_BASE_URL` and
   `DEEPSEEK_MODEL` (the adapter speaks the common shape); anything else is
   one more `Model` adapter.
+
+  **Sign-off for this project (2026-12-21, Hassan Raza, architect):**
+  sending the fields listed below, for synthetic alerts, to DeepSeek is
+  accepted for Mizan's live evaluation. This is a portfolio project with
+  synthetic data only; it is not the review a bank would need before sending
+  real customers' alerts.
 - **The key** comes from `DEEPSEEK_API_KEY_FILE` (or `DEEPSEEK_API_KEY`;
   setting both is refused). It is held in a type that prints
   `[redacted]`, sent only in the `Authorization` header, and never appears
@@ -264,7 +270,27 @@ A live DeepSeek run needs: a DeepSeek API key with balance, written to a
 file and passed as `DEEPSEEK_API_KEY_FILE` (never committed); outbound HTTPS
 from this process to `api.deepseek.com`; the data-residency sign-off above;
 and conservative caps (`TRIAGE_DAILY_CALLS`, `TRIAGE_DAILY_TOKENS`) for the
-first run.
+first run. The first live evaluation is capped at 10 model calls:
+
+```
+TRIAGE_EVAL_LIVE=1 DEEPSEEK_API_KEY_FILE=.secrets/deepseek_api_key \
+  go run ./cmd/triageeval --model deepseek --max-cases 10 --out bin/triage-live.md
+```
+
+`--max-cases` is required for a live run. It takes a balanced sample
+(suspicious and benign alerts in turn, one per typology before any repeats),
+and the eval worker makes no retries, so the run makes at most that many
+calls. Ten cases check that the live path works; they are too few to measure
+the model.
+
+**First live run (2026-12-21, `deepseek/deepseek-flash`, prompt `triage-v1`,
+synth seed 7).** 10 of 114 alerts, 10 calls, no refusals, no errors; 23,208
+tokens; latency p50 1,330 ms, p95 1,883 ms. Of the 5 true typologies it
+escalated 4 and sent `velocity_spike` to review, and recommended closing
+none (false-close rate 0%; the gate passed). Of the 5 benign look-alikes it
+closed 1, sent 3 to review and escalated 1. Ten cases show the live path
+works and the answers parse; they do not measure the model's accuracy. A
+larger run needs a higher cap and is a separate decision.
 
 ## Not done here
 
