@@ -1,21 +1,30 @@
 # Phase 7 gate: Cards
 
-**Gate verdict: NOT PASSED.** The four build tasks (P7.1 to P7.4) are merged
-and tested. The task that makes this a gate (P7.5: harness scenarios, PCI
-scope note) is open PR #157. Nothing here is a PCI DSS claim.
+**Gate verdict: NOT PASSED.** The four build tasks (P7.1 to P7.4) and the
+gate task's harness scenarios and PCI scope note (P7.5) are merged, and both
+phase 7 scenarios pass in `make prove` on `develop`. What keeps the gate open:
+the cards service is not in compose, so the card journey cannot run on the
+local stack; card events are in an open pull request (#161); the README is in
+review (#115); issue #59 (P7.5) is still open. Nothing here is a PCI DSS claim.
 
-Last verified: 2026-12-21, against `develop` at `5015478`. Read from code, test
-names and pull request text. PR #157's results are as its description reports
-them, not re-run here.
+Last verified: 2026-12-21, against `develop` at `46225da`. Code and test names
+were read on that commit, and `make prove` was run on it: `VERDICT: PASS`
+(output in [README.md](README.md#make-prove-on-develop-at-46225da)). Results
+for open pull requests are as their descriptions report them.
 
 Tasks: P7.1 to P7.5 (issues #55 to #59). Design:
 [card-processing.md](../design/card-processing.md),
-[card-tokens.md](../design/card-tokens.md).
+[card-tokens.md](../design/card-tokens.md), [pci-scope.md](../design/pci-scope.md).
 
 ## The demo, as the plan states it
 
 Authorise, capture less than authorised, refund, then a chargeback; the
 customer is never credited twice.
+
+On `develop` this runs in `make prove` (`p7-5-card-journey`, with the cards
+processing engine in process) and in `TestCardProcessing`. It does not run on
+the compose stack: cardnet is in the `sims` profile, but the cards service is
+not in `compose.yaml`.
 
 ## Gate criteria
 
@@ -29,12 +38,12 @@ chargeback.
 | Card tokens: token vault stand-in, no card number stored (P7.3) | MET on develop (PR #117) | `internal/cards/tokens`: `TestVaultAgainstOpenBaoAndPostgres` ("the index and the stored rows do not reveal the number", "no number in the logs"), `TestTokensAreRandomAndNotCardNumbers` |
 | Card processing: authorisation as a hold, partial capture, expiry, refund, chargeback (P7.4) | MET on develop (PR #132) | `internal/cards/processing` `TestCardProcessing`: "authorise, two partial captures, reverse the rest, refund, chargeback", "chargeback_after_refund credits nothing twice", "capture_after_expiry is posted without the expired hold", "reversal_races_capture, reversal first" and "capture first", "no card number in any log, row or error" |
 | Ledger transaction codes for cards and the cards caller policy | MET on develop (PR #135) | `migrations/ledger/00004_codes_cards_products_suspense.sql` |
-| Harness: card journey through the real cards service (P7.5) | MET in PR #157 (open) | `p7-5-card-journey` in `internal/prove/gate_p7.go`, branch `p8/gate-scenarios-4-7-8`; PR text reports 35 of 35 checks; control caught (a stub issuer answers a duplicate 0100 with a fresh authorisation code) |
-| Harness: no card number in any table or log (P7.5) | MET in PR #157 (open) | `p7-5-no-pan`; 16 of 16 checks; control caught (a planted number is found in a table and in a log line) |
-| PCI scope note (P7.5) | MET in PR #157 (open) | PR adds `docs/design/pci-scope.md` (not on `develop`). On `develop`, the section "Demo-grade, and what real PCI scope reduction would need" in [card-tokens.md](../design/card-tokens.md) already says the project makes no PCI claim |
-| Card events reach Kafka and the AML service | NOT BUILT | No service writes an outbox yet (phase 4). The AML design maps card events to a `card` channel later |
-| Cards service in `make up` | NOT BUILT on develop | PR #138 (open) adds cardnet to a `sims` profile; its text does not mention the cards service |
-| README and pages say what is true | NOT BUILT | The README still lists phase 7 as planned |
+| Harness: card journey through the cards processing engine (P7.5) | MET on develop (PR #157) | `make prove` on `46225da`: `p7-5-card-journey` 35/35 checks, PASS; control caught (a stub issuer answers the duplicate 0100 with a fresh authorisation code) |
+| Harness: no card number in any table or log (P7.5) | MET on develop (PR #157) | `make prove` on `46225da`: `p7-5-no-pan` 16/16 checks, PASS; control caught (a card number planted in a table and in a log line; both scans find it) |
+| PCI scope note (P7.5) | MET on develop (PR #157) | [pci-scope.md](../design/pci-scope.md): opens with "No PCI DSS claim" and says where the cardholder data environment would be |
+| Card events reach Kafka and the AML service | NOT BUILT on develop; PR #161 (open) | No service publishes on `develop` (phase 4). PR #161 adds `cards.events.v1` (tokens only). The AML consumer accepts a card channel on payment events, but nothing produces them, and no test feeds it card events from the cards service |
+| Cards service in `make up` | NOT BUILT | `cmd/cards` exists; `compose.yaml` has no cards service. cardnet runs with `make sims-up`, and its journeys cannot complete without an issuer |
+| README and pages say what is true | MET in PR #115 (open) | The README on `develop` still lists phase 7 as planned |
 
 ## Reproduce
 
@@ -43,10 +52,8 @@ On `develop` (Docker needed):
 ```bash
 go test -race ./internal/iso8583/... ./internal/cardnet/... ./internal/cards/...
 go test -race -run TestCardProcessing ./internal/cards/processing/
+make prove        # p7-5-card-journey, p7-5-no-pan
 ```
-
-From PR #157's branch: `make prove` (scenarios `p7-5-card-journey` and
-`p7-5-no-pan`).
 
 ## What is simulated
 
@@ -67,6 +74,7 @@ From PR #157's branch: `make prove` (scenarios `p7-5-card-journey` and
   all be in scope ([card-tokens.md](../design/card-tokens.md)).
 - No audit row or rate limit on detokenisation; no retention or deletion of
   tokens for closed cards.
-- In PR #157's expiry case, the harness expires the hold inside one superuser
-  transaction that moves the test clock and puts it back.
-- Issue #59 stays open until #157 merges.
+- In the `capture_after_expiry` case the harness expires the hold inside one
+  transaction that moves the ledger's test clock and puts it back
+  ([proof-harness.md](../design/proof-harness.md)).
+- Issue #59 (P7.5) is still open although PR #157 has merged.

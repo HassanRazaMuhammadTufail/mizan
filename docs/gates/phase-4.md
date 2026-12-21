@@ -1,17 +1,22 @@
 # Phase 4 gate: Outbox and Kafka
 
 **Gate verdict: NOT PASSED.** The broker, the outbox publisher and the
-consumer helper are merged and tested, and the publisher-kill scenario exists
-in open PR #157. But only the ledger writes to an outbox, no binary on
-`develop` runs the publisher, and tracing is in an open pull request. Task P4.3
-(wire every service's outbox) is not built.
+consumer helper are merged and tested, including broker outages, and the
+publisher-kill scenario passes in `make prove` on `develop`. But no service on
+`develop` publishes an event: wiring the outbox into services (P4.3) is in open
+pull requests for ledger, cards, product (#161) and customers (#167), with
+nothing yet for payments. Tracing is merged as a platform package only; wiring
+it into services is in open pull requests.
 
-Last verified: 2026-12-21, against `develop` at `5015478`. Read from code, test
-names and pull request text; nothing was re-run for this document.
+Last verified: 2026-12-21, against `develop` at `46225da`. Code and test names
+were read on that commit, and `make prove` was run on it: `VERDICT: PASS`
+(output in [README.md](README.md#make-prove-on-develop-at-46225da)). Results
+for open pull requests are as their descriptions report them.
 
 Tasks: P4.1 to P4.6 (issues #36 to #41). Runbook:
 [kafka.md](../runbooks/kafka.md). Decision:
-[ADR-003](../adr/003-outbox-over-2pc.md).
+[ADR-003](../adr/003-outbox-over-2pc.md). Design:
+[tracing.md](../design/tracing.md).
 
 ## The demo, as the plan states it
 
@@ -21,35 +26,37 @@ The plan says "once". ADR-008 invariant I8 says what is actually promised:
 every committed event is consumed (missing = 0), duplicates allowed. The
 consumer helper's inbox makes the effect apply once.
 
+On `develop` the demo runs only with a test aggregate, in `make prove`
+(`p4-6-publisher-kill`) and in the package tests. It cannot run on a real
+service yet.
+
 ## Gate criteria
 
 ADR-008 phase 4 evidence: publisher killed, broker down: missing events = 0.
 
 | Criterion | Status | Evidence |
 |---|---|---|
-| Kafka in compose: KRaft, TLS, one ACL set per service (P4.1) | MET on develop (PR #109) | `compose.yaml` (profile `events`), `deploy/kafka/`; `make kafka-check` checks TLS 1.3 only, denied writes, wrong group, no certificate, wrong CA. This check is not part of CI |
+| Kafka in compose: KRaft, TLS, one ACL set per service (P4.1) | MET on develop (PR #109) | `compose.yaml` (profile `events`), `deploy/kafka/`; `make kafka-check` checks TLS 1.3 only, denied writes, wrong group, no certificate, wrong CA. CI does not run it |
 | Outbox publisher: protobuf envelope, advisory-lock lease, order per aggregate (P4.2) | MET on develop (PR #110) | `internal/platform/outbox`: `TestOnlyOnePublisherLeadsAndStandbyTakesOver`, `TestPerAggregateOrderUnderConcurrentWriters`, `TestPublisherKilledMidBatchRedelivers`, `TestLeaseKilledRepeatedlyUnderLoadLosesNothing` (PRs #116, #119 made the kill tests reliable) |
 | A publisher that marks before the broker acknowledges loses events (negative control at test level) | MET on develop | `TestMarkBeforeAckLosesEvents` |
-| Consumer helper with dedupe, inbox table (P4.4) | MET on develop (PR #118) | `internal/platform/inbox`: `TestDuplicatesAndRedeliveriesApplyOnce`, `TestKilledAfterDBCommitBeforeOffsetCommit`, `TestPoisonIsDeadLetteredAndTheStreamContinues`, `TestGapIsHeldReportedAndFilled`, `TestEndToEndWithOutboxPublisher` |
-| Wire every service's outbox (P4.3) | NOT BUILT | Issue #38 (open). Only the ledger inserts into an outbox (`ledger.outbox`, `InsertOutboxEvent`). Customers, payments and cards write none. No `cmd/` starts the publisher |
-| OpenTelemetry tracing across gRPC and Kafka, `obs` profile (P4.5) | PARTIAL, PR #149 (open) | PR text: platform package only; `TestTraceFollowsEventThroughKafka` passes; no service or `cmd` is wired, off unless `TRACING_ENDPOINT` is set. The compose `obs` profile name appears in `compose.yaml`'s header; no trace viewer is configured on develop |
-| Harness scenario: publisher killed under load, every event arrives, applied once and in order (P4.6) | MET in PR #157 (open) | `p4-6-publisher-kill` in `internal/prove/gate_p4.go` on branch `p8/gate-scenarios-4-7-8`; PR text reports 19 of 19 checks, with a control caught (a consumer without dedupe double-applies) |
-| Broker down and poison messages scenario | PARTIAL | Poison handling is a package test (above). No broker-down test exists; ADR-008 lists it |
+| Consumer helper with dedupe, inbox table (P4.4) | MET on develop (PR #118) | `internal/platform/inbox`: `TestDuplicatesAndRedeliveriesApplyOnce`, `TestKilledAfterDBCommitBeforeOffsetCommit`, `TestPoisonIsDeadLetteredAndTheStreamContinues`, `TestGapIsHeldReportedAndFilled`, `TestRebalanceAppliesEverythingOnce`, `TestEndToEndWithOutboxPublisher` |
+| Broker down (ADR-008) | MET on develop (PR #164), package level | `internal/platform/inbox/brokerdown_test.go`: `TestBrokerDownOutageKeepsWritingThenDeliversAll`, `TestBrokerDownAtPublisherStartup`. PR #164 also fixed the publisher hanging when the broker froze mid-send. Not a harness scenario |
+| Poison messages (ADR-008) | MET on develop, package level | `TestPoisonIsDeadLetteredAndTheStreamContinues`. Not a harness scenario |
+| Wire every service's outbox (P4.3) | PARTIAL | Issue #38 (open). On `develop` the ledger has an outbox table and an insert query (`InsertOutboxEvent`), but no `cmd/` starts a publisher and no service writes events. PR #161 (open) wires ledger, cards and product; PR #167 (open) wires customers. Payments has no pull request yet |
+| OpenTelemetry tracing across gRPC and Kafka (P4.5) | PARTIAL | Platform package merged (PR #149): `internal/platform/otel` `TestGRPCSpansParentChildOverMTLS`, `TestNoPersonalDataInSpans`; `internal/platform/inbox` `TestTraceFollowsEventThroughKafka`. No service or `cmd` on `develop` uses it. Wiring is in PRs #170 (ledger, cards, product, AML, statements, cardnet), #172 (eod) and #176 (customers), all open. Issue #40 is open |
+| Harness scenario: publisher killed under load, every event arrives, applied once and in order (P4.6) | MET on develop (PR #157) | `make prove` on `46225da`: `p4-6-publisher-kill` 19/19 checks, invariants I1, I2, I5, I6, I8, control caught (a consumer without dedupe applies every record) |
 | Events from real services reach Kafka | NOT BUILT | Depends on #38. The AML end-to-end test publishes synthetic payment events itself |
-| README and pages say what is true | NOT BUILT | The README still lists phase 4 as planned |
+| README and pages say what is true | MET in PR #115 (open) | The README on `develop` still lists phase 4 as planned |
 
 ## Reproduce
 
 On `develop` (Docker needed; the tests start their own Postgres and Kafka):
 
 ```bash
-go test -race ./internal/platform/outbox/... ./internal/platform/inbox/...
-go test -race -run 'TestPublisherKilledMidBatchRedelivers|TestLeaseKilledRepeatedlyUnderLoadLosesNothing' \
-  ./internal/platform/outbox/
+go test -race ./internal/platform/outbox/... ./internal/platform/inbox/... ./internal/platform/otel/...
+make prove        # p4-6-publisher-kill
 make kafka-up kafka-init kafka-check
 ```
-
-From PR #157's branch: `make prove` (scenario `p4-6-publisher-kill`).
 
 ## What is simulated
 
@@ -57,13 +64,14 @@ From PR #157's branch: `make prove` (scenario `p4-6-publisher-kill`).
   for the test. The package tests use a plaintext listener; the compose broker
   uses mutual TLS. The TLS path is checked separately by `make kafka-check`.
 - In the harness scenario the producer is a test aggregate, not a service,
-  because no service writes an outbox yet (PR #157's own description).
+  because no service writes an outbox on `develop`.
 - "Kill the publisher" means terminating the leader's Postgres session, which
   releases its lease. It does not kill an operating system process.
 
 ## Known gaps and open decisions
 
-- #38 (P4.3): the outbox is not wired into customers, payments, cards or the
-  AML service. Until it is, the demo cannot run on real services.
+- #38 (P4.3): no service publishes on `develop`. Until PRs #161, #167 and a
+  payments change merge, the demo cannot run on real services.
 - Single broker, no replication, laptop only (the runbook says so).
-- Publisher process: nothing starts it in compose.
+- No trace viewer is configured on `develop`.
+- Issue #41 (P4.6) is open.
