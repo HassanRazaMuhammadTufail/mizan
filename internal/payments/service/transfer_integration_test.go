@@ -165,7 +165,7 @@ func newEnv(t *testing.T, opts ...func(*env, *Deps)) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	csvc, err := customerssvc.New(customerssvc.Deps{Store: cst, Kyc: cst, Screening: cst, Changes: cst, Lists: lists, Ledger: cl,
+	csvc, err := customerssvc.New(customerssvc.Deps{Store: cst, Kyc: cst, Screening: cst, Changes: cst, Pii: cst, Lists: lists, Ledger: cl,
 		Verifier: customerssvc.MockIDVerifier{},
 		Sealer:   ciph, Hasher: keys, Identity: customerssvc.MetadataIdentity{}, Logger: quiet})
 	if err != nil {
