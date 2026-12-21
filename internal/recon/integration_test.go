@@ -192,6 +192,8 @@ type env struct {
 	logs     *syncBuffer
 	rec      *recon.Reconciler
 	store    recon.PGStore
+	prove    ledgerv1.LedgerServiceClient
+	ledgerAs func(name string) ledgerv1.LedgerServiceClient
 }
 
 func ibanOf(t *testing.T, bank, n string) string {
@@ -203,7 +205,10 @@ func ibanOf(t *testing.T, bank, n string) string {
 	return i.Electronic()
 }
 
-func newEnv(t *testing.T, d0 time.Time) *env {
+// newEnv starts the ledger, the rail and the databases. extra are ledger
+// methods recon may call beyond the three reads (the suspense tests add Post
+// and Reverse).
+func newEnv(t *testing.T, d0 time.Time, extra ...string) *env {
 	t.Helper()
 	ctx := context.Background()
 	e := &env{t: t, ctx: ctx, d: newDBs(t), ldb: ledgertest.New(t), logs: &syncBuffer{}}
@@ -216,6 +221,9 @@ func newEnv(t *testing.T, d0 time.Time) *env {
 	pol := ledgersvc.LedgerPolicy()
 	for _, m := range []string{ledgerv1.LedgerService_GetBusinessDay_FullMethodName,
 		ledgerv1.LedgerService_GetAccount_FullMethodName, ledgerv1.LedgerService_ListEntries_FullMethodName} {
+		pol[m] = append(append([]string{}, pol[m]...), recon.Service)
+	}
+	for _, m := range extra {
 		pol[m] = append(append([]string{}, pol[m]...), recon.Service)
 	}
 	scfg, err := mtls.ServerConfig(ca.Issue("ledger"))
@@ -247,6 +255,7 @@ func newEnv(t *testing.T, d0 time.Time) *env {
 		return ledgerv1.NewLedgerServiceClient(conn)
 	}
 	prove := ledgerAs("prove")
+	e.prove, e.ledgerAs = prove, ledgerAs
 	e.payments = ledgerAs("payments")
 	a, err := prove.OpenAccount(e.as(), &ledgerv1.OpenAccountRequest{Code: "settlement:recon-aani:AED",
 		Type: ledgerv1.AccountType_ACCOUNT_TYPE_ASSET, AccountClass: ledgerv1.AccountClass_ACCOUNT_CLASS_SETTLEMENT, Currency: "AED"})

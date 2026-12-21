@@ -29,6 +29,11 @@ type Reconciler struct {
 	// Poll is how long eod waits before asking again while the ledger has
 	// not closed the date. Default one minute.
 	Poll time.Duration
+	// Suspense, when set, runs after each successful reconciliation from
+	// Reconcile (eod's step): it proposes the date's breaks for suspense,
+	// posts approved items and clears items of resolved breaks. Nil: breaks
+	// are only stored.
+	Suspense *Suspense
 }
 
 var _ eod.Reconciler = (*Reconciler)(nil)
@@ -126,7 +131,16 @@ func (r *Reconciler) Reconcile(ctx context.Context, date time.Time) (string, err
 	case err != nil:
 		return "", err
 	}
-	return fmt.Sprintf("%s; report v%d sha256 %s", res.Report.Summary(), res.Saved.Version, res.SHA256[:16]), nil
+	out := fmt.Sprintf("%s; report v%d sha256 %s", res.Report.Summary(), res.Saved.Version, res.SHA256[:16])
+	if r.Suspense != nil {
+		sr, err := r.Suspense.Sync(ctx, date)
+		if err != nil {
+			// Retried: Run writes nothing new and Sync is idempotent.
+			return "", fmt.Errorf("recon: suspense: %w", err)
+		}
+		out += "; " + sr.String()
+	}
+	return out, nil
 }
 
 func sortedSet(m map[string]bool) []string {

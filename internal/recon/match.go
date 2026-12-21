@@ -148,9 +148,13 @@ type Report struct {
 	Statements          int               `json:"statements"`
 	Rail                map[string]Totals `json:"rail"`
 	Ledger              map[string]Totals `json:"ledger"`
-	Counts              map[string]int    `json:"counts"`
-	Breaks              int               `json:"breaks"`
-	Items               []Item            `json:"items"`
+	// Suspense is the date's recon_suspense postings on the settlement
+	// account (breaks of earlier dates moved to or back from suspense). They
+	// are not rail movements: they are not in Ledger and make no item.
+	Suspense map[string]Totals `json:"suspense,omitempty"`
+	Counts   map[string]int    `json:"counts"`
+	Breaks   int               `json:"breaks"`
+	Items    []Item            `json:"items"`
 }
 
 // JSON renders the report and its sha256.
@@ -236,6 +240,15 @@ func Match(in Input) Report {
 	}
 	var orphans []LedgerPosting
 	for _, l := range in.Ledger {
+		if l.Code == SuspenseCode {
+			if rep.Suspense == nil {
+				rep.Suspense = map[string]Totals{}
+			}
+			t := rep.Suspense[l.Currency]
+			t.add(l.Minor)
+			rep.Suspense[l.Currency] = t
+			continue
+		}
 		t := rep.Ledger[l.Currency]
 		t.add(l.Minor)
 		rep.Ledger[l.Currency] = t

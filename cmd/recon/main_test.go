@@ -6,6 +6,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 )
 
 func env(kv map[string]string) func(string) (string, bool) {
@@ -74,5 +75,44 @@ func TestUsage(t *testing.T) {
 		if err := run(context.Background(), args, env(nil), noFile, &bytes.Buffer{}); err == nil {
 			t.Errorf("%v: no error", args)
 		}
+	}
+}
+
+func TestSuspenseArgs(t *testing.T) {
+	now := time.Date(2026, 4, 20, 23, 0, 0, 0, time.UTC)
+	a, err := parseSuspense([]string{"approve", "-id", "x", "-actor", "user:ops-2", "-reason", "INC-1"}, now)
+	if err != nil || a.sub != "approve" || a.actor != "user:ops-2" {
+		t.Fatalf("%+v %v", a, err)
+	}
+	a, err = parseSuspense([]string{"ageing"}, now)
+	if err != nil || a.asOf.Format(time.DateOnly) != "2026-04-20" || a.flagAfter != 7 {
+		t.Fatalf("%+v %v", a, err)
+	}
+	for _, args := range [][]string{nil, {"nope"}, {"approve", "-id", "x", "-actor", "user:a"}, {"propose", "-break", "x"},
+		{"sync"}, {"ageing", "-flag-after", "-1"}, {"ageing", "-as-of", "soon"}} {
+		if _, err := parseSuspense(args, now); err == nil {
+			t.Errorf("%v accepted", args)
+		}
+	}
+}
+
+func TestSuspenseConfig(t *testing.T) {
+	kv := map[string]string{"RECON_DATABASE_URL": "postgres://r", "RAIL_SETTLEMENT_ACCOUNT_ID": "0b5f8f1e-6f0e-4b8e-9f4a-2c1d3e4f5a6b",
+		"SUSPENSE_ACCOUNT_ID": "1b5f8f1e-6f0e-4b8e-9f4a-2c1d3e4f5a6b"}
+	c, err := loadSuspenseConfig(env(kv), noFile, false)
+	if err != nil || c.Currency != "AED" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := loadSuspenseConfig(env(kv), noFile, true); err == nil || !strings.Contains(err.Error(), "LEDGER_ADDR") {
+		t.Fatalf("ledger settings: %v", err)
+	}
+	kv["SUSPENSE_ACCOUNT_ID"] = kv["RAIL_SETTLEMENT_ACCOUNT_ID"]
+	kv["SUSPENSE_CURRENCY"] = "aed"
+	if _, err := loadSuspenseConfig(env(kv), noFile, false); err == nil || !strings.Contains(err.Error(), "must differ") ||
+		!strings.Contains(err.Error(), "ISO 4217") {
+		t.Fatalf("bad config: %v", err)
+	}
+	if err := run(context.Background(), []string{"suspense", "list"}, env(nil), noFile, &bytes.Buffer{}); err == nil {
+		t.Fatal("ran without configuration")
 	}
 }
