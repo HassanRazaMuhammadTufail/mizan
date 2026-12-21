@@ -19,6 +19,7 @@ have theirs (kafka.md, edge.md).
 ```bash
 make up         # secrets, certs, Postgres + OpenBao, logins, migrations, every service, the jobs' images
 make smoke      # end to end, about 30s: see "The smoke test"
+make demo-full  # the same, narrated for a reviewer, about a minute: see "The demo"
 make down       # stop, keep data; make down V=1 also deletes the volumes
 make up-core    # only the core profile (no Kafka, cards or edge), about 0.3 GB
 ```
@@ -146,8 +147,10 @@ call presents the certificate of the service that would make it:
 
 1. onboarding -> customers: four customers through KYC (Alpha, Beta, Gamma,
    Delta), each its own login subject.
-2. A screened payee for Alpha, through the payments store (no AddPayee RPC
-   yet, P3.7).
+2. A screened payee for Alpha, through the payments store. payments has the
+   AddPayee RPC, but compose loads no sanctions list into payments
+   (`SCREENING_UN_LIST` is unset), so it would answer
+   `SCREENING_NOT_CONFIGURED`.
 3. A business day D with at least 15s left (never a month end); the rail's
    business date is set to D. payments -> ledger: one `payment_in` of
    71,000.00 from the rail settlement account (stand-in for inbound
@@ -173,6 +176,56 @@ call presents the certificate of the service that would make it:
 
 Every run uses new customers, keys and business day, so it can be repeated.
 Output and the jobs' reports are in `bin/smoke/`.
+
+## The demo
+
+`make demo-full` (after `make up`) walks through the whole platform in about
+a minute, with one line of narration per step and, under it, each call made
+(`>`, with the service certificate or person it is made as) and the system's
+answer. It is the smoke's code (`deploy/smoke demo` and `demo-finish`, same
+container and network namespace), so the two cannot drift apart; any wrong
+answer stops it with `demo: FAILED`. `make demo` is still the ledger-only
+demo (`scripts/ledger-demo.sh`, docs/runbooks/ledger.md).
+
+1. Onboarding: four customers through screening and KYC. compliance1 reads
+   one through the staff API (signed in at Keycloak with password and TOTP,
+   through Kong) to show the screening result, which customers shows to
+   staff only. A fifth applicant whose name and date of birth match an entry
+   of the synthetic UN list is suspended, and compliance1 sees the open
+   case (the demo leaves it open). Maker-checker: ops1 requests a lower
+   single-payment limit for Alpha, ops1's own approval is refused by the
+   staff API's role table, supervisor1 approves, the override applies.
+2. A business day D (as in the smoke), the funding `payment_in` (a
+   stand-in, said so in the output), balances before and after an internal
+   transfer, the payee (written through the store, said so), then the
+   outbound payment: hold, pacs.008 to the rail simulator, pacs.002 back,
+   settled, with balances after.
+3. A card issued as the cards service would (no issuance API: said so),
+   authorised and captured through cardnet -> cards -> ledger.
+4. The five structuring transfers, their `payment.settled` events published
+   by the demo itself as the `payments` certificate (payments has no outbox
+   publisher until PR #182: said so), and analyst1 reading the AML alert
+   through Kong and the staff API.
+5. The ledger closes D (on the short demo day; eod cannot close it itself,
+   #158), then the eod and recon jobs: eod's report (its product and
+   reconcile steps say NOT BUILT) and recon's, where the outbound payment is
+   matched against the rail's camt.053 and the funding posting is the one
+   expected break.
+6. Through Kong on the customer plane, with customer tokens signed by the
+   demo identity provider key (`deploy/kong/customer-token.sh`'s, Mizan does
+   not build that service) and the mobile app's API key: Alpha reads their
+   own record and payments, then Beta's token asks for Alpha's record and
+   payments and is refused both times.
+
+The demo container gets, beside the smoke's mounts, the files a client of
+the edge holds: `.secrets/customer_idp_rsa.key`, `kong_key_mobile_app`,
+`keycloak_edge_check_secret` and the four staff people's Keycloak password
+and TOTP files. Staff sign in through the `mizan-edge-check` Keycloak client
+(password + TOTP grant), which exists for scripted checks of the local stack
+only. Keycloak refuses a TOTP code used twice, so each person signs in once
+per run and two runs in the same 30 seconds would fail; a run takes longer
+than that. Reports are in `bin/smoke/` (the smoke's directory: a demo run
+replaces a smoke run's files).
 
 ## When something lands
 

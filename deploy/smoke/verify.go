@@ -50,9 +50,12 @@ func verifyEOD(st *State) error {
 		return fmt.Errorf("eod report: %w", err)
 	}
 	for _, s := range r.Steps {
-		fmt.Printf("%-10s %-7s %s%s\n", s.Step, s.State, s.Outcome, s.Error)
+		if demoMode && s.Step == "report" && s.Error == "" {
+			s.Outcome = "the JSON report, written to bin/smoke/eod.json"
+		}
+		outf("%-10s %-7s %s%s\n", s.Step, s.State, s.Outcome, s.Error)
 	}
-	fmt.Printf("complete=%t not built=%v blocked=%v\n", r.Complete, r.NotBuilt, r.Blocked)
+	outf("complete=%t not built=%v blocked=%v\n", r.Complete, r.NotBuilt, r.Blocked)
 	if !r.Complete || !strings.HasPrefix(r.Date, st.BusinessDate) {
 		return fmt.Errorf("eod for %s is not complete (report date %s)", st.BusinessDate, r.Date)
 	}
@@ -73,7 +76,7 @@ func verifyRecon(st *State) error {
 	if err := json.Unmarshal(b, &r); err != nil {
 		return fmt.Errorf("recon report: %w", err)
 	}
-	fmt.Println(r.Summary())
+	outf("%s\n", r.Summary())
 	if r.BusinessDate != st.BusinessDate {
 		return fmt.Errorf("recon report is for %s, want %s", r.BusinessDate, st.BusinessDate)
 	}
@@ -97,7 +100,7 @@ func verifyRecon(st *State) error {
 			}
 			continue
 		}
-		fmt.Printf("%-22s uetr=%s payment=%s ledger=%v rail entries=%d rail net=%s ledger net=%s\n", it.Type, it.UETR,
+		outf("%-22s uetr=%s payment=%s ledger=%v rail entries=%d rail net=%s ledger net=%s\n", it.Type, it.UETR,
 			it.PaymentID, it.LedgerTxnIDs, it.RailEntries, aed(it.RailNetMinor), aed(it.LedgerNetMinor))
 		switch {
 		case it.UETR == st.OutboundUETR && it.Type == recon.TypeMatched:
@@ -110,7 +113,7 @@ func verifyRecon(st *State) error {
 			it.LedgerNetMinor == st.FundingMinor:
 			funding = true
 		default:
-			problems = append(problems, fmt.Errorf("unexpected %s for the smoke's own money: uetr %s payment %s ledger %v",
+			problems = append(problems, fmt.Errorf("unexpected %s for this run's own money: uetr %s payment %s ledger %v",
 				it.Type, it.UETR, it.PaymentID, it.LedgerTxnIDs))
 		}
 	}
@@ -121,8 +124,8 @@ func verifyRecon(st *State) error {
 		problems = append(problems, fmt.Errorf("the funding posting %s is not the one expected ledger_without_payment of %s",
 			st.FundingTxn, aed(st.FundingMinor)))
 	}
-	fmt.Printf("the smoke's own money: outbound matched, funding ledger_without_payment (expected: it stands in for inbound "+
-		"payments); unexpected breaks: %d; breaks not the smoke's: %d\n", len(problems), others)
+	outf("this run's own money: outbound matched, funding ledger_without_payment (expected: it stands in for inbound "+
+		"payments); unexpected breaks: %d; breaks not this run's: %d\n", len(problems), others)
 	return errors.Join(problems...)
 }
 
@@ -140,7 +143,7 @@ func verifyStatement(st *State) error {
 	if err := statements.Verify(&s); err != nil {
 		return err
 	}
-	fmt.Printf("account %s period %s..%s opening=%s closing=%s entries=%d hash=%s\n", s.Account.ID, s.Period.From, s.Period.To,
+	outf("account %s period %s..%s opening=%s closing=%s entries=%d hash=%s\n", s.Account.ID, s.Period.From, s.Period.To,
 		aed(s.OpeningBalanceMinor), aed(s.ClosingBalanceMinor), len(s.Entries), s.ContentHash)
 	if s.Account.ID != st.StatementAccount || s.Period.Month != st.StatementMonth {
 		return fmt.Errorf("statement is for %s %s, want %s %s", s.Account.ID, s.Period.Month, st.StatementAccount, st.StatementMonth)
