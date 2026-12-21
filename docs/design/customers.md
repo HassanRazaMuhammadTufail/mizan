@@ -1,6 +1,6 @@
 # Customers service: schema and contract
 
-**Status:** proposed, for review at the phase 2 gate · tasks P2.2 (#17), P2.5 (#20) and P2.6
+**Status:** proposed, for review at the phase 2 gate · tasks P2.2 (#17), P2.5 (#20), P2.6 and P2.7 (#22)
 
 The customers service is the only place in Mizan that holds personal data
 ([ADR-007](../adr/007-security-baseline.md)). This note covers its first
@@ -126,6 +126,9 @@ intent, idempotency key on writes, identity from the certificate and
 | ListScreeningCases | yes (P2.6) | console |
 | ResolveScreeningMatch (confirm or dismiss) | yes (P2.6) | console, a person only |
 | ApproveScreeningDismissal | yes (P2.6) | console, a person only |
+| RequestCustomerChange (idempotent) | yes (P2.7) | console, a person only |
+| ApproveCustomerChange, RejectCustomerChange | yes (P2.7) | console, a person only |
+| ListCustomerChanges | yes (P2.7) | console |
 
 Unbuilt RPCs (RevealCustomerPii) return `UNIMPLEMENTED`. The three screening RPCs are the console's alone, not even `prove`'s: they are staff decisions, and a decision needs a person (`x-mizan-actor: user:<id>`), which a job's `system:` actor is refused. The policy table is in
 `internal/customers/service/authz.go`; a test fails if an RPC has no row.
@@ -311,8 +314,8 @@ case. Closed customers are skipped.
 
 **PEP hit** (potential or strong against the PEP list): `enhanced_due_diligence`
 is set; nothing is suspended, frozen or blocked, no case opens. Staff see the
-flag; onboarding continues. Nothing clears the flag in this version
-(decision 24).
+flag; onboarding continues. Only an approved `edd_clear` change request
+(P2.7) clears it.
 
 A customer suspended by screening is **not reactivated by KYC**: `Decide` already
 refused it (decision 18), and `ensureAccount` opens nothing for a customer who
@@ -346,7 +349,7 @@ dismissal_requested --confirm (2nd person disagrees)--> confirmed
   already `suspended`: that is the "frozen" customer state), and every ledger
   account is **frozen** with reason `sanctions`. A freeze needs no second
   person, so a confirmed match is stopped without delay. Lifting a confirmed
-  freeze is not built: it is P2.7's maker-checker change.
+  freeze is a P2.7 change request (`freeze_lift`, see below).
 * **Dismiss** (`ResolveScreeningMatch`): with no ledger account, one person's
   decision restores the customer at once. With an account the decision commits
   as `dismissal_requested` and customers asks the ledger to lift the block as
@@ -426,6 +429,145 @@ sees a second pass open nothing.
     of N customers writes N rows. They are small, append-only and the proof that a
     customer was covered by a list version; archiving is a retention question.
 
+## Maker-checker change requests (P2.7)
+
+The fourth migration (`00004_change_requests.sql`) adds `change_requests`,
+`customer_limit_overrides`, a `lift_request_id` on screening cases, one more
+case transition (`confirmed` to `dismissed`, only through an approved lift)
+and guards on the customer columns a staff change touches.
+
+### The flow
+
+```
+RequestCustomerChange (maker, console, user:A)  -> pending (expires_at = now + CHANGE_REQUEST_TTL, default 24h)
+ApproveCustomerChange (checker, console, user:B != A, before expiry) -> approved, applied in the same transaction
+RejectCustomerChange  (checker, user:B != A, with a reason code)    -> rejected, nothing applied
+expiry (maintenance pass, or a late approve/reject)                -> expired, nothing applied
+```
+
+All three final states are final, in the service and by trigger (MC005).
+Approving an approved request, or rejecting a rejected one, returns it and
+does nothing else (one audit row, one effect). One request per customer and
+kind (and per limit for overrides) may be pending (`CHANGE_ALREADY_PENDING`).
+`RequestCustomerChange` is idempotent per (calling service, key); a replay by
+another person or with other content is `IDEMPOTENCY_KEY_REUSED`.
+
+### Change kinds
+
+| Kind | Request | On approval | Preconditions |
+|---|---|---|---|
+| `limit_override` | limit kind, currency, amount or remove | row in `customer_limit_overrides` set or deleted | a tier has that limit in that currency; customer not closed |
+| `tier_change` | new tier | `customers.tier` | customer active; a different tier |
+| `freeze_lift` | (the customer's confirmed case) | case dismissed, customer restored, ledger account active | a confirmed case whose freeze is in the ledger |
+| `edd_clear` | nothing | `enhanced_due_diligence = false` | flag set |
+| `contact_change` | new mobile, email or both | `customers.mobile`, `email` | customer not closed |
+
+`GetCustomerLimits` returns each limit's effective amount in `amount_minor`
+(the override if one exists, else the tier's), with two additive fields:
+`overridden` and `tier_amount_minor`. Payments keeps reading `amount_minor`.
+An override survives a tier change and replaces whatever the new tier says
+until a request removes it.
+
+### Enforced in the service and in the database
+
+| Rule | Service | Database |
+|---|---|---|
+| Only console | policy table (`authz.go`) | not enforced (service names are policy) |
+| Only a person | `person()` refuses `system:` | maker: `requested_by` set by trigger from `mizan.actor`, CHECK `user:`; checker: `approve_change()` refuses a non-`user:` actor, CHECK on `decided_by` |
+| Maker is not checker | `SAME_MAKER_AND_CHECKER` before anything | CHECK `change_checker_is_second_person`; the update trigger also requires the recorded decider to be the current `mizan.actor` |
+| Approval applies the change | store calls `customers.approve_change()` | approval only inside that SECURITY DEFINER function (trigger refuses `state = 'approved'` from anyone else); overrides, contact details, clearing EDD and any tier change other than basic to standard are written only by it (no app grant, or a trigger that refuses the app role) |
+| Expiry | late approve/reject refused and the request expired; `ExpireChangeRequests` each maintenance pass | approve and reject refused after `expires_at` (MC006); expire refused before it; TTL at most 30 days (CHECK) |
+| Freeze lift only by approval | dismissing a confirmed case refused | `screening_cases_lift_guard`: confirmed to dismissed only with an approved lift naming the case, its maker as decider and checker as approver |
+
+### Freeze lift and the ledger's maker-checker
+
+The ledger holds every lift for a second person who is not the requester and
+not a `system:` actor. Customers lines the two approvals up so the same two
+people satisfy both:
+
+1. Maker A: `RequestCustomerChange(freeze_lift)`. The request commits first,
+   then customers calls the ledger's `RequestAccountChange(ACTIVE)` **as A**
+   and records its id (`change.ledger_requested`). If the ledger is down the
+   request stands and A repeats it (same key) to make the ledger request; only
+   A's replay makes it, so the ledger's requester is always the maker.
+2. Checker B: `ApproveCustomerChange`. Customers checks B is not A and the
+   request is live, then calls the ledger's `ApproveAccountChange` **as B**
+   (the ledger checks again for itself), then in one transaction approves the
+   request, closes the case (decided by A, approved by B, `lift_request_id`)
+   and restores the customer with the same rules as a dismissal.
+3. A crash between the ledger approval and step 2's commit leaves the account
+   active and the request pending; repeating the approval sees the account
+   active and finishes. If it expires or is rejected instead, the case is
+   marked unsynced and the freeze is asserted again at once (and by the
+   screening sweep if that fails): a lift that did not happen never leaves an
+   account active. The test approves the ledger request behind customers'
+   back, rejects in customers, and sees the account frozen again.
+
+### Relation to the P2.6 dismissal flow
+
+Dismissing a potential match (`ResolveScreeningMatch` +
+`ApproveScreeningDismissal`) stays as built: it is a decision on an open case
+with its own states, contract and one-person rule when there is no account
+(decision 22), and P2.6 is merged. It is reconciled rather than duplicated:
+both use the same identity rules (console, `user:` only), the same error
+reason (`SAME_MAKER_AND_CHECKER`), the same ledger pattern (request as the
+maker, approve as the checker), the same `restore()` and the same audit
+vocabulary. What the dismissal lacks is expiry and rejection; moving it onto
+`change_requests` is decision 33.
+
+### Audit and logs
+
+Rows: `change.requested`, `change.ledger_requested`, `change.approved`,
+`change.rejected`, `change.expired`, and per kind `customer.limit_overridden`
+(kind, currency, amount, previous amount), `customer.tier_changed` (from, to),
+`customer.edd_cleared`, `customer.contact_changed` (**field names only**),
+`screening.freeze_lifted` (case, list entry, list version), plus the existing
+`screening.dismissed` and `customer.restored`. Logs carry change id, customer
+id, kind and field names. New contact values live only in the request row,
+which reporting and audit roles cannot select (nor the request hash, which
+covers them); responses show them masked. The tests search the audit log and
+logs for the new and old contact details and every test name.
+
+### Added decisions for review
+
+29. **One general mechanism, typed columns per kind,** rather than a JSON
+    payload: CHECKs can say what each kind carries, and the personal-data
+    columns can be hidden from reporting by column grants.
+30. **Approval applies the change inside one database function** run as the
+    owner, so neither the maker nor a bug in the app can write an override,
+    contact details or a cleared EDD flag without an approved request by
+    someone else. Tier and EDD keep their app grants for the automatic flows
+    (KYC raises basic to standard; a PEP hit sets the flag); a trigger refuses
+    anything else from the app role. A superuser is not stopped by it (it could
+    disable the trigger anyway).
+31. **Expiry is 24 hours by default** (`CHANGE_REQUEST_TTL`, 1m to 720h).
+    An expired request is final; the maker makes a new one.
+32. **The maker cannot reject their own request** (CHECK applies to both
+    decisions); they let it lapse. A "withdrawn" state could be added.
+33. **The P2.6 dismissal is not moved onto change requests** (see above).
+    Moving it would give dismissals expiry and rejection; it changes a merged
+    contract, so it is left for review.
+34. **A freeze lift always needs two people,** even with no ledger account,
+    unlike a dismissal (decision 22): a confirmed match is a stronger finding.
+35. **No roles.** The actor is `user:<id>` with no attribute, so any two
+    console people can make and check any kind; compliance-only freeze lifts
+    and EDD clears need a role claim in the actor token (gap, recorded here).
+36. **The ledger has no way to cancel or expire a change request.** A
+    rejected or expired lift leaves the ledger's request waiting; someone
+    approving it directly in the ledger would unfreeze the account until the
+    next re-assertion (customers re-freezes on reject and expiry, but not on
+    a later direct approval). The ledger should gain cancel/expiry.
+37. **Limit overrides have no cap** beyond being non-negative; a policy
+    ceiling (for example a multiple of the premium tier) is for review.
+38. **Clearing EDD on someone still on the PEP list is undone by the next
+    re-screen** (it sets the flag again), consistent with decision 23.
+39. **Contact details keep no history** beyond the request rows, which hold
+    the new values (personal data) for as long as the customer record. The
+    old values are overwritten.
+40. **A pending request is shown with its stored state** until the sweep
+    (every maintenance interval) or a late decision marks it expired; the
+    database refuses to act on it either way.
+
 ## Decisions for review
 
 1. **Only the Emirates ID number is encrypted.** Name, date of birth,
@@ -446,7 +588,8 @@ sees a second pass open nothing.
 5. **Idempotency columns on the row** (`create_*`, `submit_*`), like the
    ledger's transactions, rather than a separate idempotency table.
 6. **Tier limits per tier only.** Per-customer overrides (P2.7 "change a
-   limit") are left to P2.7, which adds them with the maker-checker table.
+   limit") are left to P2.7, which adds them with the maker-checker table
+   (built: see "Maker-checker change requests").
    Every tier has every limit kind in AED; the amounts are illustrative.
 7. **Maker-checker table left to P2.7**, which owns its design.
 8. **New caller names `onboarding` and `console`.** Certificates and compose

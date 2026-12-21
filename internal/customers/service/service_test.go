@@ -139,7 +139,7 @@ func newUnit(t *testing.T) unit {
 	}
 	logs := &bytes.Buffer{}
 	st := newFakeStore()
-	svc, err := New(Deps{Store: st, Kyc: (*store.Store)(nil), Screening: fakeScreen{}, Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{},
+	svc, err := New(Deps{Store: st, Kyc: (*store.Store)(nil), Screening: fakeScreen{}, Changes: (*store.Store)(nil), Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{},
 		Logger: slog.New(slog.NewJSONHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))})
 	if err != nil {
 		t.Fatal(err)

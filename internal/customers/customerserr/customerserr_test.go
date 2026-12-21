@@ -24,6 +24,11 @@ func TestFromPg(t *testing.T) {
 		{db.PgError{Code: "23505", Constraint: "customers_emirates_id_index_key"}, codes.AlreadyExists, "DUPLICATE_EMIRATES_ID"},
 		{db.PgError{Code: "23505", Constraint: "kyc_one_open_per_customer"}, codes.FailedPrecondition, "KYC_ALREADY_OPEN"},
 		{db.PgError{Code: "23514", Constraint: "customers_email_check"}, codes.InvalidArgument, "INVALID_REQUEST"},
+		{db.PgError{Code: "MC005"}, codes.FailedPrecondition, "CHANGE_REQUEST_STATE_NOT_ALLOWED"},
+		{db.PgError{Code: "MC006"}, codes.FailedPrecondition, "CHANGE_REQUEST_EXPIRED"},
+		{db.PgError{Code: "MC007"}, codes.FailedPrecondition, "CHANGE_NOT_ALLOWED"},
+		{db.PgError{Code: "23514", Constraint: "change_checker_is_second_person"}, codes.PermissionDenied, "SAME_MAKER_AND_CHECKER"},
+		{db.PgError{Code: "23505", Constraint: "change_one_pending"}, codes.FailedPrecondition, "CHANGE_ALREADY_PENDING"},
 		{db.PgError{Code: "42501"}, codes.Internal, "INTERNAL"},
 	} {
 		err := FromPg(tc.pe)

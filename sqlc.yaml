@@ -27,6 +27,7 @@ sql:
       - migrations/customers/00001_customers_schema.sql
       - migrations/customers/00002_account_numbers.sql
       - migrations/customers/00003_screening.sql
+      - migrations/customers/00004_change_requests.sql
     queries: internal/customers/store/queries
     gen:
       go:

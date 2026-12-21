@@ -20,6 +20,8 @@
 //	LEDGER_SERVER_NAME   the name the ledger's certificate must carry, default "ledger"
 //	MAINTENANCE_INTERVAL how often the KYC expiry and unfinished-account-opening
 //	                     passes run, default 30s
+//	CHANGE_REQUEST_TTL   how long a maker-checker change request waits for a
+//	                     second person before it expires, default 24h, at most 720h
 //	SCREENING_UN_LIST_FILE   the UN consolidated sanctions list (XML), required. Loaded
 //	                     at start (the service does not start without it) and again on
 //	                     SIGHUP and every SCREENING_RELOAD_INTERVAL. A reload that fails
@@ -77,6 +79,7 @@ type customersConfig struct {
 	LedgerAddr       string
 	LedgerServerName string
 	MaintenanceEvery time.Duration
+	ChangeTTL        time.Duration
 
 	ScreeningLists          service.ListFiles
 	ScreeningReloadEvery    time.Duration
@@ -110,6 +113,11 @@ func loadCustomersConfig(lookup func(string) (string, bool), readFile func(strin
 		problems = append(problems, errors.New("MAINTENANCE_INTERVAL (want a duration of at least 1s, such as 30s)"))
 	}
 	c.MaintenanceEvery = every
+	ttl, err := time.ParseDuration(l.Optional("CHANGE_REQUEST_TTL", "24h"))
+	if err != nil || ttl < time.Minute || ttl > service.MaxChangeTTL {
+		problems = append(problems, errors.New("CHANGE_REQUEST_TTL (want a duration from 1m to 720h, such as 24h)"))
+	}
+	c.ChangeTTL = ttl
 
 	c.ScreeningLists = service.ListFiles{UN: l.Required("SCREENING_UN_LIST_FILE"), PEP: l.Required("SCREENING_PEP_LIST_FILE")}
 	reload, err := time.ParseDuration(l.Optional("SCREENING_RELOAD_INTERVAL", "15m"))
@@ -189,7 +197,7 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("sanctions and PEP lists: %w", err)
 	}
 	log.Info("screening lists loaded", "version", lists.Version(), "entries", lists.Entries())
-	svc, err := service.New(service.Deps{Store: st, Kyc: st, Screening: st, Lists: lists, Ledger: ledger,
+	svc, err := service.New(service.Deps{Store: st, Kyc: st, Screening: st, Changes: st, ChangeTTL: cc.ChangeTTL, Lists: lists, Ledger: ledger,
 		Verifier: service.MockIDVerifier{}, Sealer: cipher, Hasher: transit, Identity: identity, Logger: log})
 	if err != nil {
 		pool.Close()

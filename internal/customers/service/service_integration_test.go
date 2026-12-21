@@ -60,7 +60,7 @@ func TestCustomersEndToEnd(t *testing.T) {
 	}
 	logs := &syncBuffer{}
 	log := logging.New(logs, "customers", slog.LevelDebug)
-	svc, err := New(Deps{Store: st, Kyc: st, Screening: st, Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{}, Logger: log})
+	svc, err := New(Deps{Store: st, Kyc: st, Screening: st, Changes: st, Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: ciph, Hasher: keys, Identity: MetadataIdentity{}, Logger: log})
 	if err != nil {
 		t.Fatal(err)
 	}

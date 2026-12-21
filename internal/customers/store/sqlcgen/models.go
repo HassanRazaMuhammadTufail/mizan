@@ -13,6 +13,95 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type CustomersChangeKind string
+
+const (
+	CustomersChangeKindLimitOverride CustomersChangeKind = "limit_override"
+	CustomersChangeKindTierChange    CustomersChangeKind = "tier_change"
+	CustomersChangeKindFreezeLift    CustomersChangeKind = "freeze_lift"
+	CustomersChangeKindEddClear      CustomersChangeKind = "edd_clear"
+	CustomersChangeKindContactChange CustomersChangeKind = "contact_change"
+)
+
+func (e *CustomersChangeKind) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = CustomersChangeKind(s)
+	case string:
+		*e = CustomersChangeKind(s)
+	default:
+		return fmt.Errorf("unsupported scan type for CustomersChangeKind: %T", src)
+	}
+	return nil
+}
+
+type NullCustomersChangeKind struct {
+	CustomersChangeKind CustomersChangeKind
+	Valid               bool // Valid is true if CustomersChangeKind is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullCustomersChangeKind) Scan(value interface{}) error {
+	if value == nil {
+		ns.CustomersChangeKind, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.CustomersChangeKind.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullCustomersChangeKind) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.CustomersChangeKind), nil
+}
+
+type CustomersChangeState string
+
+const (
+	CustomersChangeStatePending  CustomersChangeState = "pending"
+	CustomersChangeStateApproved CustomersChangeState = "approved"
+	CustomersChangeStateRejected CustomersChangeState = "rejected"
+	CustomersChangeStateExpired  CustomersChangeState = "expired"
+)
+
+func (e *CustomersChangeState) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = CustomersChangeState(s)
+	case string:
+		*e = CustomersChangeState(s)
+	default:
+		return fmt.Errorf("unsupported scan type for CustomersChangeState: %T", src)
+	}
+	return nil
+}
+
+type NullCustomersChangeState struct {
+	CustomersChangeState CustomersChangeState
+	Valid                bool // Valid is true if CustomersChangeState is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullCustomersChangeState) Scan(value interface{}) error {
+	if value == nil {
+		ns.CustomersChangeState, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.CustomersChangeState.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullCustomersChangeState) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.CustomersChangeState), nil
+}
+
 type CustomersCustomerStatus string
 
 const (
@@ -372,6 +461,31 @@ type CustomersAuditLog struct {
 	Hash     []byte
 }
 
+type CustomersChangeRequest struct {
+	ID                    uuid.UUID
+	CustomerID            uuid.UUID
+	Kind                  CustomersChangeKind
+	State                 CustomersChangeState
+	LimitKind             NullCustomersLimitKind
+	LimitCurrency         pgtype.Text
+	LimitAmountMinor      pgtype.Int8
+	NewTier               pgtype.Text
+	CaseID                pgtype.UUID
+	LedgerChangeID        pgtype.UUID
+	NewMobile             pgtype.Text
+	NewEmail              pgtype.Text
+	ReasonCode            string
+	RequestedService      string
+	RequestedBy           string
+	RequestedAt           pgtype.Timestamptz
+	ExpiresAt             pgtype.Timestamptz
+	DecidedAt             pgtype.Timestamptz
+	DecidedBy             pgtype.Text
+	DecisionReason        pgtype.Text
+	RequestIdempotencyKey string
+	RequestHash           []byte
+}
+
 type CustomersCustomer struct {
 	ID                     uuid.UUID
 	Status                 CustomersCustomerStatus
@@ -402,6 +516,15 @@ type CustomersCustomerAccount struct {
 	Currency        string
 	ProductCode     string
 	OpenedAt        pgtype.Timestamptz
+}
+
+type CustomersCustomerLimitOverride struct {
+	CustomerID  uuid.UUID
+	Kind        CustomersLimitKind
+	Currency    string
+	AmountMinor int64
+	RequestID   uuid.UUID
+	SetAt       pgtype.Timestamptz
 }
 
 type CustomersCustomerStatusTransition struct {
@@ -443,6 +566,7 @@ type CustomersScreeningCase struct {
 	ApprovedBy     pgtype.Text
 	LedgerChangeID pgtype.UUID
 	LedgerSyncedAt pgtype.Timestamptz
+	LiftRequestID  pgtype.UUID
 }
 
 type CustomersScreeningCaseTransition struct {
