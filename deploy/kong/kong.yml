@@ -1,0 +1,332 @@
+# Kong declarative configuration, DB-less (docs/runbooks/edge.md).
+#
+# This file is a template. deploy/kong/render.sh writes the real file to
+# .secrets/kong.yml (git-ignored, 0600) and fills in:
+#   @@FILE <path>@@        on a line of its own: the file, indented like the token
+#   @@SECRET <name>@@      the one-line contents of .secrets/<name>
+#   @@ENV <NAME> <default>@@ an environment variable, or the default
+# Kong reads the rendered file at start; there is no Admin API to change it.
+#
+# Two planes, told apart by the :authority (Host) the client sends:
+#   api.localhost    customers: an API client key AND a customer JWT
+#   staff.localhost  staff: a Keycloak access token (realm mizan-staff)
+# Every route is gRPC over TLS (grpcs) to a backend over mutual TLS. Kong
+# presents a different client certificate per backend role:
+#   onboarding -> customers (customer-facing onboarding RPCs)
+#   api        -> payments  (customer-facing payment RPCs)
+#   console    -> customers (staff RPCs)
+# and sets x-mizan-actor / x-mizan-client-id itself after removing whatever
+# the client sent (the pre-function and post-function plugins below). Lua
+# shared by several routes is written once, as a YAML anchor at first use.
+_format_version: "3.0"
+
+# Client certificates Kong presents upstream, one per backend role. They are
+# attached to upstreams, not services: Kong 3.9 OSS allows client_certificate
+# and tls_verify on a service only for https, not grpcs. Verifying the
+# backend's certificate (chain to the local CA, name = the backend host, TLS
+# 1.3) is set for every gRPC upstream in nginx (compose.yaml,
+# KONG_NGINX_PROXY_GRPC_SSL_*).
+certificates:
+  - id: 7a0c4b38-3f8e-4c1e-9d0f-0d1b6f0a0101
+    tags: [upstream-client, api]
+    cert: |
+      @@FILE .certs/api.crt@@
+    key: |
+      @@FILE .certs/api.key@@
+  - id: 7a0c4b38-3f8e-4c1e-9d0f-0d1b6f0a0102
+    tags: [upstream-client, onboarding]
+    cert: |
+      @@FILE .certs/onboarding.crt@@
+    key: |
+      @@FILE .certs/onboarding.key@@
+  - id: 7a0c4b38-3f8e-4c1e-9d0f-0d1b6f0a0103
+    tags: [upstream-client, console]
+    cert: |
+      @@FILE .certs/console.crt@@
+    key: |
+      @@FILE .certs/console.key@@
+
+consumers:
+  # API clients (apps). The consumer's username is the client id the
+  # backends see in x-mizan-client-id (payments scopes idempotency keys by it).
+  - username: mobile-app
+    tags: [api-client]
+    keyauth_credentials:
+      - key: "@@SECRET kong_key_mobile_app@@"
+    acls:
+      - group: api-client
+  - username: partner-demo
+    tags: [api-client]
+    keyauth_credentials:
+      - key: "@@SECRET kong_key_partner_demo@@"
+    acls:
+      - group: api-client
+    plugins:
+      # A deliberately small quota, so make edge-check can show the limit is
+      # per consumer: partner-demo runs out while mobile-app does not.
+      - name: rate-limiting
+        config: { minute: 5, limit_by: consumer, policy: local, fault_tolerant: false }
+
+  # Token issuers. The jwt plugin finds the credential by the token's iss
+  # claim and checks the signature with the public key; neither consumer has
+  # a key, so neither can pass key-auth.
+  - username: customer-idp
+    tags: [token-issuer]
+    jwt_secrets:
+      - key: mizan-customer-idp-demo
+        algorithm: RS256
+        rsa_public_key: |
+          @@FILE .secrets/customer_idp_rsa.pub@@
+  - username: keycloak-staff
+    tags: [token-issuer]
+    jwt_secrets:
+      # The realm's signing key, the same one Keycloak publishes in its JWKS
+      # (the realm import pins it; make edge-check compares the two).
+      - key: "https://localhost:@@ENV KEYCLOAK_PORT 8543@@/realms/mizan-staff"
+        algorithm: RS256
+        rsa_public_key: |
+          @@FILE .secrets/keycloak_realm_rsa.pub@@
+    acls:
+      - group: staff
+
+# One upstream per (backend, identity Kong presents). host_header makes the
+# :authority and the TLS server name the backend's real name, which its
+# certificate carries.
+upstreams:
+  - name: customers-as-onboarding
+    host_header: customers
+    client_certificate: { id: 7a0c4b38-3f8e-4c1e-9d0f-0d1b6f0a0102 }
+    targets: [{ target: "customers:9090" }]
+  - name: payments-as-api
+    host_header: payments
+    client_certificate: { id: 7a0c4b38-3f8e-4c1e-9d0f-0d1b6f0a0101 }
+    targets: [{ target: "payments:9090" }]
+  - name: customers-as-console
+    host_header: customers
+    client_certificate: { id: 7a0c4b38-3f8e-4c1e-9d0f-0d1b6f0a0103 }
+    targets: [{ target: "customers:9090" }]
+
+services:
+  # Customer-facing onboarding RPCs on the customers service, as "onboarding".
+  - name: customers-onboarding
+    protocol: grpcs
+    host: customers-as-onboarding
+    port: 9090
+    retries: 0
+    connect_timeout: 2000
+    read_timeout: 10000
+    write_timeout: 10000
+    routes:
+      - name: customers-onboarding
+        protocols: [grpcs]
+        hosts: [api.localhost]
+        paths:
+          - ~/mizan\.customers\.v1\.CustomerService/(CreateCustomer|GetCustomer|SubmitKyc|GetKycStatus|GetCustomerLimits)$
+        plugins: &customer_plugins
+          - name: pre-function
+            config:
+              access:
+                # Runs first (pre-function, before authentication). Removes every header a
+                # client could use to claim an identity or a correlation id, so nothing
+                # later in the chain, and nothing upstream, ever sees a client's value.
+                - &strip |
+                  local headers, err = kong.request.get_headers(100)
+                  if err then
+                    return kong.response.exit(400, { message = "Bad request" })
+                  end
+                  for name in pairs(headers) do
+                    if name:find("^x%-mizan%-") or name:find("^x%-consumer%-")
+                      or name:find("^x%-credential%-") or name:find("^x%-anonymous%-")
+                      or name:find("^x%-authenticated%-") or name == "x-correlation-id" then
+                      kong.service.request.clear_header(name)
+                    end
+                  end
+          - name: correlation-id
+            config: { header_name: x-correlation-id, generator: uuid, echo_downstream: true }
+          - name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify: [exp]
+              maximum_expiration: 900
+              header_names: [authorization]
+              uri_param_names: []
+              cookie_names: []
+          - name: key-auth
+            config: { key_names: [apikey], hide_credentials: true, key_in_query: false, key_in_body: false }
+          - name: acl
+            config: { allow: [api-client], hide_groups_header: true }
+          - name: rate-limiting
+            config: { minute: 60, limit_by: consumer, policy: local, fault_tolerant: false }
+          - name: request-size-limiting
+            config: { allowed_payload_size: 64, size_unit: kilobytes, require_content_length: false }
+          - name: post-function
+            config:
+              access:
+                # Runs last (post-function, after jwt, key-auth and acl): the customer
+                # actor from the verified token's subject, the API client from the
+                # key-auth consumer.
+                - &customer_identity |
+                  local cjson = require "cjson.safe"
+                  local function deny()
+                    return kong.response.exit(401, { message = "Unauthorized" })
+                  end
+                  local consumer = kong.client.get_consumer()
+                  local token = kong.ctx.shared.authenticated_jwt_token
+                  if not consumer or type(token) ~= "string" then return deny() end
+                  local part = token:match("^[^.]+%.([^.]+)%.[^.]+$")
+                  if not part then return deny() end
+                  part = part:gsub("-", "+"):gsub("_", "/")
+                  part = part .. string.rep("=", (4 - #part % 4) % 4)
+                  local claims = cjson.decode(ngx.decode_base64(part) or "")
+                  if type(claims) ~= "table" or claims.iss ~= "mizan-customer-idp-demo" then return deny() end
+                  local sub = claims.sub
+                  if type(sub) ~= "string" or #sub > 64 or not sub:find("^[%w_%.%-]+$") then return deny() end
+                  if not consumer.username:find("^[%w_%.:%-]+$") or #consumer.username > 64 then return deny() end
+                  kong.service.request.set_header("x-mizan-actor", "customer:" .. sub)
+                  kong.service.request.set_header("x-mizan-client-id", consumer.username)
+
+  # Customer-facing payment RPCs on the payments service, as "api".
+  - name: payments-api
+    protocol: grpcs
+    host: payments-as-api
+    port: 9090
+    retries: 0
+    connect_timeout: 2000
+    read_timeout: 10000
+    write_timeout: 10000
+    routes:
+      - name: payments-api
+        protocols: [grpcs]
+        hosts: [api.localhost]
+        paths:
+          - ~/mizan\.payments\.v1\.PaymentService/(CreateInternalTransfer|GetPayment|ListPayments)$
+        plugins: *customer_plugins
+
+  # Staff RPCs on the customers service, as "console". Until the staff API
+  # (P6.3) exists, Kong is the console backend's front door; the role a route
+  # needs is coarse (the service still decides, e.g. maker-checker).
+  - name: customers-staff
+    protocol: grpcs
+    host: customers-as-console
+    port: 9090
+    retries: 0
+    connect_timeout: 2000
+    read_timeout: 10000
+    write_timeout: 10000
+    routes:
+      - name: staff-read
+        protocols: [grpcs]
+        hosts: [staff.localhost]
+        paths:
+          - ~/mizan\.customers\.v1\.CustomerService/(GetCustomer|GetKycStatus|GetCustomerLimits|ListScreeningCases)$
+        plugins:
+          - &staff_pre
+            name: pre-function
+            config: { access: [*strip] }
+          - &staff_correlation
+            name: correlation-id
+            config: { header_name: x-correlation-id, generator: uuid, echo_downstream: true }
+          - &staff_jwt
+            name: jwt
+            config:
+              key_claim_name: iss
+              claims_to_verify: [exp]
+              # Keycloak issues 5-minute access tokens (the realm's
+              # accessTokenLifespan); anything that lives longer is refused.
+              maximum_expiration: 600
+              header_names: [authorization]
+              uri_param_names: []
+              cookie_names: []
+          - &staff_acl
+            name: acl
+            config: { allow: [staff], hide_groups_header: true }
+          - &staff_rate
+            name: rate-limiting
+            config: { minute: 300, limit_by: consumer, policy: local, fault_tolerant: false }
+          - &staff_size
+            name: request-size-limiting
+            config: { allowed_payload_size: 64, size_unit: kilobytes, require_content_length: false }
+          - name: post-function
+            config:
+              access:
+                - |
+                  kong.ctx.shared.mizan_staff_issuer = "https://localhost:@@ENV KEYCLOAK_PORT 8543@@/realms/mizan-staff"
+                  kong.ctx.shared.mizan_staff_roles = { analyst = true, ["compliance-officer"] = true, operations = true, supervisor = true }
+                # Runs last on staff routes: the token must be a Keycloak access token for
+                # the staff API audience, and carry one of the route's roles (set by the
+                # chunk before this one). The actor is the Keycloak user id.
+                - &staff_identity |
+                  local cjson = require "cjson.safe"
+                  local function deny(code, msg)
+                    return kong.response.exit(code, { message = msg })
+                  end
+                  local token = kong.ctx.shared.authenticated_jwt_token
+                  if type(token) ~= "string" then return deny(401, "Unauthorized") end
+                  local part = token:match("^[^.]+%.([^.]+)%.[^.]+$")
+                  if not part then return deny(401, "Unauthorized") end
+                  part = part:gsub("-", "+"):gsub("_", "/")
+                  part = part .. string.rep("=", (4 - #part % 4) % 4)
+                  local claims = cjson.decode(ngx.decode_base64(part) or "")
+                  if type(claims) ~= "table" or claims.iss ~= kong.ctx.shared.mizan_staff_issuer
+                    or claims.typ ~= "Bearer" then
+                    return deny(401, "Unauthorized")
+                  end
+                  local aud, ok = claims.aud, false
+                  if aud == "mizan-staff-api" then ok = true end
+                  if type(aud) == "table" then
+                    for _, a in ipairs(aud) do if a == "mizan-staff-api" then ok = true end end
+                  end
+                  if not ok then return deny(401, "Unauthorized") end
+                  local sub = claims.sub
+                  if type(sub) ~= "string" or #sub > 64 or not sub:find("^[%w_%.%-]+$") then
+                    return deny(401, "Unauthorized")
+                  end
+                  local roles = type(claims.realm_access) == "table" and claims.realm_access.roles
+                  local allowed = kong.ctx.shared.mizan_staff_roles or {}
+                  local granted = false
+                  if type(roles) == "table" then
+                    for _, r in ipairs(roles) do if allowed[r] then granted = true end end
+                  end
+                  if not granted then return deny(403, "Forbidden") end
+                  kong.service.request.set_header("x-mizan-actor", "user:" .. sub)
+                  if type(claims.azp) == "string" and claims.azp:find("^[%w_%.:%-]+$") and #claims.azp <= 64 then
+                    kong.service.request.set_header("x-mizan-client-id", claims.azp)
+                  end
+      - name: staff-screening-resolve
+        protocols: [grpcs]
+        hosts: [staff.localhost]
+        paths:
+          - ~/mizan\.customers\.v1\.CustomerService/ResolveScreeningMatch$
+        plugins:
+          - *staff_pre
+          - *staff_correlation
+          - *staff_jwt
+          - *staff_acl
+          - *staff_rate
+          - *staff_size
+          - name: post-function
+            config:
+              access:
+                - |
+                  kong.ctx.shared.mizan_staff_issuer = "https://localhost:@@ENV KEYCLOAK_PORT 8543@@/realms/mizan-staff"
+                  kong.ctx.shared.mizan_staff_roles = { ["compliance-officer"] = true }
+                - *staff_identity
+      - name: staff-screening-approve
+        protocols: [grpcs]
+        hosts: [staff.localhost]
+        paths:
+          - ~/mizan\.customers\.v1\.CustomerService/ApproveScreeningDismissal$
+        plugins:
+          - *staff_pre
+          - *staff_correlation
+          - *staff_jwt
+          - *staff_acl
+          - *staff_rate
+          - *staff_size
+          - name: post-function
+            config:
+              access:
+                - |
+                  kong.ctx.shared.mizan_staff_issuer = "https://localhost:@@ENV KEYCLOAK_PORT 8543@@/realms/mizan-staff"
+                  kong.ctx.shared.mizan_staff_roles = { ["compliance-officer"] = true, supervisor = true }
+                - *staff_identity

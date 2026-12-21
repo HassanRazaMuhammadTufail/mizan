@@ -1,0 +1,279 @@
+{
+  "realm": "mizan-staff",
+  "enabled": true,
+  "displayName": "Mizan staff",
+  "sslRequired": "all",
+  "registrationAllowed": false,
+  "resetPasswordAllowed": false,
+  "rememberMe": false,
+  "loginWithEmailAllowed": false,
+  "duplicateEmailsAllowed": false,
+  "editUsernameAllowed": false,
+  "verifyEmail": false,
+  "bruteForceProtected": true,
+  "permanentLockout": false,
+  "failureFactor": 5,
+  "waitIncrementSeconds": 60,
+  "maxFailureWaitSeconds": 900,
+  "maxDeltaTimeSeconds": 43200,
+  "passwordPolicy": "length(14) and notUsername",
+  "accessTokenLifespan": 300,
+  "accessTokenLifespanForImplicitFlow": 300,
+  "ssoSessionIdleTimeout": 900,
+  "ssoSessionMaxLifespan": 28800,
+  "offlineSessionIdleTimeout": 0,
+  "offlineSessionMaxLifespanEnabled": true,
+  "offlineSessionMaxLifespan": 1,
+  "revokeRefreshToken": true,
+  "refreshTokenMaxReuse": 0,
+  "accessCodeLifespan": 60,
+  "accessCodeLifespanLogin": 600,
+  "defaultSignatureAlgorithm": "RS256",
+  "otpPolicyType": "totp",
+  "otpPolicyAlgorithm": "HmacSHA1",
+  "otpPolicyDigits": 6,
+  "otpPolicyPeriod": 30,
+  "otpPolicyLookAheadWindow": 1,
+  "otpPolicyCodeReusable": false,
+  "requiredActions": [
+    {
+      "alias": "CONFIGURE_TOTP",
+      "name": "Configure OTP",
+      "providerId": "CONFIGURE_TOTP",
+      "enabled": true,
+      "defaultAction": true,
+      "priority": 10,
+      "config": {}
+    },
+    {
+      "alias": "UPDATE_PASSWORD",
+      "name": "Update Password",
+      "providerId": "UPDATE_PASSWORD",
+      "enabled": true,
+      "defaultAction": false,
+      "priority": 30,
+      "config": {}
+    }
+  ],
+  "roles": {
+    "realm": [
+      {
+        "name": "analyst",
+        "description": "Works the AML alert queue; reads cases and customers (masked)"
+      },
+      {
+        "name": "compliance-officer",
+        "description": "Decides screening matches and approves suspicious transaction reports"
+      },
+      {
+        "name": "operations",
+        "description": "Account servicing: maker for account changes and manual postings"
+      },
+      {
+        "name": "supervisor",
+        "description": "Checker: approves what operations and compliance make"
+      }
+    ]
+  },
+  "components": {
+    "org.keycloak.keys.KeyProvider": [
+      {
+        "name": "mizan-staff-rs256",
+        "providerId": "rsa",
+        "subComponents": {},
+        "config": {
+          "priority": [
+            "200"
+          ],
+          "enabled": [
+            "true"
+          ],
+          "active": [
+            "true"
+          ],
+          "algorithm": [
+            "RS256"
+          ],
+          "privateKey": [
+            "@@PEMBODY .secrets/keycloak_realm_rsa.key@@"
+          ]
+        }
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "mizan-console",
+      "name": "Operations console (P6.4)",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "frontchannelLogout": true,
+      "redirectUris": [
+        "http://localhost:5173/*"
+      ],
+      "webOrigins": [
+        "http://localhost:5173"
+      ],
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "http://localhost:5173/*"
+      },
+      "protocolMappers": [
+        {
+          "name": "audience mizan-staff-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "mizan-staff-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    },
+    {
+      "clientId": "mizan-staff-api",
+      "name": "Staff API (P6.3), the audience of staff tokens",
+      "enabled": true,
+      "bearerOnly": true,
+      "publicClient": false,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false
+    },
+    {
+      "clientId": "mizan-edge-check",
+      "name": "make edge-check only (password + TOTP grant); not for a real deployment",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "@@SECRET keycloak_edge_check_secret@@",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": true,
+      "implicitFlowEnabled": false,
+      "serviceAccountsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "audience mizan-staff-api",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.client.audience": "mizan-staff-api",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "0198b000-0000-7000-8000-000000000001",
+      "username": "analyst1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Aisha",
+      "lastName": "Demo",
+      "email": "analyst1@staff.mizan.invalid",
+      "realmRoles": [
+        "analyst"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "@@SECRET keycloak_analyst1_password@@",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "demo authenticator",
+          "secretData": "{\"value\":\"@@SECRET keycloak_analyst1_totp@@\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": []
+    },
+    {
+      "id": "0198b000-0000-7000-8000-000000000002",
+      "username": "compliance1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Omar",
+      "lastName": "Demo",
+      "email": "compliance1@staff.mizan.invalid",
+      "realmRoles": [
+        "compliance-officer"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "@@SECRET keycloak_compliance1_password@@",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "demo authenticator",
+          "secretData": "{\"value\":\"@@SECRET keycloak_compliance1_totp@@\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": []
+    },
+    {
+      "id": "0198b000-0000-7000-8000-000000000003",
+      "username": "ops1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Sara",
+      "lastName": "Demo",
+      "email": "ops1@staff.mizan.invalid",
+      "realmRoles": [
+        "operations"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "@@SECRET keycloak_ops1_password@@",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "demo authenticator",
+          "secretData": "{\"value\":\"@@SECRET keycloak_ops1_totp@@\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": []
+    },
+    {
+      "id": "0198b000-0000-7000-8000-000000000004",
+      "username": "supervisor1",
+      "enabled": true,
+      "emailVerified": true,
+      "firstName": "Khalid",
+      "lastName": "Demo",
+      "email": "supervisor1@staff.mizan.invalid",
+      "realmRoles": [
+        "supervisor"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "@@SECRET keycloak_supervisor1_password@@",
+          "temporary": false
+        },
+        {
+          "type": "otp",
+          "userLabel": "demo authenticator",
+          "secretData": "{\"value\":\"@@SECRET keycloak_supervisor1_totp@@\"}",
+          "credentialData": "{\"subType\":\"totp\",\"digits\":6,\"counter\":0,\"period\":30,\"algorithm\":\"HmacSHA1\"}"
+        }
+      ],
+      "requiredActions": []
+    }
+  ]
+}

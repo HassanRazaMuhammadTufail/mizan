@@ -1,6 +1,7 @@
 # Local stack. Services join in the phase that builds them; until then
 # Postgres, OpenBao and the ledger run. Profiles: core (databases, services), obs (tracing and
-# metrics, phase 4), events (Kafka), ai (AML agent, phase 5), console (phase 6).
+# metrics, phase 4), events (Kafka), ai (AML agent, phase 5), edge (Kong and
+# Keycloak, phase 6), console (phase 6).
 #
 # The Postgres password and the OpenBao tokens are read from .secrets/ and the
 # TLS certificates from .certs/; `make secrets` and `make certs` create them
@@ -186,6 +187,136 @@ services:
       retries: 12
       start_period: 20s
 
+  # Kong, DB-less (docs/runbooks/edge.md). Profile "edge": `make edge-up`.
+  # The only way in for customer and staff requests: gRPC over TLS 1.3 on
+  # 127.0.0.1:8443, answering as api.localhost (customers: API client key and
+  # customer JWT) and staff.localhost (staff: Keycloak token). Upstream it
+  # speaks mutual TLS and presents the api, onboarding or console client
+  # certificate. The configuration (.secrets/kong.yml, rendered from
+  # deploy/kong/kong.yml by `make edge-config`) holds keys, so it is a secret
+  # file; there is no Admin API, a change means a restart.
+  kong:
+    profiles: [edge]
+    image: kong:3.9.5@sha256:f39e2df1b00f104c8c430f423e6753b669a901da7bb420803524dafdf6594683
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 384m
+    tmpfs:
+      - /tmp:mode=1777,size=64m
+    environment:
+      # nginx's working files go to the tmpfs; the image's /usr/local/kong
+      # holds libraries Kong loads, so it stays read-only.
+      KONG_PREFIX: /tmp/kong
+      KONG_DATABASE: "off"
+      KONG_DECLARATIVE_CONFIG: /run/secrets/kong.yml
+      KONG_PROXY_LISTEN: "0.0.0.0:8443 http2 ssl"
+      KONG_ADMIN_LISTEN: "off"
+      KONG_ADMIN_GUI_LISTEN: "off"
+      KONG_STATUS_LISTEN: "off"
+      KONG_SSL_CERT: /certs/kong.crt
+      KONG_SSL_CERT_KEY: /certs/kong.key
+      KONG_SSL_CIPHER_SUITE: modern
+      # No Server, Via or X-Kong-* headers in responses (nginx's own "Server:
+      # openresty" too).
+      KONG_HEADERS: "off"
+      KONG_HEADERS_UPSTREAM: "off"
+      KONG_NGINX_PROXY_MORE_CLEAR_HEADERS: Server
+      # No upstream connection reuse. Kong 3.9 keys its keepalive pool on
+      # address, port, SNI and the *service's* client certificate, not the
+      # upstream's: with pooling on, a connection opened to customers as
+      # "onboarding" was reused for a staff call that must go as "console"
+      # (make edge-check caught it). One TLS handshake per request instead.
+      KONG_UPSTREAM_KEEPALIVE_POOL_SIZE: "0"
+      KONG_ANONYMOUS_REPORTS: "off"
+      KONG_PLUGINS: pre-function,post-function,correlation-id,jwt,key-auth,acl,rate-limiting,request-size-limiting
+      # Lua in pre-/post-function runs sandboxed; it may load only cjson.safe.
+      KONG_UNTRUSTED_LUA: sandbox
+      KONG_UNTRUSTED_LUA_SANDBOX_REQUIRES: cjson.safe
+      # Every gRPC upstream: TLS 1.3, the backend's certificate must chain to
+      # the local CA and carry the backend's name. (Kong 3.9 OSS has no
+      # per-service tls_verify for grpcs; the client certificate is per
+      # upstream in kong.yml.)
+      KONG_NGINX_PROXY_GRPC_SSL_VERIFY: "on"
+      KONG_NGINX_PROXY_GRPC_SSL_VERIFY_DEPTH: "2"
+      KONG_NGINX_PROXY_GRPC_SSL_TRUSTED_CERTIFICATE: /certs/ca.crt
+      KONG_NGINX_PROXY_GRPC_SSL_PROTOCOLS: TLSv1.3
+      # Backstop for request-size-limiting: nginx refuses bigger bodies too.
+      KONG_NGINX_HTTP_CLIENT_MAX_BODY_SIZE: 64k
+      KONG_NGINX_WORKER_PROCESSES: "1"
+      # Docker DNS answers with long TTLs; re-resolve backends often.
+      KONG_DNS_VALID_TTL: "5"
+      KONG_DNS_NOT_FOUND_TTL: "1"
+      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      KONG_PROXY_ERROR_LOG: /dev/stderr
+      KONG_LOG_LEVEL: notice
+    secrets:
+      # Kong picks the parser by the file's extension.
+      - source: kong_config
+        target: kong.yml
+    ports:
+      - "127.0.0.1:${KONG_PORT:-8443}:8443"
+    volumes:
+      - ./.certs/kong.crt:/certs/kong.crt:ro
+      - ./.certs/kong.key:/certs/kong.key:ro
+      - ./.certs/ca.crt:/certs/ca.crt:ro
+    healthcheck:
+      test: ["CMD", "kong", "health"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Keycloak for staff (docs/runbooks/edge.md). Production mode (`start
+  # --optimized`, deploy/keycloak/Dockerfile) with the dev-file database in a
+  # tmpfs: every start imports the realm mizan-staff from .secrets/ (rendered
+  # from deploy/keycloak/mizan-staff-realm.json; it holds the demo users'
+  # passwords and TOTP seeds and the realm signing key), so state does not
+  # survive a restart. HTTPS only, on 127.0.0.1:8543. No admin user in the
+  # master realm: the realm is code. DEMO ONLY.
+  keycloak:
+    profiles: [edge]
+    image: mizan/keycloak:dev
+    build:
+      context: deploy/keycloak
+    command: ["start", "--optimized", "--import-realm"]
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 1g
+    tmpfs:
+      - /tmp:mode=1777,size=32m
+      - /opt/keycloak/data:uid=1000,gid=0,mode=0770,size=64m
+    environment:
+      KC_HOSTNAME: https://localhost:${KEYCLOAK_PORT:-8543}
+      KC_HOSTNAME_BACKCHANNEL_DYNAMIC: "true"
+      KC_HTTP_ENABLED: "false"
+      KC_HTTPS_PORT: "8443"
+      KC_HTTPS_CERTIFICATE_FILE: /certs/keycloak.crt
+      KC_HTTPS_CERTIFICATE_KEY_FILE: /certs/keycloak.key
+      KC_HTTPS_PROTOCOLS: TLSv1.3
+      # Measured: 768m was OOM-killed at start (heap + metaspace + code cache +
+      # threads + the tmpfs, which counts against the limit). See the runbook.
+      JAVA_OPTS_KC_HEAP: "-Xms64m -Xmx320m -XX:MaxMetaspaceSize=192m -XX:ReservedCodeCacheSize=96m -XX:MaxDirectMemorySize=64m"
+      # Health on the management port (9000) in plain HTTP inside the
+      # container only (not published), for the healthcheck below.
+      KC_HTTP_MANAGEMENT_SCHEME: http
+      KC_LOG_LEVEL: info
+    ports:
+      - "127.0.0.1:${KEYCLOAK_PORT:-8543}:8443"
+    volumes:
+      - ./.certs/keycloak.crt:/certs/keycloak.crt:ro
+      - ./.certs/keycloak.key:/certs/keycloak.key:ro
+      - ./.secrets/keycloak-realm.json:/opt/keycloak/data/import/mizan-staff-realm.json:ro
+    healthcheck:
+      # No curl in the image; the management port is plain HTTP inside the container.
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.0\\r\\n\\r\\n' >&3 && grep -q UP <&3"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
+      start_period: 20s
+
 secrets:
   ledger_database_url:
     file: ./.secrets/ledger_database_url
@@ -197,6 +328,8 @@ secrets:
     file: ./.secrets/openbao_ledger_token
   openbao_customers_token:
     file: ./.secrets/openbao_customers_token
+  kong_config:
+    file: ./.secrets/kong.yml
 
 volumes:
   pgdata:
