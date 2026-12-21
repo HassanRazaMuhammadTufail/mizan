@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -335,6 +336,11 @@ func (s *Service) decideOutbound(ctx context.Context, id db.Identity, p store.Pa
 	if payee.ScreeningStatus != sqlcgen.PaymentsScreeningStatusClear {
 		r := payeeNotScreened(string(payee.ScreeningStatus))
 		return &r, nil
+	}
+	if at := payee.CreatedAt.Time.Add(s.coolOff); s.coolOff > 0 && s.now().Before(at) {
+		return &refusal{reason: "payee_cooling_off", code: codes.FailedPrecondition,
+			api: paymentsv1.ErrorReason_ERROR_REASON_PAYEE_COOLING_OFF, msg: "the payee was added too recently to be paid",
+			md: map[string]string{"available_at": at.UTC().Format(time.RFC3339)}}, nil
 	}
 	return s.approve(ctx, id, p)
 }

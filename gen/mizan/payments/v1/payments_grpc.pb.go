@@ -40,19 +40,21 @@ const (
 	PaymentService_CreateOutboundPayment_FullMethodName  = "/mizan.payments.v1.PaymentService/CreateOutboundPayment"
 	PaymentService_GetPayment_FullMethodName             = "/mizan.payments.v1.PaymentService/GetPayment"
 	PaymentService_ListPayments_FullMethodName           = "/mizan.payments.v1.PaymentService/ListPayments"
+	PaymentService_AddPayee_FullMethodName               = "/mizan.payments.v1.PaymentService/AddPayee"
+	PaymentService_ListPayees_FullMethodName             = "/mizan.payments.v1.PaymentService/ListPayees"
+	PaymentService_DeletePayee_FullMethodName            = "/mizan.payments.v1.PaymentService/DeletePayee"
 )
 
 // PaymentServiceClient is the client API for PaymentService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// PaymentService owns payments: internal transfers and outbound payments
-// now; inbound payments and returns, payees and fraud rules in later versions
-// of this file (added RPCs, never changed ones):
+// PaymentService owns payments: internal transfers, outbound payments and
+// saved payees; fraud rules come in a later version of this file (added
+// RPCs, never changed ones):
 //
-//   - P3.6 inbound pacs.008 and pacs.004 come from the rail adapter, not from
+//   - inbound pacs.008 and pacs.004 (P3.6) come from the rail, not from
 //     clients; they appear here only as payments of kind INBOUND and RETURN
-//   - P3.7 AddPayee, ListPayees, DeletePayee
 //   - P3.8 fraud rules refuse with their own ErrorReason values
 //
 // Every money-moving RPC is idempotent per (calling service, API client,
@@ -90,6 +92,21 @@ type PaymentServiceClient interface {
 	// ListPayments lists the payments a customer made or received, newest
 	// first, one page at a time.
 	ListPayments(ctx context.Context, in *ListPaymentsRequest, opts ...grpc.CallOption) (*ListPaymentsResponse, error)
+	// AddPayee saves a beneficiary at another UAE bank for a customer. The
+	// IBAN must be a valid UAE IBAN that is not a Mizan one (pay those with an
+	// internal transfer). The name is screened against the sanctions list
+	// before anything is saved: clear, the payee can be paid once its
+	// cooling-off period has passed (available_at); a potential match, it is
+	// saved PENDING_REVIEW and cannot be paid until compliance clears it; a
+	// match, nothing usable is saved and the call fails with PAYEE_REFUSED.
+	// Idempotent per key, like the payment RPCs.
+	AddPayee(ctx context.Context, in *AddPayeeRequest, opts ...grpc.CallOption) (*AddPayeeResponse, error)
+	// ListPayees lists a customer's saved payees, newest first. Customers see
+	// their own; staff read any customer's.
+	ListPayees(ctx context.Context, in *ListPayeesRequest, opts ...grpc.CallOption) (*ListPayeesResponse, error)
+	// DeletePayee removes a saved payee. Payments already made keep it.
+	// Deleting a payee that is already deleted returns it again.
+	DeletePayee(ctx context.Context, in *DeletePayeeRequest, opts ...grpc.CallOption) (*DeletePayeeResponse, error)
 }
 
 type paymentServiceClient struct {
@@ -140,17 +157,46 @@ func (c *paymentServiceClient) ListPayments(ctx context.Context, in *ListPayment
 	return out, nil
 }
 
+func (c *paymentServiceClient) AddPayee(ctx context.Context, in *AddPayeeRequest, opts ...grpc.CallOption) (*AddPayeeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AddPayeeResponse)
+	err := c.cc.Invoke(ctx, PaymentService_AddPayee_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *paymentServiceClient) ListPayees(ctx context.Context, in *ListPayeesRequest, opts ...grpc.CallOption) (*ListPayeesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListPayeesResponse)
+	err := c.cc.Invoke(ctx, PaymentService_ListPayees_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *paymentServiceClient) DeletePayee(ctx context.Context, in *DeletePayeeRequest, opts ...grpc.CallOption) (*DeletePayeeResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeletePayeeResponse)
+	err := c.cc.Invoke(ctx, PaymentService_DeletePayee_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PaymentServiceServer is the server API for PaymentService service.
 // All implementations must embed UnimplementedPaymentServiceServer
 // for forward compatibility.
 //
-// PaymentService owns payments: internal transfers and outbound payments
-// now; inbound payments and returns, payees and fraud rules in later versions
-// of this file (added RPCs, never changed ones):
+// PaymentService owns payments: internal transfers, outbound payments and
+// saved payees; fraud rules come in a later version of this file (added
+// RPCs, never changed ones):
 //
-//   - P3.6 inbound pacs.008 and pacs.004 come from the rail adapter, not from
+//   - inbound pacs.008 and pacs.004 (P3.6) come from the rail, not from
 //     clients; they appear here only as payments of kind INBOUND and RETURN
-//   - P3.7 AddPayee, ListPayees, DeletePayee
 //   - P3.8 fraud rules refuse with their own ErrorReason values
 //
 // Every money-moving RPC is idempotent per (calling service, API client,
@@ -188,6 +234,21 @@ type PaymentServiceServer interface {
 	// ListPayments lists the payments a customer made or received, newest
 	// first, one page at a time.
 	ListPayments(context.Context, *ListPaymentsRequest) (*ListPaymentsResponse, error)
+	// AddPayee saves a beneficiary at another UAE bank for a customer. The
+	// IBAN must be a valid UAE IBAN that is not a Mizan one (pay those with an
+	// internal transfer). The name is screened against the sanctions list
+	// before anything is saved: clear, the payee can be paid once its
+	// cooling-off period has passed (available_at); a potential match, it is
+	// saved PENDING_REVIEW and cannot be paid until compliance clears it; a
+	// match, nothing usable is saved and the call fails with PAYEE_REFUSED.
+	// Idempotent per key, like the payment RPCs.
+	AddPayee(context.Context, *AddPayeeRequest) (*AddPayeeResponse, error)
+	// ListPayees lists a customer's saved payees, newest first. Customers see
+	// their own; staff read any customer's.
+	ListPayees(context.Context, *ListPayeesRequest) (*ListPayeesResponse, error)
+	// DeletePayee removes a saved payee. Payments already made keep it.
+	// Deleting a payee that is already deleted returns it again.
+	DeletePayee(context.Context, *DeletePayeeRequest) (*DeletePayeeResponse, error)
 	mustEmbedUnimplementedPaymentServiceServer()
 }
 
@@ -209,6 +270,15 @@ func (UnimplementedPaymentServiceServer) GetPayment(context.Context, *GetPayment
 }
 func (UnimplementedPaymentServiceServer) ListPayments(context.Context, *ListPaymentsRequest) (*ListPaymentsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListPayments not implemented")
+}
+func (UnimplementedPaymentServiceServer) AddPayee(context.Context, *AddPayeeRequest) (*AddPayeeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AddPayee not implemented")
+}
+func (UnimplementedPaymentServiceServer) ListPayees(context.Context, *ListPayeesRequest) (*ListPayeesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListPayees not implemented")
+}
+func (UnimplementedPaymentServiceServer) DeletePayee(context.Context, *DeletePayeeRequest) (*DeletePayeeResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeletePayee not implemented")
 }
 func (UnimplementedPaymentServiceServer) mustEmbedUnimplementedPaymentServiceServer() {}
 func (UnimplementedPaymentServiceServer) testEmbeddedByValue()                        {}
@@ -303,6 +373,60 @@ func _PaymentService_ListPayments_Handler(srv interface{}, ctx context.Context, 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PaymentService_AddPayee_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AddPayeeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServiceServer).AddPayee(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaymentService_AddPayee_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServiceServer).AddPayee(ctx, req.(*AddPayeeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PaymentService_ListPayees_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListPayeesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServiceServer).ListPayees(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaymentService_ListPayees_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServiceServer).ListPayees(ctx, req.(*ListPayeesRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PaymentService_DeletePayee_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeletePayeeRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServiceServer).DeletePayee(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaymentService_DeletePayee_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServiceServer).DeletePayee(ctx, req.(*DeletePayeeRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PaymentService_ServiceDesc is the grpc.ServiceDesc for PaymentService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -325,6 +449,18 @@ var PaymentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListPayments",
 			Handler:    _PaymentService_ListPayments_Handler,
+		},
+		{
+			MethodName: "AddPayee",
+			Handler:    _PaymentService_AddPayee_Handler,
+		},
+		{
+			MethodName: "ListPayees",
+			Handler:    _PaymentService_ListPayees_Handler,
+		},
+		{
+			MethodName: "DeletePayee",
+			Handler:    _PaymentService_DeletePayee_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

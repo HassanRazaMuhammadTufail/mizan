@@ -44,6 +44,23 @@
 //	                     is unknown, default 5s
 //	RAIL_CALLBACK_ADDR   mutual-TLS listen address for the rail's pacs.002, default :8443
 //	RAIL_PEER_NAME       the certificate name the callback accepts, default "simulators"
+//	RAIL_SUSPENSE_ACCOUNT_ID  the ledger's suspense account (suspense:AED), a UUID: inbound
+//	                     payments from a potential sanctions match wait there. Optional;
+//	                     inbound payments are only stored (not credited) until it is set
+//	                     and the customers service can resolve IBANs (see below)
+//
+// Payees and screening:
+//
+//	SCREENING_UN_LIST    path of the UN consolidated sanctions list (XML). Without it
+//	                     AddPayee answers SCREENING_NOT_CONFIGURED and inbound payments
+//	                     are stored, not credited. The list is read once at start.
+//	PAYEE_COOLING_OFF    how long after it was added a payee can first be paid, default 1h
+//
+// Inbound pacs.008 are recorded, then credited only once the customers
+// service offers an IBAN lookup (docs/design/payments.md, "Needed from
+// customers"); until then this command has no account resolver and leaves
+// them stored for recovery.
+//
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s
 package main
@@ -65,6 +82,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/railclient"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/sanctions"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/service"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
@@ -72,6 +90,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/screening"
 )
 
 // paymentsConfig is what the service needs beyond config.Service.
@@ -96,6 +115,9 @@ type paymentsConfig struct {
 
 	// Rail is zero when RAIL_URL is unset: no outbound payments.
 	Rail railConfig
+
+	ScreeningUNList string
+	PayeeCoolingOff time.Duration
 }
 
 type railConfig struct {
@@ -141,6 +163,8 @@ func loadPaymentsConfig(lookup func(string) (string, bool), readFile func(string
 	c.Lease = duration("IDEMPOTENCY_LEASE", "30s", time.Second)
 	c.CallTimeout = duration("CALL_TIMEOUT", "15s", time.Second)
 	c.RecoveryEvery = duration("RECOVERY_INTERVAL", "30s", time.Second)
+	c.ScreeningUNList = l.Optional("SCREENING_UN_LIST", "")
+	c.PayeeCoolingOff = duration("PAYEE_COOLING_OFF", "1h", 0)
 	if c.Rail.URL = l.Optional("RAIL_URL", ""); c.Rail.URL != "" {
 		c.Rail.ServerName = l.Optional("RAIL_SERVER_NAME", "simulators")
 		c.Rail.PeerName = l.Optional("RAIL_PEER_NAME", "simulators")
@@ -162,6 +186,13 @@ func loadPaymentsConfig(lookup func(string) (string, bool), readFile func(string
 				problems = append(problems, errors.New("RAIL_SETTLEMENT_ACCOUNT_ID (want a UUID)"))
 			}
 			c.Rail.Service.SettlementAccountID = id
+		}
+		if s := l.Optional("RAIL_SUSPENSE_ACCOUNT_ID", ""); s != "" {
+			id, err := uuid.Parse(s)
+			if err != nil || id == uuid.Nil {
+				problems = append(problems, errors.New("RAIL_SUSPENSE_ACCOUNT_ID (want a UUID)"))
+			}
+			c.Rail.Service.SuspenseAccountID = id
 		}
 		if c.Rail.SubmitTimeout >= c.CallTimeout && c.CallTimeout >= time.Second {
 			problems = append(problems, errors.New("RAIL_SUBMIT_TIMEOUT (must be shorter than CALL_TIMEOUT)"))
@@ -233,7 +264,18 @@ func run(ctx context.Context) error {
 		return err
 	}
 	deps := service.Deps{Store: st, Ledger: ledger, Customers: customers, Identity: identity,
-		Logger: log, Lease: pc.Lease, CallTimeout: pc.CallTimeout}
+		Logger: log, Lease: pc.Lease, CallTimeout: pc.CallTimeout, PayeeCoolingOff: pc.PayeeCoolingOff}
+	if pc.ScreeningUNList != "" {
+		list, err := sanctions.LoadUNFile(pc.ScreeningUNList, screening.DefaultConfig(), screening.DefaultLimits())
+		if err != nil {
+			pool.Close()
+			return err
+		}
+		log.Info("sanctions list loaded", "version", list.Version())
+		deps.Sanctions = list
+	} else {
+		log.Warn("SCREENING_UN_LIST is not set: payees cannot be added and inbound payments are not credited")
+	}
 	var callback *http.Server
 	if pc.Rail.URL != "" {
 		rc, cb, err := railTransport(pc.Rail)

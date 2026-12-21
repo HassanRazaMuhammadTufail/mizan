@@ -95,6 +95,9 @@ type env struct {
 	// Outbound only (newOutboundEnv).
 	store *store.Store
 	rail  *railEnv
+	// Inbound: make the account lookup, or the rail's pacs.004 endpoint,
+	// unreachable while set.
+	lookupDown, returnsDown atomic.Bool
 }
 
 func (e *env) crashPoint(point string) bool {

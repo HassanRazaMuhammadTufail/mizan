@@ -158,9 +158,12 @@ const MessageHeader = "X-Rail-Message"
 // (mtls.ServerConfig); only a caller whose certificate names railPeer (the
 // rail's service name, "simulators") is heard.
 //
-// pacs.002 status reports are applied with ApplyStatusReport. Inbound
-// pacs.008 and pacs.004 are P3.6 and answered 501, which the rail counts as
-// a failed delivery. Answers carry no message content.
+// pacs.002 status reports are applied with ApplyStatusReport, inbound
+// pacs.008 with ApplyCreditTransfer and pacs.004 with ApplyPaymentReturn.
+// The rail does not retry a callback, so a pacs.008 or pacs.004 is answered
+// 200 only once it is recorded in the database; 400 means it could not be
+// read or recorded, 500 that the database failed (both left to
+// reconciliation against camt.053, P3.9). Answers carry no message content.
 func (s *Service) RailCallbackHandler(railPeer string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		if req.Method != http.MethodPost {
@@ -181,10 +184,12 @@ func (s *Service) RailCallbackHandler(railPeer string) http.Handler {
 			http.Error(w, "message too large or unreadable", http.StatusRequestEntityTooLarge)
 			return
 		}
-		switch kind := req.Header.Get(MessageHeader); kind {
-		case "pacs.008", "pacs.004":
-			s.log.WarnContext(req.Context(), "inbound rail message not handled yet", "message", kind)
-			http.Error(w, "not implemented", http.StatusNotImplemented)
+		switch req.Header.Get(MessageHeader) {
+		case "pacs.008":
+			s.handleCreditTransfer(w, req, body)
+			return
+		case "pacs.004":
+			s.handlePaymentReturn(w, req, body)
 			return
 		}
 		sr, err := iso20022.ParseStatusReport(body)
@@ -204,4 +209,48 @@ func (s *Service) RailCallbackHandler(railPeer string) http.Handler {
 		w.WriteHeader(http.StatusOK)
 		_, _ = io.WriteString(w, string(res))
 	})
+}
+
+func (s *Service) handleCreditTransfer(w http.ResponseWriter, req *http.Request, body []byte) {
+	ct, err := iso20022.ParseCreditTransfer(body)
+	if err != nil {
+		s.log.ErrorContext(req.Context(), "rail incident: unreadable inbound pacs.008", "incident", "inbound_unreadable",
+			"error", err.Error())
+		http.Error(w, "not a pacs.008.001.08 this service can read", http.StatusBadRequest)
+		return
+	}
+	res, err := s.ApplyCreditTransfer(req.Context(), ct)
+	if errors.Is(err, errInboundInvalid) {
+		s.log.ErrorContext(req.Context(), "rail incident: inbound pacs.008 not recorded", "incident", "inbound_invalid",
+			"uetr", ct.UETR, "error", err.Error())
+		http.Error(w, "not recorded", http.StatusBadRequest)
+		return
+	}
+	if err != nil {
+		s.log.ErrorContext(req.Context(), "rail incident: inbound pacs.008 not recorded", "incident", "inbound_not_recorded",
+			"uetr", ct.UETR, "error", safeError(err))
+		http.Error(w, "not recorded", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, string(res))
+}
+
+func (s *Service) handlePaymentReturn(w http.ResponseWriter, req *http.Request, body []byte) {
+	pr, err := iso20022.ParsePaymentReturn(body)
+	if err != nil {
+		s.log.ErrorContext(req.Context(), "rail incident: unreadable pacs.004", "incident", "return_unreadable",
+			"error", err.Error())
+		http.Error(w, "not a pacs.004.001.09 this service can read", http.StatusBadRequest)
+		return
+	}
+	res, err := s.ApplyPaymentReturn(req.Context(), pr)
+	if err != nil {
+		s.log.ErrorContext(req.Context(), "rail incident: pacs.004 not recorded", "incident", "return_not_recorded",
+			"uetr", pr.OriginalUETR, "error", safeError(err))
+		http.Error(w, "not recorded", http.StatusInternalServerError)
+		return
+	}
+	w.WriteHeader(http.StatusOK)
+	_, _ = io.WriteString(w, string(res))
 }

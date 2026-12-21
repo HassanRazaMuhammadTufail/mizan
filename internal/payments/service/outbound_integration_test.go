@@ -43,9 +43,13 @@ const (
 type railEnv struct {
 	rail     *rail.Rail
 	callback string // URL of the payments callback
+	url      string // the rail's participant API
 	ca       *mtlstest.CA
 	payments mtls.Files
+	files    mtls.Files // the rail's own certificate ("simulators")
 	handler  atomic.Pointer[http.Handler]
+	// other submits as the other bank ("otherbank"), for inbound payments.
+	other *railclient.Client
 }
 
 func (r *railEnv) ServeHTTP(w http.ResponseWriter, req *http.Request) {
@@ -68,6 +72,7 @@ func newOutboundEnv(t *testing.T) *env {
 	ca := mtlstest.NewCA(t, "mizan-test-ca")
 	r := &railEnv{ca: ca, payments: ca.Issue("payments")}
 	railFiles := ca.Issue("simulators")
+	r.files = railFiles
 
 	cbTLS, err := mtls.ServerConfig(r.payments)
 	if err != nil {
@@ -99,6 +104,14 @@ func newOutboundEnv(t *testing.T) *env {
 	rs.TLS = railTLS
 	rs.StartTLS()
 	t.Cleanup(rs.Close)
+	r.url = rs.URL
+	otls, err := mtls.ClientConfig(ca.Issue("otherbank"), "simulators")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.other, err = railclient.New(rs.URL, otls, 5*time.Second); err != nil {
+		t.Fatal(err)
+	}
 
 	ctls, err := mtls.ClientConfig(r.payments, "simulators")
 	if err != nil {
@@ -114,9 +127,11 @@ func newOutboundEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e := newEnv(t, func(e *env, d *Deps) {
-		d.Rail = rc
+		d.Rail = toggleRail{Rail: rc, down: &e.returnsDown}
 		d.RailConfig = RailConfig{BIC: mizanBIC, SettlementAccountID: uuid.MustParse(e.settlement),
-			OriginatorName: "Mizan Bank", OriginatorIBAN: orig.Electronic()}
+			OriginatorName: "Mizan Bank", OriginatorIBAN: orig.Electronic(), SuspenseAccountID: e.openSuspense(t)}
+		d.Accounts = flakyResolver{AccountResolver: customersDBResolver{db: e.cdb.Super}, down: &e.lookupDown}
+		d.Sanctions = testSanctions(t)
 	})
 	h := e.svc.RailCallbackHandler("simulators")
 	r.handler.Store(&h)

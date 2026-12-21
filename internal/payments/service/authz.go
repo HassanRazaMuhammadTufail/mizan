@@ -54,6 +54,9 @@ const (
 //	CreateOutboundPayment     x      -       x
 //	GetPayment                x      x       x
 //	ListPayments              x      x       x
+//	AddPayee                  x      -       x
+//	ListPayees                x      x       x
+//	DeletePayee               x      -       x
 //	grpc.health.v1.Health/*  any client with a verified certificate
 //	gRPC reflection          the same (only with GRPC_REFLECTION=true)
 //
@@ -66,6 +69,9 @@ func PaymentsPolicy() Policy {
 		paymentsv1.PaymentService_CreateOutboundPayment_FullMethodName:  {API, Prove},
 		paymentsv1.PaymentService_GetPayment_FullMethodName:             {API, Console, Prove},
 		paymentsv1.PaymentService_ListPayments_FullMethodName:           {API, Console, Prove},
+		paymentsv1.PaymentService_AddPayee_FullMethodName:               {API, Prove},
+		paymentsv1.PaymentService_ListPayees_FullMethodName:             {API, Console, Prove},
+		paymentsv1.PaymentService_DeletePayee_FullMethodName:            {API, Prove},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

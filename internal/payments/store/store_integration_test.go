@@ -344,7 +344,7 @@ func TestPaymentsSchema(t *testing.T) {
 		}
 		sort.Strings(got)
 		want := []string{
-			"inbound:created>rejected", "inbound:created>settled", "inbound:settled>returned",
+			"inbound:created>held", "inbound:created>rejected", "inbound:created>settled", "inbound:settled>returned",
 			"internal:created>rejected", "internal:created>settled",
 			"outbound:created>held", "outbound:created>rejected", "outbound:held>sent", "outbound:held>settled",
 			"outbound:held>unknown", "outbound:held>voided", "outbound:sent>settled", "outbound:sent>unknown",
@@ -395,7 +395,7 @@ func TestPaymentsSchema(t *testing.T) {
 	t.Run("UETR is unique: an inbound pacs.008 is credited once", func(t *testing.T) {
 		u := mustUETR(t)
 		in := store.NewPayment{ID: uuid.New(), Kind: store.KindInbound, AmountMinor: 7000, Currency: "AED",
-			CustomerID: id(cust), CreditorAccountID: id(acct), CounterpartyIban: txt(mustIBAN(t, "5555555555555555")),
+			CounterpartyIban: txt(mustIBAN(t, "5555555555555555")), CreditorIban: txt(mustIBAN(t, "6666666666666666")),
 			CounterpartyName: txt("Omar Test"), CounterpartyAgentBic: txt(testBIC), Uetr: txt(u), EndToEndID: txt("E2E-in")}
 		var err error
 		if inbound, err = st.CreatePayment(ctx, svc, in); err != nil {
@@ -412,6 +412,10 @@ func TestPaymentsSchema(t *testing.T) {
 			Currency: "AED", CounterpartyIban: txt(mustIBAN(t, "5555555555555555")), CounterpartyName: txt("x"),
 			CounterpartyAgentBic: txt(testBIC), Uetr: txt(strings.ToUpper(u)), EndToEndID: txt("e")}); !errors.Is(err, store.ErrInvalid) {
 			t.Fatalf("upper-case UETR: %v", err)
+		}
+		if _, err = st.RecordInboundDecision(ctx, svc, inbound.ID, store.InboundDecision{CustomerID: cust, AccountID: acct,
+			Screening: store.Screening{Status: sqlcgen.PaymentsScreeningStatusClear, ListVersion: "un-test"}}); err != nil {
+			t.Fatal(err)
 		}
 		if inbound, err = move(inbound, store.StateCreated, store.StateSettled, func(tr *store.Transition) { tr.LedgerTxnID = id(uuid.New()) }); err != nil {
 			t.Fatal(err)
@@ -589,6 +593,7 @@ func TestPaymentsSchema(t *testing.T) {
 		for _, pool := range []*pgxpool.Pool{d.Reader, d.Auditor} {
 			for _, sql := range []string{
 				`SELECT counterparty_iban FROM payments.payments`,
+				`SELECT creditor_iban FROM payments.payments`,
 				`SELECT counterparty_name FROM payments.payments`,
 				`SELECT remittance_info FROM payments.payments`,
 				`SELECT iban FROM payments.payees`,

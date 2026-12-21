@@ -240,3 +240,91 @@ func checkTxn(txn *ledgerv1.Transaction, kind ledgerv1.TransactionKind, paymentI
 	}
 	return id, nil
 }
+
+// Codes of the postings inbound payments and returns make.
+const (
+	// PaymentInCode credits an inbound payment from the settlement account
+	// to the customer's account (ledger.txn_codes: payments, posted,
+	// customer and settlement accounts).
+	PaymentInCode = "payment_in"
+	// PaymentReturnCode reverses a settled outbound payment the other bank
+	// returned (pacs.004): settlement account to the customer's account.
+	PaymentReturnCode = "payment_return"
+	// PaymentSuspenseCode moves an inbound payment from the settlement
+	// account into the suspense account while compliance reviews a potential
+	// sanctions match. It needs ledger migration 00004 (not in this
+	// repository yet; docs/design/payments.md, "Needed from the ledger").
+	PaymentSuspenseCode = "payment_suspense"
+)
+
+// Statement lines of those postings. Fixed, as above.
+const (
+	inboundDescription  = "Payment from another bank"
+	returnDescription   = "Payment returned by the other bank"
+	suspenseDescription = "Incoming payment under review"
+)
+
+// SuspenseKey is the ledger idempotency key of an inbound payment's
+// posting into suspense.
+func SuspenseKey(paymentID uuid.UUID) string { return "pay:" + paymentID.String() + ":suspense" }
+
+// Posting is one two-entry posting a payment makes: debit one account,
+// credit another, under a key derived from the payment.
+type Posting struct {
+	PaymentID       uuid.UUID
+	Code            string // PaymentInCode, PaymentReturnCode or PaymentSuspenseCode
+	DebitAccountID  uuid.UUID
+	CreditAccountID uuid.UUID
+	AmountMinor     int64
+	Currency        string
+	// CounterpartyRef is the other bank's customer's masked IBAN, never a
+	// name.
+	CounterpartyRef string
+}
+
+func (p Posting) key() string {
+	if p.Code == PaymentSuspenseCode {
+		return SuspenseKey(p.PaymentID)
+	}
+	return PostKey(p.PaymentID)
+}
+
+func (p Posting) description() string {
+	switch p.Code {
+	case PaymentReturnCode:
+		return returnDescription
+	case PaymentSuspenseCode:
+		return suspenseDescription
+	}
+	return inboundDescription
+}
+
+// PostingRequest is the ledger request for p; it depends on p alone.
+func PostingRequest(p Posting) *ledgerv1.PostRequest {
+	return &ledgerv1.PostRequest{
+		IdempotencyKey: p.key(),
+		Code:           p.Code,
+		Entries: []*ledgerv1.Entry{
+			{AccountId: p.DebitAccountID.String(), Side: ledgerv1.EntrySide_ENTRY_SIDE_DEBIT, AmountMinor: p.AmountMinor, Currency: p.Currency},
+			{AccountId: p.CreditAccountID.String(), Side: ledgerv1.EntrySide_ENTRY_SIDE_CREDIT, AmountMinor: p.AmountMinor, Currency: p.Currency},
+		},
+		Description:     p.description(),
+		ExternalRef:     p.PaymentID.String(),
+		CounterpartyRef: p.CounterpartyRef,
+	}
+}
+
+// PostPayment posts p and returns the transaction id. A replay of an
+// earlier attempt returns the same id.
+func (c *Client) PostPayment(ctx context.Context, actor string, p Posting) (uuid.UUID, error) {
+	txn, err := c.ledger.Post(as(ctx, actor), PostingRequest(p))
+	if err != nil {
+		return uuid.Nil, err
+	}
+	id, perr := uuid.Parse(txn.GetId())
+	if perr != nil || txn.GetCode() != p.Code || txn.GetExternalRef() != p.PaymentID.String() ||
+		txn.GetKind() != ledgerv1.TransactionKind_TRANSACTION_KIND_POSTED {
+		return uuid.Nil, ErrBadResponse
+	}
+	return id, nil
+}
