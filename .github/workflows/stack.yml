@@ -4,16 +4,21 @@ name: stack
 # service built and started with make up, then make smoke, make demo-full,
 # make edge-check and make console-e2e, each on its own runner.
 #
-# Nightly and on demand, not on pull requests: each job builds every
-# service's image and starts about twenty containers, roughly 15-25 minutes
-# a job against about 3.5 minutes for ci.yml. Run it by hand (Actions, stack,
-# Run workflow) on a branch that changes compose.yaml, deploy/ or the edge.
-# The nightly run tests develop, where the work lands; a scheduled run
-# always starts from the default branch's copy of this file.
+# Nightly and on demand, and on a pull request only when it changes this
+# workflow or its script (so a change to the workflow is proven before it
+# lands): each job builds every service's image and starts about twenty
+# containers, far longer than ci.yml. Run it by hand (Actions, stack, Run
+# workflow) on a branch that changes compose.yaml, deploy/ or the edge. The
+# nightly run tests develop, where the work lands; a scheduled run always
+# starts from the default branch's copy of this file.
 on:
   schedule:
     - cron: "23 1 * * *" # 01:23 UTC, 05:23 in Dubai
   workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/stack.yml
+      - scripts/ci-stack.sh
 
 # Read-only token: CI never writes to the repository.
 permissions:
