@@ -164,7 +164,9 @@ services:
               access:
                 # Runs last (post-function, after jwt, key-auth and acl): the customer
                 # actor from the verified token's subject, the API client from the
-                # key-auth consumer.
+                # key-auth consumer. The subject is the person's login subject, not
+                # a customer id: customers binds it at CreateCustomer and resolves
+                # it for other services (ResolveCustomerActor, issue #123).
                 - &customer_identity |
                   local cjson = require "cjson.safe"
                   local function deny()

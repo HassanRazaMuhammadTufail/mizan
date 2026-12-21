@@ -48,7 +48,7 @@ const (
 //	RPC                 onboarding console payments aml prove
 //	CreateCustomer           x         -       -      -    x
 //	GetCustomer (masked)     x         x       -      -    x
-//	RevealCustomerPii        -         x       -      -    x
+//	RevealCustomerPii        -         x       -      -    -
 //	SubmitKyc                x         -       -      -    x
 //	GetKycStatus             x         x       x      x    x
 //	GetCustomerLimits        x         x       x      -    x
@@ -59,6 +59,7 @@ const (
 //	ApproveCustomerChange    -         x       -      -    -
 //	RejectCustomerChange     -         x       -      -    -
 //	ListCustomerChanges      -         x       -      -    -
+//	ResolveCustomerActor     x         -       x      -    x
 //	grpc.health.v1.Health/*  any client with a verified certificate
 //	gRPC reflection          the same (only with GRPC_REFLECTION=true)
 //
@@ -66,9 +67,11 @@ const (
 // is there.
 func CustomersPolicy() Policy {
 	return Policy{
-		customersv1.CustomerService_CreateCustomer_FullMethodName:    {Onboarding, Prove},
-		customersv1.CustomerService_GetCustomer_FullMethodName:       {Onboarding, Console, Prove},
-		customersv1.CustomerService_RevealCustomerPii_FullMethodName: {Console, Prove},
+		customersv1.CustomerService_CreateCustomer_FullMethodName: {Onboarding, Prove},
+		customersv1.CustomerService_GetCustomer_FullMethodName:    {Onboarding, Console, Prove},
+		// Full personal data, by a person (the handler refuses any actor but
+		// user:), audited and capped per day (P2.8).
+		customersv1.CustomerService_RevealCustomerPii_FullMethodName: {Console},
 		customersv1.CustomerService_SubmitKyc_FullMethodName:         {Onboarding, Prove},
 		customersv1.CustomerService_GetKycStatus_FullMethodName:      {Onboarding, Console, Payments, AML, Prove},
 		customersv1.CustomerService_GetCustomerLimits_FullMethodName: {Onboarding, Console, Payments, Prove},
@@ -85,6 +88,11 @@ func CustomersPolicy() Policy {
 		customersv1.CustomerService_ApproveCustomerChange_FullMethodName: {Console},
 		customersv1.CustomerService_RejectCustomerChange_FullMethodName:  {Console},
 		customersv1.CustomerService_ListCustomerChanges_FullMethodName:   {Console},
+
+		// A customer actor's login subject to their customer id (issue #123):
+		// for the services that act for a signed-in customer. The handler
+		// refuses any actor but customer:, and resolves only the caller's own.
+		customersv1.CustomerService_ResolveCustomerActor_FullMethodName: {Onboarding, Payments, Prove},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

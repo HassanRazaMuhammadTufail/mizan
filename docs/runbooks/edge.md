@@ -61,7 +61,7 @@ call:
 | Upstream (kong.yml) | Backend | Kong presents | Why |
 |---|---|---|---|
 | `customers-as-onboarding` | `customers:9090` | `onboarding` | customers lets `onboarding` create customers and submit KYC |
-| `payments-as-api` | `payments:9090` | `api` | payments lets `api` move money as a customer (`customer:<id>` actor, `x-mizan-client-id`) |
+| `payments-as-api` | `payments:9090` | `api` | payments lets `api` move money as a customer (`customer:<sub>` actor, resolved to the customer by customers; `x-mizan-client-id`) |
 | `customers-as-console` | `customers:9090` | `console` | screening decisions are the console's alone |
 
 Kong verifies the backend in turn: TLS 1.3, chain to the local CA, and the
@@ -143,8 +143,18 @@ Customer tokens: Mizan builds no customer identity service. A demo issuer key
 (`.secrets/customer_idp_rsa.key`) signs them:
 
 ```bash
-TOKEN=$(deploy/kong/customer-token.sh cust-0001)        # 5 minutes
+TOKEN=$(deploy/kong/customer-token.sh login-0001)        # 5 minutes
 ```
+
+The token's `sub` is the person's **login subject**, not a customer id: the
+person signs in before they have a customer record. Kong forwards it as
+`customer:<sub>`; customers binds it to the customer created by the first
+`CreateCustomer` under that token and is the only service that maps one to
+the other. Payments (and any later backend) asks customers
+(`ResolveCustomerActor`) which customer the subject is, and never reads the
+actor as a customer id (issue #123, `docs/design/customers.md` "Customer
+actors"). So a demo customer must onboard with the same subject they later
+pay with; a subject that never onboarded gets `NOT_FOUND`.
 
 ## Header rules (the security crux)
 
@@ -162,7 +172,7 @@ pass on what a client wrote:
 
    | Header | Customer routes | Staff routes |
    |---|---|---|
-   | `x-mizan-actor` | `customer:<sub of the customer token>` | `user:<sub of the Keycloak token>` (the Keycloak user id) |
+   | `x-mizan-actor` | `customer:<sub of the customer token>` (the login subject, not a customer id) | `user:<sub of the Keycloak token>` (the Keycloak user id) |
    | `x-mizan-client-id` | the key-auth consumer (`mobile-app`) | the token's `azp` (the OIDC client) |
 
    The values must match the backends' patterns
@@ -280,6 +290,6 @@ What it proves:
 - One listener serves both planes on the laptop. Staff traffic would come
   through a separate, internal gateway.
 - Kong pins Keycloak's public key instead of fetching the JWKS.
-- Backends do not yet verify the forwarded token themselves, and customers
-  does not yet check that a `customer:<id>` actor matches the customer in the
-  request (payments does).
+- Backends do not yet verify the forwarded token themselves. Customers scopes a
+  `customer:<sub>` actor to the customer bound to `sub`, and payments resolves
+  the subject through customers before its own checks (issue #123).

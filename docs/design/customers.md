@@ -1,6 +1,6 @@
 # Customers service: schema and contract
 
-**Status:** proposed, for review at the phase 2 gate · tasks P2.2 (#17), P2.5 (#20), P2.6 and P2.7 (#22)
+**Status:** proposed, for review at the phase 2 gate · tasks P2.2 (#17), P2.5 (#20), P2.6, P2.7 (#22), P2.8 (#23) and issue #123
 
 The customers service is the only place in Mizan that holds personal data
 ([ADR-007](../adr/007-security-baseline.md)). This note covers its first
@@ -82,11 +82,9 @@ person's data.
 
 ## Retention
 
-Design only, nothing is deleted yet. Customer records and KYC evidence are
-kept for at least five years after the relationship ends (the AML rule
-ADR-007 cites). The audit log is append-only and never pruned by the app. A
-later task adds erasure after retention; for the Emirates ID that means
-deleting the envelope, which holds the only copy of its wrapped data key.
+See "Data retention" under PII protection (P2.8) below: what is kept, for how
+long, what is anonymised at closure and how erasure after retention would
+work.
 
 ## Roles
 
@@ -119,7 +117,7 @@ intent, idempotency key on writes, identity from the certificate and
 |---|---|---|
 | CreateCustomer (idempotent) | yes | onboarding, prove |
 | GetCustomer (masked) | yes | onboarding, console, prove |
-| RevealCustomerPii (full, audited, with a purpose and case ref) | P2.8 | console, prove |
+| RevealCustomerPii (full, audited, capped, with a purpose and case ref) | yes (P2.8) | console, a person only |
 | SubmitKyc (idempotent) | yes (P2.5) | onboarding, prove |
 | GetKycStatus | yes (P2.5) | onboarding, console, payments, aml, prove |
 | GetCustomerLimits | yes (P2.5) | onboarding, console, payments, prove |
@@ -129,8 +127,9 @@ intent, idempotency key on writes, identity from the certificate and
 | RequestCustomerChange (idempotent) | yes (P2.7) | console, a person only |
 | ApproveCustomerChange, RejectCustomerChange | yes (P2.7) | console, a person only |
 | ListCustomerChanges | yes (P2.7) | console |
+| ResolveCustomerActor (the caller's own customer actor to its customer id) | yes (#123) | payments, onboarding, prove |
 
-Unbuilt RPCs (RevealCustomerPii) return `UNIMPLEMENTED`. The three screening RPCs are the console's alone, not even `prove`'s: they are staff decisions, and a decision needs a person (`x-mizan-actor: user:<id>`), which a job's `system:` actor is refused. The policy table is in
+Every RPC is built. The three screening RPCs are the console's alone, not even `prove`'s: they are staff decisions, and a decision needs a person (`x-mizan-actor: user:<id>`), which a job's `system:` actor is refused. The policy table is in
 `internal/customers/service/authz.go`; a test fails if an RPC has no row.
 
 Caller identities: `onboarding` (the customer-facing onboarding backend
@@ -607,3 +606,191 @@ logs for the new and old contact details and every test name.
     `audit.SQL("customers")`, with a test that fails on any difference, so
     goose needs no Go migration and a change to the audit package forces a
     new migration rather than silently diverging.
+
+## Customer actors (issue #123)
+
+Kong forwards a customer's calls to customers as the `onboarding` service with
+`x-mizan-actor: customer:<sub>`, where `sub` is the subject of the customer's
+token (P6.1, `docs/runbooks/edge.md`). Kong cannot see the protobuf body, so
+before this change an authenticated customer could name any customer id in
+GetCustomer, GetKycStatus, GetCustomerLimits or SubmitKyc. Customers now
+enforces it, as payments does.
+
+**The binding.** The customer identity provider's subject exists before the
+customer record does (the person signs in, then onboards), so it cannot be the
+customer id. It is stored instead: migration `00005_identity_and_pii.sql` adds
+`customers.identity_subject`, unique, set once at insert (a trigger refuses any
+change, even by the owner or a superuser), not selectable by the reporting and
+audit roles.
+
+| Call by `customer:<sub>` | What happens |
+|---|---|
+| CreateCustomer, `sub` not bound | the customer is created bound to `sub` |
+| CreateCustomer, `sub` already bound | `ALREADY_EXISTS` `CUSTOMER_ALREADY_ONBOARDED` (one customer per subject; also under a race, by the unique constraint) |
+| CreateCustomer replay (same key, same request) | the bound customer, `replayed`; a key whose customer is not bound to `sub` is `IDEMPOTENCY_KEY_REUSED`, and nothing about that customer is returned |
+| GetCustomer, SubmitKyc, GetKycStatus, GetCustomerLimits | `sub` is resolved to its customer id first (`CustomerIDBySubject`, which reads only that id); a request naming any other id, and an actor whose `sub` is bound to nothing, get `NOT_FOUND` `CUSTOMER_NOT_FOUND` before the named record is read. SubmitKyc checks before its idempotency lookup, so a replayed key cannot reach another customer's record either |
+| ResolveCustomerActor | the customer id bound to `sub`; `NOT_FOUND` `CUSTOMER_NOT_FOUND` if none. The request is empty: only the caller's own actor is resolved |
+| RevealCustomerPii, the screening and change RPCs, the list RPCs | `PERMISSION_DENIED` `RPC_NOT_ALLOWED` whatever service relays it (they need `user:`) |
+
+Staff (`user:`) and job (`system:`) actors are not scoped by customer: the
+policy table and `person()` govern them, unchanged. ResolveCustomerActor
+refuses them (`INVALID_ARGUMENT`): they have no customer.
+
+**Other services translate through customers.** Customers is the only
+service that knows which customer a subject belongs to. Any other service
+that receives `customer:<sub>` (payments today, through Kong as `api`) asks
+ResolveCustomerActor and does its own ownership checks with the id it gets
+back; none reads the actor as a customer id (decision 51, payments.md
+"Customer actors").
+
+**NOT_FOUND, not PERMISSION_DENIED.** Another customer's id and an id nobody
+has get the same code, reason, message and details from the same work (one
+indexed lookup of the actor's own id), so a customer cannot learn whether an
+id exists. Ids are UUIDv7, partly guessable from their timestamp, so an
+existence oracle would matter; payments answers foreign reads the same way.
+The refusal carries no data from the other record (tested: no id, name,
+contact, Emirates ID or date of birth of the other customer in the status or
+its details).
+
+Tests (`pii_integration_test.go`, real ledger in process): every customer-named
+RPC for the actor's own record, another customer's and an unknown id; an actor
+with no customer; staff and job actors unchanged; the CreateCustomer binding,
+replay, second onboarding, cross-subject replay and a four-way race; every
+staff RPC refused to a customer actor; the subject immutable in the database.
+Disabling the check makes the test fail (checked by hand).
+
+## PII protection (P2.8)
+
+### RevealCustomerPii
+
+The only way the full record leaves the service. Console only (the policy no
+longer lets `prove` call it), a person only (`user:<id>`; `system:` and
+`customer:` are refused), with a `purpose` (enum) and a `case_ref` (the ticket
+or case, 1 to 64 of `A-Za-z0-9_.:-`; free text is refused so the audit row
+cannot carry personal data). In one transaction, under the audit chain lock:
+count the person's `pii.revealed` rows since the start of their day
+(Asia/Dubai), refuse at the cap, read the row (unknown customer: `NOT_FOUND`,
+nothing recorded), write the audit row (subject the customer id, details the
+purpose code and case reference, actor and service from the identity). Then the
+Emirates ID envelope is opened and the record returned with
+`reveals_remaining_today`. The audit row commits before the decrypt, so a reveal
+whose reply is lost is still on record.
+
+**Cap: 50 per person per day** (`PII_REVEAL_DAILY_CAP`, 1 to 1000). Refusals
+are `RESOURCE_EXHAUSTED` `PII_REVEAL_LIMIT_REACHED`, logged as a warning (actor
+and customer id), and not counted. The count reads the audit log through a
+partial index on `(actor, at) WHERE action = 'pii.revealed'`; taking the chain
+lock first makes the count race-free (tested with eight concurrent calls
+against a cap of three). A cap rather than a rate limit: the threat is a bulk
+export through a staff account, which a daily ceiling bounds; ordinary bursts
+are fine.
+
+### Masked forms
+
+Unchanged from P2.2 and listed here as the rule: GetCustomer, the
+CreateCustomer response and change requests show name, mobile and email masked,
+the IBAN as `AE07****3456`, nationality as is; date of birth and Emirates ID
+are never shown masked (left out). Screening status and EDD go to staff only.
+
+### Logs: the redaction guarantee
+
+Services should not log personal data at all; the logger's key masking
+(`internal/platform/logging`, now also `mobile`, `msisdn` and `fullname`) is a
+safety net. `TestNoPersonalDataInLogs` is the guarantee: it runs **every RPC in
+the contract** (it fails if one did not run, by the logged method names) on
+success and refusal paths, as customer, staff and job actors, plus a re-screen,
+through the production logger (`logging.NewCapture`, a capturing writer behind
+`logging.New`), then fails if any name, name part, Emirates ID (both forms),
+email, mobile (with and without the country code), date of birth or IBAN
+(electronic and printed) of the test customers appears in a log line or an
+audit row. Adding a name to a log line makes it fail (checked by hand).
+
+### Events carry ids only
+
+The outbox (P4.3) is not wired yet. The rule it must follow: **an event payload
+names customers, records and accounts by id and states codes, amounts and
+times; it never carries a name, date of birth, nationality, mobile, email,
+Emirates ID, IBAN or address, not even masked.** A consumer that needs one asks
+customers, which audits the read. `internal/customers/piiguard` is the check
+P4.3's tests use: `CheckMessage(proto.Message)` and `CheckJSON([]byte)` refuse a
+field or key whose name contains a personal-data word (`name`, `mobile`,
+`email`, `iban`, `birth`, `nationality`, `address`, ...) and any string value
+shaped like an email, phone number, Emirates ID or IBAN; `Leaks` searches any
+text for given values.
+
+### Data retention
+
+| Data | Kept | Then |
+|---|---|---|
+| Customer row: name, date of birth, nationality, Emirates ID envelope and index | while a customer, and five years after the relationship ends (the AML record-keeping rule ADR-007 cites) | erased by an owner-run purge (below) |
+| Mobile, email | while a customer | **anonymised at closure** (built): replaced by `+99900000000` and `anonymised@customer.invalid`, which pass the columns' checks and reach nobody |
+| KYC records, screening results and cases, change requests, account links (IBAN) | five years after the relationship ends | purged with the customer |
+| Audit log | append-only, never pruned by the app; holds ids and codes only, so it needs no erasure | archived by operations |
+
+`Service.AnonymiseClosedCustomer` (actor `system:retention`) calls
+`customers.anonymise_contact()`, a SECURITY DEFINER function because the app has
+no grant on the contact columns. It refuses a customer who is not closed
+(`CHANGE_NOT_ALLOWED`), records `contact_anonymised_at` (a CHECK allows it only
+on a closed row) and a `customer.contact_anonymised` audit row, and is a no-op
+when repeated. No RPC exposes it and nothing schedules it yet; a retention job
+would call it for each newly closed customer. RevealCustomerPii then returns
+the placeholders with `contact_anonymised = true`.
+
+Erasure after five years is design only: an owner-run job deletes the
+customer's KYC, screening, change and account rows and the customer row (the
+app is never granted DELETE). Deleting the Emirates ID envelope destroys the
+only copy of its wrapped data key, so the number is unrecoverable even from
+backups once those age out. Change request rows keep the new contact values
+they asked for until that purge (their columns are immutable by trigger), which
+is the main gap in anonymising at closure.
+
+### Added decisions for review
+
+41. **The customer actor's subject is bound at creation** (`identity_subject`),
+    not assumed to be the customer id, because the subject exists first. One
+    customer per subject; the subject never changes. Other services resolve
+    the subject through customers (decision 51); the identity provider's
+    `sub` is never assumed to be a customer id.
+42. **Foreign and unknown customers are both `NOT_FOUND`** for customer actors,
+    so no existence oracle; `PERMISSION_DENIED` is kept for RPCs a customer
+    actor may never call.
+43. **Customers created by staff or jobs have no subject,** so a customer
+    actor can never reach them. Binding an existing customer to a subject later
+    (for example after a branch onboarding) would be a maker-checker change;
+    not built.
+44. **Idempotency keys stay per calling service.** Through Kong every customer
+    shares onboarding's key space: a key another customer used is
+    `IDEMPOTENCY_KEY_REUSED` (no data), which tells a customer that some key
+    exists. Clients must use random keys (UUIDs); scoping keys per subject would
+    need a schema change to the unique constraints.
+45. **`DUPLICATE_EMIRATES_ID` is now reachable by customers** through Kong,
+    which makes decision 9's enumeration oracle real: a signed-in customer can
+    test whether a number is registered, repeatedly until they onboard (a
+    success binds their subject and ends it), limited only by Kong's per-app
+    rate limit. Accepted for now; the alternative is a generic refusal and a
+    back-office case.
+46. **Reveal purpose is an enum plus a structured case reference,** never free
+    text, so the audit log cannot be made to carry personal data.
+47. **The reveal cap is 50 per person per day,** counted from the audit log
+    itself (one source of truth), refusals not counted. Raising it for a person
+    (for example during a regulatory request) is not built; operations changes
+    the setting.
+48. **Masked reads stay unaudited** (decision 3 stands): GetCustomer shows
+    nothing that identifies a person alone, and auditing it would put every
+    customer's own app call through the chain lock.
+49. **Contact details are anonymised at closure, not after five years,**
+    because they are not KYC evidence; name, date of birth, nationality and the
+    Emirates ID are, and stay for the retention period. If a closed customer
+    must still be reachable (a dormant balance), anonymising should wait for
+    that to be settled; the function is not scheduled, so that is a job design
+    question.
+50. **Event payloads carry ids only, not masked values,** enforced by
+    `piiguard` in P4.3's tests rather than at runtime.
+51. **Customers translates customer actors for everyone** (issue #123,
+    option 1): `ResolveCustomerActor` returns the customer bound to the
+    caller's own `customer:<sub>`. A separate RPC rather than an id echoed
+    in GetKycStatus or GetCustomerLimits, because callers must decide
+    ownership before they record anything and cannot name a customer before
+    they know it (payments.md decision 48). Allowed to payments, onboarding
+    and prove; not to console or aml, which never act as a customer. The
+    request carries no subject, so it cannot be used to look up anyone else.

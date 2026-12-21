@@ -3,8 +3,10 @@
 // The customers service is the only place in Mizan that holds personal data
 // (ADR-007). Only other Mizan services call it, over mutual TLS; Kong never
 // exposes it. The calling service comes from the client certificate and the
-// person or job from the `x-mizan-actor` metadata header (`customer:<id>`,
-// `user:<id>` or `system:<job>`). Neither is ever a request field.
+// person or job from the `x-mizan-actor` metadata header (`customer:<sub>`,
+// `user:<id>` or `system:<job>`). Neither is ever a request field. A
+// customer's `<sub>` is their login subject, not a customer id: this service
+// binds it at CreateCustomer and resolves it (ResolveCustomerActor).
 //
 // Responses carry masked personal data by default. Full personal data comes
 // only from RevealCustomerPii, which records an audit row for every read.
@@ -30,14 +32,22 @@ service CustomerService {
   // refuses a second customer with the same number (DUPLICATE_EMIRATES_ID).
   // Replaying the same request with the same key returns the same customer
   // with replayed = true; a different request with that key is refused.
+  //
+  // When the actor is a customer (`customer:<subject>`, the subject of the
+  // customer's token as Kong forwards it), the new customer is bound to that
+  // subject: one customer per subject (a second is CUSTOMER_ALREADY_ONBOARDED),
+  // and every later call by that actor may name only the bound customer.
   rpc CreateCustomer(CreateCustomerRequest) returns (CreateCustomerResponse);
 
   // GetCustomer returns a customer with personal data masked.
   rpc GetCustomer(GetCustomerRequest) returns (GetCustomerResponse);
 
   // RevealCustomerPii returns a customer's full personal data, including the
-  // decrypted Emirates ID number, for a stated purpose. Every call writes an
-  // audit row naming the caller, the actor and the purpose. Staff only.
+  // decrypted Emirates ID number, for a stated purpose and case reference.
+  // Every call writes an audit row naming the caller, the actor, the purpose
+  // and the case reference before anything is returned. Staff only, a person
+  // only (`user:<id>`), and capped per person per day (Asia/Dubai):
+  // PII_REVEAL_LIMIT_REACHED once the cap is used.
   rpc RevealCustomerPii(RevealCustomerPiiRequest) returns (RevealCustomerPiiResponse);
 
   // SubmitKyc opens a KYC record, runs the ID document check on it and
@@ -104,6 +114,14 @@ service CustomerService {
   // ListCustomerChanges returns change requests, oldest first: pending ones by
   // default, or one customer's, or those in one state. Staff only.
   rpc ListCustomerChanges(ListCustomerChangesRequest) returns (ListCustomerChangesResponse);
+
+  // ResolveCustomerActor returns the customer bound to the calling customer
+  // actor (`customer:<subject>`, the subject of the customer's token): the
+  // only place a login subject becomes a customer id. Services that act for
+  // a customer call it instead of reading the actor as a customer id.
+  // CUSTOMER_NOT_FOUND if the subject is bound to no customer (not yet
+  // onboarded); INVALID_REQUEST for a staff or job actor, which has none.
+  rpc ResolveCustomerActor(ResolveCustomerActorRequest) returns (ResolveCustomerActorResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -255,7 +273,8 @@ enum ErrorReason {
   // ALREADY_EXISTS. The idempotency key was used before for a different
   // request.
   ERROR_REASON_IDEMPOTENCY_KEY_REUSED = 4;
-  // NOT_FOUND. No such customer.
+  // NOT_FOUND. No such customer, or (for a customer actor) not the actor's
+  // own customer: the two are not told apart.
   ERROR_REASON_CUSTOMER_NOT_FOUND = 5;
   // ALREADY_EXISTS. Another customer has this Emirates ID number.
   ERROR_REASON_DUPLICATE_EMIRATES_ID = 6;
@@ -303,6 +322,12 @@ enum ErrorReason {
   // example closed, not active for a tier change, no confirmed screening case
   // for a freeze lift, no enhanced due diligence flag to clear).
   ERROR_REASON_CHANGE_NOT_ALLOWED = 22;
+  // ALREADY_EXISTS. The customer actor's identity subject is already bound to
+  // a customer: one customer per subject.
+  ERROR_REASON_CUSTOMER_ALREADY_ONBOARDED = 23;
+  // RESOURCE_EXHAUSTED. This person has used today's allowance of
+  // RevealCustomerPii calls. Nothing was revealed or recorded.
+  ERROR_REASON_PII_REVEAL_LIMIT_REACHED = 24;
 }
 
 // ---------------------------------------------------------------------------
@@ -375,6 +400,9 @@ message CustomerPii {
   string email = 6;
   // 15 digits, written 784-YYYY-NNNNNNN-C.
   string emirates_id = 7;
+  // True if the customer is closed and their mobile and email were replaced
+  // by placeholders (data retention); mobile and email are then those.
+  bool contact_anonymised = 8;
 }
 
 // KycRecord is one KYC submission and its outcome.
@@ -536,6 +564,8 @@ message RevealCustomerPiiRequest {
 
 message RevealCustomerPiiResponse {
   CustomerPii pii = 1;
+  // How many more reveals this person may make today.
+  int32 reveals_remaining_today = 2;
 }
 
 message SubmitKycRequest {
@@ -577,6 +607,15 @@ message GetCustomerLimitsRequest {
 message GetCustomerLimitsResponse {
   string tier = 1;
   repeated Limit limits = 2;
+}
+
+// ResolveCustomerActorRequest is empty: the actor to resolve is the call's
+// own `x-mizan-actor`, so no caller can ask about someone else's subject.
+message ResolveCustomerActorRequest {}
+
+message ResolveCustomerActorResponse {
+  // The customer bound to the actor's subject.
+  string customer_id = 1;
 }
 
 message ListScreeningCasesRequest {

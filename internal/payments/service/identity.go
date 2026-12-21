@@ -42,10 +42,12 @@ type Caller struct {
 	ClientID string
 }
 
-// CustomerID returns the customer id of a customer actor ("customer:<id>")
-// and true, or "" and false for staff and system actors.
-func (c Caller) CustomerID() (string, bool) {
-	return strings.CutPrefix(c.Actor, "customer:")
+// isCustomer reports whether the actor is a customer ("customer:<subject>").
+// The subject is the customer's login subject, not a customer id: only the
+// customers service maps one to the other (Service.customerOf, issue #123),
+// so nothing here reads it.
+func (c Caller) isCustomer() bool {
+	return strings.HasPrefix(c.Actor, "customer:")
 }
 
 // IdentityFromContext says who is calling. Handlers ask it first and refuse

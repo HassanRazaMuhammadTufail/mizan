@@ -47,7 +47,7 @@ func (sv *Services) payee(ctx context.Context, cid uuid.UUID) (uuid.UUID, error)
 	if err != nil {
 		return uuid.Nil, err
 	}
-	p, err := sv.payStore.AddPayee(ctx, db.Identity{Service: "api", Actor: "customer:" + cid.String()},
+	p, err := sv.payStore.AddPayee(ctx, db.Identity{Service: "api", Actor: sv.customerActor(cid)},
 		paymentsstore.NewPayee{ID: uuid.New(), CustomerID: cid, Iban: ib.Electronic(), Name: "Omar Payeename Sample", AgentBic: otherBIC})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("add payee: %w", err)
@@ -149,7 +149,7 @@ func scenarioTransferRetries(ctx context.Context, sv *Services, s *sc) (*GateCon
 			defer wg.Done()
 			<-start
 			r, n, err := call(ctx, func() (*paymentsv1.CreateInternalTransferResponse, error) {
-				return sv.pay["api"].CreateInternalTransfer(asCustomerAPI(ctx, cid.String()), proto.Clone(req).(*paymentsv1.CreateInternalTransferRequest))
+				return sv.pay["api"].CreateInternalTransfer(sv.asCustomerAPI(ctx, cid), proto.Clone(req).(*paymentsv1.CreateInternalTransferRequest))
 			})
 			answers[i] = answer{r, n, err}
 		}()
@@ -176,7 +176,7 @@ func scenarioTransferRetries(ctx context.Context, sv *Services, s *sc) (*GateCon
 	s.check(fmt.Sprintf("%d concurrent copies of one request: one fresh answer, the rest replays (%d in-progress retries)", copies, retried), "I3", fresh == 1, "%d fresh answers", fresh)
 	s.check("every answer is the same payment, identical", "I4", identical && first != nil, "")
 	s.check("the payment settled", "", first.GetState() == paymentsv1.PaymentState_PAYMENT_STATE_SETTLED, "%s", first.GetState())
-	_, err = sv.pay["api"].CreateInternalTransfer(asCustomerAPI(ctx, cid.String()), transferReq(key, cid, from, to, amount+1))
+	_, err = sv.pay["api"].CreateInternalTransfer(sv.asCustomerAPI(ctx, cid), transferReq(key, cid, from, to, amount+1))
 	s.check("the key with a different body is refused IDEMPOTENCY_KEY_REUSED", "I4", paymentserr.Reason(err) == "IDEMPOTENCY_KEY_REUSED", "%v", err)
 	postings, err := sv.ledgerCount(ctx, "posted", from, "debit")
 	if err != nil {
@@ -200,7 +200,7 @@ func scenarioTransferRetries(ctx context.Context, sv *Services, s *sc) (*GateCon
 		go func() {
 			defer cwg.Done()
 			_, _, _ = call(ctx, func() (*paymentsv1.CreateInternalTransferResponse, error) {
-				return sv.pay["api"].CreateInternalTransfer(asCustomerAPI(ctx, ccid.String()),
+				return sv.pay["api"].CreateInternalTransfer(sv.asCustomerAPI(ctx, ccid),
 					transferReq(fmt.Sprintf("%s-nokey-%d", key, i), ccid, cfrom, to, amount))
 			})
 		}()
@@ -235,7 +235,7 @@ func (sv *Services) newPayer(ctx context.Context, fund int64) (payer, error) {
 }
 
 func (sv *Services) outbound(ctx context.Context, p payer, key string, amount int64) (*paymentsv1.CreateOutboundPaymentResponse, error) {
-	return sv.pay["api"].CreateOutboundPayment(asCustomerAPI(ctx, p.cid.String()), &paymentsv1.CreateOutboundPaymentRequest{
+	return sv.pay["api"].CreateOutboundPayment(sv.asCustomerAPI(ctx, p.cid), &paymentsv1.CreateOutboundPaymentRequest{
 		IdempotencyKey: key, CustomerId: p.cid.String(), DebtorAccountId: p.acct, PayeeId: p.payee, AmountMinor: amount,
 		Currency: currency, Reference: "prove gate"})
 }

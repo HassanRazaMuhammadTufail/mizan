@@ -221,6 +221,12 @@ services:
       # Mizan's own IBAN (bank code 999, account 1), the pacs.008 debtor account.
       RAIL_ORIGINATOR_IBAN: AE879990000000000000001
       RAIL_CALLBACK_ADDR: ":8443"
+      # The local stack pays a new payee at once so make smoke can add one and
+      # pay it in the same run; the service's own default is 1h
+      # (payments.md decision 40). To try the wait, set it for both:
+      #   PAYEE_COOLING_OFF=10s make up smoke
+      # make smoke then checks that the new payee is refused at once and paid after the wait.
+      PAYEE_COOLING_OFF: ${PAYEE_COOLING_OFF:-0s}
     secrets:
       - payments_database_url
     ports:

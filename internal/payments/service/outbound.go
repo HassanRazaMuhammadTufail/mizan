@@ -134,7 +134,7 @@ func (s *Service) CreateOutboundPayment(ctx context.Context, req *paymentsv1.Cre
 	if err != nil {
 		return nil, err
 	}
-	if err := actFor(who, in.customerID.String()); err != nil {
+	if err := s.actFor(ctx, who, in.customerID); err != nil {
 		return nil, err
 	}
 	if s.rail == nil {

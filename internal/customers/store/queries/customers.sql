@@ -4,11 +4,11 @@
 INSERT INTO customers.customers (
   id, full_name, date_of_birth, nationality, mobile, email,
   emirates_id_envelope, emirates_id_index_version, emirates_id_index_mac,
-  create_idempotency_key, create_request_hash
+  create_idempotency_key, create_request_hash, identity_subject
 ) VALUES (
   @id, @full_name, @date_of_birth, @nationality, @mobile, @email,
   @emirates_id_envelope, @emirates_id_index_version, @emirates_id_index_mac,
-  @create_idempotency_key, @create_request_hash
+  @create_idempotency_key, @create_request_hash, sqlc.narg(identity_subject)
 )
 RETURNING status, tier, screening_status, created_at, updated_at;
 
@@ -16,7 +16,7 @@ RETURNING status, tier, screening_status, created_at, updated_at;
 -- Everything but the Emirates ID envelope, with the latest KYC state.
 SELECT c.id, c.status, c.tier, c.full_name, c.date_of_birth, c.nationality, c.mobile, c.email,
        c.screening_status, c.enhanced_due_diligence, c.emirates_id_index_version, c.create_request_hash,
-       c.created_at, c.updated_at,
+       c.created_at, c.updated_at, c.identity_subject,
        coalesce(k.state::text, '')::text AS kyc_state
 FROM customers.customers c
 LEFT JOIN LATERAL (
@@ -41,3 +41,28 @@ ORDER BY emirates_id_index_version;
 -- name: FindCustomerByEmiratesIDIndex :many
 SELECT id FROM customers.customers
 WHERE emirates_id_index_version = @index_version AND emirates_id_index_mac = @index_mac;
+
+-- name: GetCustomerIDBySubject :one
+-- The customer a customer identity subject is bound to (customer actors).
+SELECT id FROM customers.customers WHERE identity_subject = @subject;
+
+-- name: GetCustomerPii :one
+-- The full personal data RevealCustomerPii returns, with the Emirates ID
+-- envelope the service opens.
+SELECT id, full_name, date_of_birth, nationality, mobile, email, emirates_id_envelope,
+       contact_anonymised_at
+FROM customers.customers WHERE id = @id;
+
+-- name: LockPiiReveals :exec
+-- Serialises reveals so the daily count below cannot be raced: the audit
+-- log's own chain lock (audit.LockKey("customers")), which the audit row
+-- written in the same transaction takes anyway.
+SELECT pg_advisory_xact_lock(5573769143106612689);
+
+-- name: CountPiiReveals :one
+-- How many reveals this person has made since the start of the day.
+SELECT count(*) FROM customers.audit_log
+WHERE action = 'pii.revealed' AND actor = @actor AND at >= @since;
+
+-- name: AnonymiseContact :one
+SELECT customers.anonymise_contact(@customer_id)::boolean AS found;

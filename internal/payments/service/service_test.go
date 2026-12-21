@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/ledgererr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
@@ -72,19 +74,60 @@ func TestIdentity(t *testing.T) {
 	wantReason(t, err, codes.Unauthenticated, paymentsv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING)
 }
 
+// resolver is a Customers that only resolves customer actors: subject to
+// customer, or err for every subject.
+type resolver struct {
+	Customers
+	bound map[string]uuid.UUID
+	err   error
+	calls int
+}
+
+func (r *resolver) ResolveActor(_ context.Context, actor string) (uuid.UUID, error) {
+	r.calls++
+	if r.err != nil {
+		return uuid.Nil, r.err
+	}
+	if id, ok := r.bound[actor]; ok {
+		return id, nil
+	}
+	return uuid.Nil, customerserr.New(codes.NotFound, customersv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND, "no such customer")
+}
+
 func TestActFor(t *testing.T) {
-	cust := uuid.NewString()
+	cust, other := uuid.New(), uuid.New()
 	caller := func(svc, actor string) Caller { return Caller{Identity: db.Identity{Service: svc, Actor: actor}} }
-	if err := actFor(caller(API, "customer:"+cust), cust); err != nil {
+	r := &resolver{bound: map[string]uuid.UUID{"customer:sub-alice": cust}}
+	s := &Service{customers: r, log: slog.New(slog.DiscardHandler)}
+	ctx := context.Background()
+
+	// The subject is resolved, never compared with the id.
+	if err := s.actFor(ctx, caller(API, "customer:sub-alice"), cust); err != nil {
 		t.Fatal(err)
 	}
-	wantReason(t, actFor(caller(API, "customer:"+uuid.NewString()), cust), codes.PermissionDenied,
+	wantReason(t, s.actFor(ctx, caller(API, "customer:sub-alice"), other), codes.PermissionDenied,
 		paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH)
-	wantReason(t, actFor(caller(API, "user:staff1"), cust), codes.PermissionDenied,
+	// The pre-#123 assumption, customer:<customer id>, is just an unbound
+	// subject: NOT_FOUND, never a match.
+	wantReason(t, s.actFor(ctx, caller(API, "customer:"+cust.String()), cust), codes.NotFound,
+		paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND)
+	wantReason(t, s.actFor(ctx, caller(API, "user:staff1"), cust), codes.PermissionDenied,
 		paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH)
-	if err := actFor(caller(Console, "user:staff1"), cust); err != nil {
+	calls := r.calls
+	if err := s.actFor(ctx, caller(Console, "user:staff1"), cust); err != nil {
 		t.Fatal(err)
 	}
+	if err := s.actFor(ctx, caller(Prove, "system:prove"), cust); err != nil {
+		t.Fatal(err)
+	}
+	if r.calls != calls {
+		t.Fatal("staff and job actors were resolved")
+	}
+
+	// customers down: UNAVAILABLE, retryable.
+	s.customers = &resolver{err: status.Error(codes.Unavailable, "down")}
+	wantReason(t, s.actFor(ctx, caller(API, "customer:sub-alice"), cust), codes.Unavailable,
+		paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
 }
 
 func validTransfer() *paymentsv1.CreateInternalTransferRequest {

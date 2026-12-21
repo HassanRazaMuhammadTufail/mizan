@@ -95,6 +95,9 @@ var _ Ledger = (*ledgerclient.Client)(nil)
 type Customers interface {
 	KycStatus(ctx context.Context, actor string, customerID uuid.UUID) (*customersv1.GetKycStatusResponse, error)
 	Limits(ctx context.Context, actor string, customerID uuid.UUID) (*customersv1.GetCustomerLimitsResponse, error)
+	// ResolveActor is the customer bound to a customer actor's login
+	// subject; the actor is never read as a customer id (issue #123).
+	ResolveActor(ctx context.Context, actor string) (uuid.UUID, error)
 }
 
 var _ Customers = (*customersclient.Client)(nil)

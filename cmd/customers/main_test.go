@@ -45,7 +45,7 @@ func TestConfigDefaults(t *testing.T) {
 		t.Errorf("screening config = %+v", c)
 	}
 	if c.LedgerAddr != "ledger:9090" || c.LedgerServerName != "ledger" || c.MaintenanceEvery != 30*time.Second ||
-		c.ChangeTTL != 24*time.Hour {
+		c.ChangeTTL != 24*time.Hour || c.RevealDailyCap != service.DefaultRevealDailyCap {
 		t.Errorf("ledger config = %+v", c)
 	}
 	if c.Transit.Addr != "https://openbao:8200" || c.Transit.Token != "fake-token-for-tests" || c.Transit.PIIKey != "customers-pii" {
@@ -93,10 +93,11 @@ func TestConfigRejectsBadValues(t *testing.T) {
 	kv["MAINTENANCE_INTERVAL"] = "soon"
 	kv["SCREENING_RELOAD_INTERVAL"] = "10s"
 	kv["CHANGE_REQUEST_TTL"] = "1000h"
+	kv["PII_REVEAL_DAILY_CAP"] = "0"
 	_, err := loadCustomersConfig(env(kv), files(secretFiles))
 	if err == nil || !strings.Contains(err.Error(), "GRPC_REFLECTION") || !strings.Contains(err.Error(), "LOG_LEVEL") ||
 		!strings.Contains(err.Error(), "MAINTENANCE_INTERVAL") || !strings.Contains(err.Error(), "SCREENING_RELOAD_INTERVAL") ||
-		!strings.Contains(err.Error(), "CHANGE_REQUEST_TTL") {
+		!strings.Contains(err.Error(), "CHANGE_REQUEST_TTL") || !strings.Contains(err.Error(), "PII_REVEAL_DAILY_CAP") {
 		t.Fatalf("err = %v", err)
 	}
 }

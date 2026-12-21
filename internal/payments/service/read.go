@@ -37,10 +37,15 @@ func (s *Service) GetPayment(ctx context.Context, req *paymentsv1.GetPaymentRequ
 	if err != nil {
 		return nil, err
 	}
-	if who.Service == API {
-		if _, ok := who.CustomerID(); !ok {
-			return nil, actFor(who, "")
+	// A customer actor is resolved to their customer before anything is
+	// read, so an unbound subject or a customers outage reads nothing.
+	var own uuid.UUID
+	if who.isCustomer() {
+		if own, err = s.customerOf(ctx, who); err != nil {
+			return nil, err
 		}
+	} else if who.Service == API {
+		return nil, errCustomerMismatch()
 	}
 	p, err := s.store.GetPayment(ctx, who.Identity, pid)
 	if errors.Is(err, store.ErrNotFound) {
@@ -49,14 +54,10 @@ func (s *Service) GetPayment(ctx context.Context, req *paymentsv1.GetPaymentRequ
 	if err != nil {
 		return nil, s.internal(ctx, "get payment", err)
 	}
-	if own, isCustomer := who.CustomerID(); isCustomer {
-		mine := p.CustomerID.Valid && uuid.UUID(p.CustomerID.Bytes).String() == own
+	if who.isCustomer() {
+		mine := p.CustomerID.Valid && uuid.UUID(p.CustomerID.Bytes) == own
 		if !mine && p.CreditorAccountID.Valid {
-			cid, perr := uuid.Parse(own)
-			if perr != nil {
-				return nil, errPaymentNotFound()
-			}
-			accounts, err := s.accountsOf(ctx, who, cid)
+			accounts, err := s.accountsOf(ctx, who, own)
 			if err != nil {
 				return nil, err
 			}
@@ -79,7 +80,7 @@ func (s *Service) ListPayments(ctx context.Context, req *paymentsv1.ListPayments
 	if err != nil {
 		return nil, err
 	}
-	if err := actFor(who, cid.String()); err != nil {
+	if err := s.actFor(ctx, who, cid); err != nil {
 		return nil, err
 	}
 	size := req.GetPageSize()

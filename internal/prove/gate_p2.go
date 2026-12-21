@@ -11,12 +11,15 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/genproto/googleapis/type/date"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
+	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/ledgererr"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
 )
 
 // Synthetic people, none real. The listed ones match entries of the
@@ -46,10 +49,13 @@ func (sv *Services) cctx(ctx context.Context, caller, actor string) (customersv1
 	return sv.cust[caller], withActor(ctx, actor)
 }
 
-// newCustomer creates a customer as onboarding.
+// newCustomer creates a customer through onboarding as the signed-in
+// person, customer:<login subject>, as Kong relays it, so the subject is
+// bound to the new customer (issue #123).
 func (sv *Services) newCustomer(ctx context.Context, name string, dob *date.Date) (uuid.UUID, *customersv1.Customer, error) {
 	n := sv.seq.Add(1)
-	c, cx := sv.cctx(ctx, "onboarding", actorOnboarding)
+	sub := fmt.Sprintf("%s-login-%d", sv.prefix, n)
+	c, cx := sv.cctx(ctx, "onboarding", "customer:"+sub)
 	r, err := c.CreateCustomer(cx, &customersv1.CreateCustomerRequest{
 		IdempotencyKey: fmt.Sprintf("%s-create-%d", sv.prefix, n), FullName: name, DateOfBirth: dob, Nationality: "AE",
 		Mobile: fmt.Sprintf("+9715%08d", n), Email: fmt.Sprintf("prove%d@example.ae", n),
@@ -59,7 +65,19 @@ func (sv *Services) newCustomer(ctx context.Context, name string, dob *date.Date
 		return uuid.Nil, nil, fmt.Errorf("create customer: %w", err)
 	}
 	id, err := uuid.Parse(r.GetCustomer().GetId())
+	if err == nil {
+		sv.subjects.Store(id, sub)
+	}
 	return id, r.GetCustomer(), err
+}
+
+// customerActor is the actor Kong forwards for a customer the gate created:
+// their login subject. Any other id gets a subject bound to nobody.
+func (sv *Services) customerActor(cid uuid.UUID) string {
+	if sub, ok := sv.subjects.Load(cid); ok {
+		return "customer:" + sub.(string)
+	}
+	return "customer:" + sv.prefix + "-unbound"
 }
 
 func (sv *Services) cleanName() string {
@@ -474,6 +492,14 @@ func scenarioMakerChecker(ctx context.Context, sv *Services, s *sc) (*GateContro
 	}), "", nil
 }
 
+// scenarioIsolation is issue #123: the login subject in a customer actor
+// is not a customer id, customers alone maps one to the other, and every
+// service scopes a customer actor to the customer bound to their subject.
+// Customer A (customer:<subA>) cannot read customer B's record through
+// customers, nor pay for or list B through payments, and B's customer id
+// used as an actor is bound to nobody. The control runs the same checks
+// against a resolver that trusts the actor as a customer id, which lets an
+// actor naming B's id act as B, and must be caught.
 func scenarioIsolation(ctx context.Context, sv *Services, s *sc) (*GateControl, string, error) {
 	a, _, err := sv.newCustomer(ctx, sv.cleanName(), dobOrd)
 	if err != nil {
@@ -483,9 +509,12 @@ func scenarioIsolation(ctx context.Context, sv *Services, s *sc) (*GateControl, 
 	if err != nil {
 		return nil, "", err
 	}
-	c, cx := sv.cctx(ctx, "onboarding", "customer:"+a.String())
+	actorA := sv.customerActor(a)
+
+	// customers: A reads A, and B's record is NOT_FOUND on every read RPC.
+	c, cx := sv.cctx(ctx, "onboarding", actorA)
 	_, own := c.GetCustomer(cx, &customersv1.GetCustomerRequest{CustomerId: a.String()})
-	s.check("a customer reads their own record", "", own == nil, "%v", own)
+	s.check("a customer reads their own record (actor = their login subject)", "", own == nil, "%v", own)
 	var leaks []string
 	if _, err := c.GetCustomer(cx, &customersv1.GetCustomerRequest{CustomerId: b.String()}); status.Code(err) != codes.NotFound {
 		leaks = append(leaks, fmt.Sprintf("GetCustomer answered %s", status.Code(err)))
@@ -496,13 +525,49 @@ func scenarioIsolation(ctx context.Context, sv *Services, s *sc) (*GateControl, 
 	if _, err := c.GetCustomerLimits(cx, &customersv1.GetCustomerLimitsRequest{CustomerId: b.String()}); status.Code(err) != codes.NotFound {
 		leaks = append(leaks, fmt.Sprintf("GetCustomerLimits answered %s", status.Code(err)))
 	}
-	if len(leaks) > 0 {
-		// The service does not check a customer actor against the record
-		// yet (issue #123). Not a pass, and not counted as a failure of
-		// what is built.
-		return nil, "customers does not yet check that a customer actor reads only their own record (issue #123); " +
-			"customer:A reading customer B: " + strings.Join(leaks, "; "), nil
+	s.check("customer A reading customer B: NOT_FOUND on GetCustomer, GetKycStatus, GetCustomerLimits", "", len(leaks) == 0,
+		"%s", strings.Join(leaks, "; "))
+
+	// The resolution payments relies on.
+	resolveViaCustomers := func(actor string) (uuid.UUID, error) {
+		rc, rx := sv.cctx(ctx, "payments", actor)
+		r, err := rc.ResolveCustomerActor(rx, &customersv1.ResolveCustomerActorRequest{})
+		if err != nil {
+			return uuid.Nil, err
+		}
+		return uuid.Parse(r.GetCustomerId())
 	}
-	s.check("another customer's record is NOT_FOUND on every read RPC", "", true, "")
-	return nil, "", nil
+	checkResolver(s, resolveViaCustomers, actorA, a, b)
+
+	// payments: A cannot pay as B or list B's payments; B's id as an actor
+	// is nobody. Each refusal is decided before anything is recorded.
+	ax := sv.asCustomerAPI(ctx, a)
+	_, err = sv.pay["api"].CreateInternalTransfer(ax, transferReq(sv.prefix+"-iso-1", b, uuid.NewString(), uuid.NewString(), 1_00))
+	s.check("payments: A paying as B is CUSTOMER_MISMATCH", "", paymentserr.Reason(err) == "CUSTOMER_MISMATCH", "%v", err)
+	_, err = sv.pay["api"].ListPayments(ax, &paymentsv1.ListPaymentsRequest{CustomerId: b.String()})
+	s.check("payments: A listing B's payments is CUSTOMER_MISMATCH", "", paymentserr.Reason(err) == "CUSTOMER_MISMATCH", "%v", err)
+	byID := metadata.AppendToOutgoingContext(ctx, actorHeader, "customer:"+b.String(), "x-mizan-client-id", "prove-app")
+	_, err = sv.pay["api"].ListPayments(byID, &paymentsv1.ListPaymentsRequest{CustomerId: b.String()})
+	s.check("payments: B's customer id as the actor is bound to nobody (CUSTOMER_NOT_FOUND)", "",
+		status.Code(err) == codes.NotFound && paymentserr.Reason(err) == "CUSTOMER_NOT_FOUND", "%v", err)
+	var keys int
+	if err := sv.PaymentsAuditor.QueryRow(ctx, `SELECT count(*) FROM payments.payments WHERE customer_id = $1`, b).Scan(&keys); err != nil {
+		s.check("nothing recorded for B", "", false, "query: %v", err)
+	} else {
+		s.check("nothing recorded for B by the refused calls", "", keys == 0, "%d payments", keys)
+	}
+
+	return control("a resolver that trusts the actor string as a customer id", func(c *sc) {
+		naive := func(actor string) (uuid.UUID, error) { return uuid.Parse(strings.TrimPrefix(actor, "customer:")) }
+		checkResolver(c, naive, actorA, a, b)
+	}), "", nil
+}
+
+// checkResolver checks a customer-actor resolver: A's subject is A, and an
+// actor carrying B's customer id does not become B.
+func checkResolver(s *sc, resolve func(actor string) (uuid.UUID, error), actorA string, a, b uuid.UUID) {
+	got, err := resolve(actorA)
+	s.check("A's login subject resolves to A", "", err == nil && got == a, "%v %v", got, err)
+	got, err = resolve("customer:" + b.String())
+	s.check("an actor carrying B's customer id is not B", "", got != b, "%v %v", got, err)
 }

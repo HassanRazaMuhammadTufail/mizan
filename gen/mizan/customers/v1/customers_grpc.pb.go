@@ -3,8 +3,10 @@
 // The customers service is the only place in Mizan that holds personal data
 // (ADR-007). Only other Mizan services call it, over mutual TLS; Kong never
 // exposes it. The calling service comes from the client certificate and the
-// person or job from the `x-mizan-actor` metadata header (`customer:<id>`,
-// `user:<id>` or `system:<job>`). Neither is ever a request field.
+// person or job from the `x-mizan-actor` metadata header (`customer:<sub>`,
+// `user:<id>` or `system:<job>`). Neither is ever a request field. A
+// customer's `<sub>` is their login subject, not a customer id: this service
+// binds it at CreateCustomer and resolves it (ResolveCustomerActor).
 //
 // Responses carry masked personal data by default. Full personal data comes
 // only from RevealCustomerPii, which records an audit row for every read.
@@ -48,6 +50,7 @@ const (
 	CustomerService_ApproveCustomerChange_FullMethodName     = "/mizan.customers.v1.CustomerService/ApproveCustomerChange"
 	CustomerService_RejectCustomerChange_FullMethodName      = "/mizan.customers.v1.CustomerService/RejectCustomerChange"
 	CustomerService_ListCustomerChanges_FullMethodName       = "/mizan.customers.v1.CustomerService/ListCustomerChanges"
+	CustomerService_ResolveCustomerActor_FullMethodName      = "/mizan.customers.v1.CustomerService/ResolveCustomerActor"
 )
 
 // CustomerServiceClient is the client API for CustomerService service.
@@ -62,12 +65,20 @@ type CustomerServiceClient interface {
 	// refuses a second customer with the same number (DUPLICATE_EMIRATES_ID).
 	// Replaying the same request with the same key returns the same customer
 	// with replayed = true; a different request with that key is refused.
+	//
+	// When the actor is a customer (`customer:<subject>`, the subject of the
+	// customer's token as Kong forwards it), the new customer is bound to that
+	// subject: one customer per subject (a second is CUSTOMER_ALREADY_ONBOARDED),
+	// and every later call by that actor may name only the bound customer.
 	CreateCustomer(ctx context.Context, in *CreateCustomerRequest, opts ...grpc.CallOption) (*CreateCustomerResponse, error)
 	// GetCustomer returns a customer with personal data masked.
 	GetCustomer(ctx context.Context, in *GetCustomerRequest, opts ...grpc.CallOption) (*GetCustomerResponse, error)
 	// RevealCustomerPii returns a customer's full personal data, including the
-	// decrypted Emirates ID number, for a stated purpose. Every call writes an
-	// audit row naming the caller, the actor and the purpose. Staff only.
+	// decrypted Emirates ID number, for a stated purpose and case reference.
+	// Every call writes an audit row naming the caller, the actor, the purpose
+	// and the case reference before anything is returned. Staff only, a person
+	// only (`user:<id>`), and capped per person per day (Asia/Dubai):
+	// PII_REVEAL_LIMIT_REACHED once the cap is used.
 	RevealCustomerPii(ctx context.Context, in *RevealCustomerPiiRequest, opts ...grpc.CallOption) (*RevealCustomerPiiResponse, error)
 	// SubmitKyc opens a KYC record, runs the ID document check on it and
 	// returns the record in its decided state: VERIFIED or REJECTED (or
@@ -124,6 +135,13 @@ type CustomerServiceClient interface {
 	// ListCustomerChanges returns change requests, oldest first: pending ones by
 	// default, or one customer's, or those in one state. Staff only.
 	ListCustomerChanges(ctx context.Context, in *ListCustomerChangesRequest, opts ...grpc.CallOption) (*ListCustomerChangesResponse, error)
+	// ResolveCustomerActor returns the customer bound to the calling customer
+	// actor (`customer:<subject>`, the subject of the customer's token): the
+	// only place a login subject becomes a customer id. Services that act for
+	// a customer call it instead of reading the actor as a customer id.
+	// CUSTOMER_NOT_FOUND if the subject is bound to no customer (not yet
+	// onboarded); INVALID_REQUEST for a staff or job actor, which has none.
+	ResolveCustomerActor(ctx context.Context, in *ResolveCustomerActorRequest, opts ...grpc.CallOption) (*ResolveCustomerActorResponse, error)
 }
 
 type customerServiceClient struct {
@@ -264,6 +282,16 @@ func (c *customerServiceClient) ListCustomerChanges(ctx context.Context, in *Lis
 	return out, nil
 }
 
+func (c *customerServiceClient) ResolveCustomerActor(ctx context.Context, in *ResolveCustomerActorRequest, opts ...grpc.CallOption) (*ResolveCustomerActorResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveCustomerActorResponse)
+	err := c.cc.Invoke(ctx, CustomerService_ResolveCustomerActor_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CustomerServiceServer is the server API for CustomerService service.
 // All implementations must embed UnimplementedCustomerServiceServer
 // for forward compatibility.
@@ -276,12 +304,20 @@ type CustomerServiceServer interface {
 	// refuses a second customer with the same number (DUPLICATE_EMIRATES_ID).
 	// Replaying the same request with the same key returns the same customer
 	// with replayed = true; a different request with that key is refused.
+	//
+	// When the actor is a customer (`customer:<subject>`, the subject of the
+	// customer's token as Kong forwards it), the new customer is bound to that
+	// subject: one customer per subject (a second is CUSTOMER_ALREADY_ONBOARDED),
+	// and every later call by that actor may name only the bound customer.
 	CreateCustomer(context.Context, *CreateCustomerRequest) (*CreateCustomerResponse, error)
 	// GetCustomer returns a customer with personal data masked.
 	GetCustomer(context.Context, *GetCustomerRequest) (*GetCustomerResponse, error)
 	// RevealCustomerPii returns a customer's full personal data, including the
-	// decrypted Emirates ID number, for a stated purpose. Every call writes an
-	// audit row naming the caller, the actor and the purpose. Staff only.
+	// decrypted Emirates ID number, for a stated purpose and case reference.
+	// Every call writes an audit row naming the caller, the actor, the purpose
+	// and the case reference before anything is returned. Staff only, a person
+	// only (`user:<id>`), and capped per person per day (Asia/Dubai):
+	// PII_REVEAL_LIMIT_REACHED once the cap is used.
 	RevealCustomerPii(context.Context, *RevealCustomerPiiRequest) (*RevealCustomerPiiResponse, error)
 	// SubmitKyc opens a KYC record, runs the ID document check on it and
 	// returns the record in its decided state: VERIFIED or REJECTED (or
@@ -338,6 +374,13 @@ type CustomerServiceServer interface {
 	// ListCustomerChanges returns change requests, oldest first: pending ones by
 	// default, or one customer's, or those in one state. Staff only.
 	ListCustomerChanges(context.Context, *ListCustomerChangesRequest) (*ListCustomerChangesResponse, error)
+	// ResolveCustomerActor returns the customer bound to the calling customer
+	// actor (`customer:<subject>`, the subject of the customer's token): the
+	// only place a login subject becomes a customer id. Services that act for
+	// a customer call it instead of reading the actor as a customer id.
+	// CUSTOMER_NOT_FOUND if the subject is bound to no customer (not yet
+	// onboarded); INVALID_REQUEST for a staff or job actor, which has none.
+	ResolveCustomerActor(context.Context, *ResolveCustomerActorRequest) (*ResolveCustomerActorResponse, error)
 	mustEmbedUnimplementedCustomerServiceServer()
 }
 
@@ -386,6 +429,9 @@ func (UnimplementedCustomerServiceServer) RejectCustomerChange(context.Context, 
 }
 func (UnimplementedCustomerServiceServer) ListCustomerChanges(context.Context, *ListCustomerChangesRequest) (*ListCustomerChangesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListCustomerChanges not implemented")
+}
+func (UnimplementedCustomerServiceServer) ResolveCustomerActor(context.Context, *ResolveCustomerActorRequest) (*ResolveCustomerActorResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveCustomerActor not implemented")
 }
 func (UnimplementedCustomerServiceServer) mustEmbedUnimplementedCustomerServiceServer() {}
 func (UnimplementedCustomerServiceServer) testEmbeddedByValue()                         {}
@@ -642,6 +688,24 @@ func _CustomerService_ListCustomerChanges_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CustomerService_ResolveCustomerActor_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveCustomerActorRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CustomerServiceServer).ResolveCustomerActor(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CustomerService_ResolveCustomerActor_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CustomerServiceServer).ResolveCustomerActor(ctx, req.(*ResolveCustomerActorRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CustomerService_ServiceDesc is the grpc.ServiceDesc for CustomerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -700,6 +764,10 @@ var CustomerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListCustomerChanges",
 			Handler:    _CustomerService_ListCustomerChanges_Handler,
+		},
+		{
+			MethodName: "ResolveCustomerActor",
+			Handler:    _CustomerService_ResolveCustomerActor_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

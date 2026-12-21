@@ -2,8 +2,10 @@
 //
 // Only other Mizan services call it, over mutual TLS; Kong never exposes it.
 // The calling service comes from the client certificate and the person or
-// job from the `x-mizan-actor` metadata header (`customer:<id>`,
-// `user:<id>` or `system:<job>`). A customer-facing caller (`api`) also sends
+// job from the `x-mizan-actor` metadata header (`customer:<sub>`,
+// `user:<id>` or `system:<job>`). A customer's `<sub>` is their login
+// subject, not a customer id; payments asks the customers service which
+// customer it is bound to before acting. A customer-facing caller (`api`) also sends
 // `x-mizan-client-id`, the API client Kong authenticated, which scopes
 // idempotency keys. None of these is ever a request field.
 //

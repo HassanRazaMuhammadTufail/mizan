@@ -149,7 +149,7 @@ func (e *env) payee(t *testing.T, cid uuid.UUID, screening sqlcgen.PaymentsScree
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := db.Identity{Service: API, Actor: "customer:" + cid.String()}
+	id := db.Identity{Service: API, Actor: actorOf(cid)}
 	p, err := e.store.AddPayee(context.Background(), id, store.NewPayee{ID: uuid.New(), CustomerID: cid,
 		Iban: ib.Electronic(), Name: payeeName, AgentBic: otherBIC})
 	if err != nil {

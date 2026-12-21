@@ -59,7 +59,7 @@ type kycEnv struct {
 	ledger *crashLedger
 	lraw   ledgerv1.LedgerServiceClient // the real ledger, for fixtures and for what the ledger refuses
 	mock   MockIDVerifier
-	logs   *syncBuffer
+	logs   *logging.Capture // every line the service logs, through the production logger
 	clock  atomic.Pointer[time.Time]
 	n      atomic.Int64
 }
@@ -70,7 +70,7 @@ func (e *kycEnv) as(svc, actor string) context.Context {
 
 func newKycEnv(t *testing.T) *kycEnv {
 	t.Helper()
-	e := &kycEnv{d: customerstest.New(t), ldb: ledgertest.New(t), logs: &syncBuffer{}, mock: MockIDVerifier{Reject: map[uuid.UUID]string{}}}
+	e := &kycEnv{d: customerstest.New(t), ldb: ledgertest.New(t), mock: MockIDVerifier{Reject: map[uuid.UUID]string{}}}
 	ctx := context.Background()
 
 	lsrv := ledgersvc.NewGRPCServer(ledgersvc.New(ledgerstore.New(e.ldb.App), ledgersvc.MetadataIdentity{}, slog.New(slog.DiscardHandler)),
@@ -98,8 +98,9 @@ func newKycEnv(t *testing.T) *kycEnv {
 	if err != nil {
 		t.Fatal(err)
 	}
-	log := logging.New(e.logs, "customers", slog.LevelDebug)
-	e.svc, err = New(Deps{Store: st, Kyc: st, Screening: st, Changes: st, Lists: testLists(t), Ledger: e.ledger, Verifier: e.mock, Sealer: ciph, Hasher: keys,
+	var log *slog.Logger
+	log, e.logs = logging.NewCapture("customers")
+	e.svc, err = New(Deps{Store: st, Kyc: st, Screening: st, Changes: st, Pii: st, Lists: testLists(t), Ledger: e.ledger, Verifier: e.mock, Sealer: ciph, Hasher: keys,
 		Identity: MetadataIdentity{}, Logger: log})
 	if err != nil {
 		t.Fatal(err)

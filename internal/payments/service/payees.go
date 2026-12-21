@@ -98,7 +98,7 @@ func (s *Service) AddPayee(ctx context.Context, req *paymentsv1.AddPayeeRequest)
 	if err != nil {
 		return nil, err
 	}
-	if err := actFor(who, in.customerID.String()); err != nil {
+	if err := s.actFor(ctx, who, in.customerID); err != nil {
 		return nil, err
 	}
 	if s.sanctions == nil {
@@ -185,7 +185,7 @@ func (s *Service) ListPayees(ctx context.Context, req *paymentsv1.ListPayeesRequ
 	if err != nil {
 		return nil, err
 	}
-	if err := actFor(who, cid.String()); err != nil {
+	if err := s.actFor(ctx, who, cid); err != nil {
 		return nil, err
 	}
 	ps, err := s.store.ListPayees(ctx, who.Identity, cid)
@@ -214,7 +214,7 @@ func (s *Service) DeletePayee(ctx context.Context, req *paymentsv1.DeletePayeeRe
 	if err != nil {
 		return nil, err
 	}
-	if err := actFor(who, cid.String()); err != nil {
+	if err := s.actFor(ctx, who, cid); err != nil {
 		return nil, err
 	}
 	p, err := s.store.DeletePayee(ctx, who.Identity, cid, payeeID)

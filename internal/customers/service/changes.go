@@ -467,6 +467,9 @@ func (s *Service) ListCustomerChanges(ctx context.Context, req *customersv1.List
 	if err != nil {
 		return nil, err
 	}
+	if err := notCustomer(id); err != nil {
+		return nil, err
+	}
 	f := store.ChangeFilter{Limit: req.GetPageSize()}
 	if f.Limit < 0 || f.Limit > 100 {
 		return nil, invalid("page_size", "1 to 100")

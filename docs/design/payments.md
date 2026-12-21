@@ -196,13 +196,39 @@ RPC that does not exist (see "Needed from customers").
 
 Deny by default (`internal/payments/service/authz.go`, a test fails if an RPC
 has no row). `api` is the customer-facing API backend behind Kong (new name,
-added to `scripts/certs.sh`); it must call as `customer:<id>` and send
+added to `scripts/certs.sh`); it must call as `customer:<sub>`, where `sub`
+is the customer's login subject from the token (not a customer id), and send
 `x-mizan-client-id` (the Kong consumer), which scopes idempotency keys. Every
-other caller's keys are scoped to its own service name. A customer actor may
-only name themselves (`CUSTOMER_MISMATCH`) and only sees payments they made or
-received (`PAYMENT_NOT_FOUND` otherwise). Payments calls the ledger
-(`Post`, `GetAccount`) and customers (`GetKycStatus`, `GetCustomerLimits`) as
-`payments` over mTLS, with the request's actor (recovery: `system:payments-recovery`).
+other caller's keys are scoped to its own service name. Payments never reads
+the actor as a customer id: it asks customers which customer the subject is
+bound to (`ResolveCustomerActor`, see "Customer actors" below). A customer
+actor may then only name that customer (`CUSTOMER_MISMATCH`) and only sees
+payments they made or received (`PAYMENT_NOT_FOUND` otherwise). Payments calls
+the ledger (`Post`, `GetAccount`) and customers (`ResolveCustomerActor`,
+`GetKycStatus`, `GetCustomerLimits`) as `payments` over mTLS, with the
+request's actor (recovery: `system:payments-recovery`).
+
+### Customer actors (issue #123)
+
+The token's subject exists before the customer record (the person signs in,
+then onboards), so it is not the customer id; customers binds it to the
+customer at `CreateCustomer` and is the only service that knows the mapping
+(customers.md, "Customer actors", decision 41). For a `customer:<sub>` actor
+every payments RPC (transfers, outbound, reads, and the payee RPCs AddPayee,
+ListPayees and DeletePayee) first resolves the subject through customers,
+once per request, before anything is claimed, written or read. Inbound rail
+messages carry no customer actor and are unaffected:
+
+| Resolution | Answer | Recorded |
+|---|---|---|
+| bound to the customer the request names | the RPC proceeds with the existing ownership checks (debtor account in the customer's accounts, payment made or received) | as before |
+| bound to another customer | `PERMISSION_DENIED` `CUSTOMER_MISMATCH` (`GetPayment`: `PAYMENT_NOT_FOUND`) | nothing |
+| bound to nobody (not onboarded) | `NOT_FOUND` `CUSTOMER_NOT_FOUND` | nothing |
+| customers does not answer | `UNAVAILABLE` `DEPENDENCY_UNAVAILABLE`; retry the same request | nothing (no key claimed) |
+
+Staff and job actors are not resolved (no call). The customers calls that
+follow (`GetKycStatus`, `GetCustomerLimits`) still carry the customer actor,
+so customers checks the same binding a second time on its side.
 
 ### Flow
 
@@ -315,7 +341,7 @@ the logs.
 
 `CreateOutboundPayment(idempotency_key, customer_id, debtor_account_id,
 payee_id, amount_minor, currency, reference)`, callers `api` (as
-`customer:<id>`) and `prove`, like `CreateInternalTransfer`. The issue calls
+`customer:<sub>`) and `prove`, like `CreateInternalTransfer`. The issue calls
 it CreateOutboundTransfer; the contract had already announced
 `CreateOutboundPayment`, so that name is used. Additions to `payments.proto`
 are additive only: `Payment` fields 14 to 23 (payee id, masked counterparty
@@ -971,3 +997,26 @@ and auditor SELECT (no personal data in it).
 47. **Payees use one transaction for the key, insert, screening and audit**
     (`AddPayeeOnce`), unlike payments' claim-then-finish, because there is
     no external call between them.
+
+### Added decisions for review (issue #123)
+
+48. **Customers translates the actor; payments never parses it** (option 1
+    of #123). A dedicated `ResolveCustomerActor` RPC, not a customer id
+    returned by `GetKycStatus`/`GetCustomerLimits`: those are called inside
+    the saga, after the key and the payment are recorded, and need the id
+    to ask about; `GetPayment` names no customer at all. The ownership
+    decision has to come first so a foreign or unbound actor leaves nothing
+    behind. Cost: one indexed lookup in customers per customer request
+    (`ListPayments` and a non-own `GetPayment` also read the accounts, as
+    before). The alternative (the identity provider switching `sub` to the
+    customer id after onboarding) was rejected: it would put the bank's id in
+    the provider and still leave the time before onboarding to handle.
+49. **A foreign customer stays `CUSTOMER_MISMATCH`, an unbound one is
+    `CUSTOMER_NOT_FOUND`.** Neither reveals anything about the named
+    customer: the decision is made from the caller's own binding, before
+    the named customer is looked at, so the answer is the same whether the
+    named id exists or not. Reads stay `PAYMENT_NOT_FOUND`, so a payment's
+    existence is not revealed either.
+50. **No cache of the resolution.** The binding never changes once made, so
+    a cache would be safe, but a lookup per request is cheap and keeps
+    customers the single source; revisit if it shows in latency.

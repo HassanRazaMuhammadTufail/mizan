@@ -181,7 +181,7 @@ smoke: ## Smoke the running stack: customers, internal transfer, outbound over t
 	  -v "$(CURDIR)":/src:ro -w /src -v "$(CURDIR)/.certs:/certs:ro" \
 	  -v "$(CURDIR)/.secrets/payments_database_url:/run/secrets/payments_database_url:ro" \
 	  -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build \
-	  --env-file .secrets/payments.env -e GOFLAGS=-buildvcs=false $(GO_IMAGE) go run ./deploy/smoke
+	  --env-file .secrets/payments.env -e PAYEE_COOLING_OFF=$(PAYEE_COOLING_OFF) -e GOFLAGS=-buildvcs=false $(GO_IMAGE) go run ./deploy/smoke
 
 # Kafka (profile events, docs/runbooks/kafka.md). Not part of `make up`: the
 # broker needs about 0.7 GB and nothing uses it before the outbox publisher.

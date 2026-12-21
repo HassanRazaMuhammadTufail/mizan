@@ -143,7 +143,7 @@ func (s *Service) CreateInternalTransfer(ctx context.Context, req *paymentsv1.Cr
 	if err != nil {
 		return nil, err
 	}
-	if err := actFor(who, in.customerID.String()); err != nil {
+	if err := s.actFor(ctx, who, in.customerID); err != nil {
 		return nil, err
 	}
 	hash, err := requestHash(req)
