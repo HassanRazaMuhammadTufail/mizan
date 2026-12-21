@@ -56,7 +56,9 @@ with `CUSTOMERS_HTTP_PORT`, `PAYMENTS_HTTP_PORT`, `RAIL_HTTP_PORT` and
   callback listener, which accepts only the `simulators` certificate.
 - **rail** has two participants (`deploy/rail/participants.json`): Mizan,
   `MIZNAEA0XXX`, called back at `https://payments:8443/`, and another bank,
-  `FKRLAEA0XXX`.
+  `FKRLAEA0XXX`. Mizan also lists `recon` as a read-only statement reader: that
+  certificate may fetch camt.053 (including the participant-wide statement) and
+  nothing else.
 - **cardnet** dials an issuer at `cards:8583`. The cards service (phase 7)
   is not built, so cardnet starts and is ready, but a scripted journey cannot
   reach the issuer.

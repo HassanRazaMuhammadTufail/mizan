@@ -21,8 +21,14 @@
 //	TLS_CA_FILE                   the ledger and this job's certificate, named "recon" (run only)
 //	RAIL_URL, RAIL_SERVER_NAME (default "simulators"), RAIL_TLS_CERT_FILE,
 //	RAIL_TLS_KEY_FILE, RAIL_TLS_CA_FILE
-//	                              the rail and Mizan's participant certificate (run only)
-//	RAIL_STATEMENT_ACCOUNTS       comma-separated IBANs whose camt.053 to read (run only)
+//	                              the rail and the certificate to read it with (run only):
+//	                              the read-only "recon" one, or Mizan's participant certificate
+//	RAIL_STATEMENT_ACCOUNTS       optional, comma-separated IBANs whose camt.053 to read one
+//	                              by one (run only). Unset (the default): read the rail's
+//	                              participant-wide camt.053, which covers every account
+//	                              Mizan holds there, and needs only the rail's read-only
+//	                              statement certificate (the "recon" one).
+//	RAIL_STATEMENT_CURRENCY       currency of the participant-wide statement, default AED
 //	RAIL_SETTLEMENT_ACCOUNT_ID    the ledger id of settlement:aani:AED (run only)
 package main
 
@@ -63,6 +69,7 @@ type runConfig struct {
 	RailURL, RailServer      string
 	RailTLS                  mtls.Files
 	Accounts                 []string
+	StatementCurrency        string
 	SettlementAccountID      string
 }
 
@@ -80,7 +87,8 @@ func loadConfig(lookup lookupFunc, readFile func(string) ([]byte, error), forRun
 	c.RailServer = l.Optional("RAIL_SERVER_NAME", "simulators")
 	c.RailTLS = mtls.Files{Cert: l.Required("RAIL_TLS_CERT_FILE"), Key: l.Required("RAIL_TLS_KEY_FILE"), CA: l.Required("RAIL_TLS_CA_FILE")}
 	c.SettlementAccountID = l.Required("RAIL_SETTLEMENT_ACCOUNT_ID")
-	accts := l.Required("RAIL_STATEMENT_ACCOUNTS")
+	accts := l.Optional("RAIL_STATEMENT_ACCOUNTS", "")
+	c.StatementCurrency = l.Optional("RAIL_STATEMENT_CURRENCY", "AED")
 	var errs []error
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
@@ -250,7 +258,7 @@ func runDate(ctx context.Context, args []string, lookup lookupFunc, readFile fun
 	}
 	rc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: rtc}}
 	r := &recon.Reconciler{
-		Rail:                recon.RailStatements{BaseURL: cfg.RailURL, Client: rc, Accounts: cfg.Accounts},
+		Rail:                recon.RailStatements{BaseURL: cfg.RailURL, Client: rc, Accounts: cfg.Accounts, Currency: cfg.StatementCurrency},
 		Ledger:              recon.GRPCLedger{Client: ledgerv1.NewLedgerServiceClient(conn), SettlementAccountID: cfg.SettlementAccountID},
 		Payments:            recon.PGPayments{Pool: payPool},
 		Store:               recon.PGStore{Pool: reconPool},

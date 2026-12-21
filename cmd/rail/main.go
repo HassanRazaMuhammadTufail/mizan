@@ -9,7 +9,8 @@
 //	--participants / RAIL_PARTICIPANTS_FILE
 //	                            JSON array of participants: bic, name,
 //	                            callback_url, optional reject, max_amount,
-//	                            debit_cap. BICs are test-and-training BICs.
+//	                            debit_cap, statement_readers (read-only
+//	                            certificate names). BICs are test-and-training BICs.
 //	RAIL_ADDR                   mutual-TLS listen address, default :8443
 //	CONTROL_ADDR                control API, default 127.0.0.1:8081; must be loopback
 //	RAIL_BUSINESS_DATE          initial business date YYYY-MM-DD, default today (UTC)

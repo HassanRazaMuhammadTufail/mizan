@@ -28,7 +28,7 @@ func TestConfig(t *testing.T) {
 	if err == nil {
 		t.Fatal("loaded with nothing set")
 	}
-	for _, n := range []string{"RECON_DATABASE_URL", "PAYMENTS_DATABASE_URL", "LEDGER_ADDR", "RAIL_URL", "RAIL_STATEMENT_ACCOUNTS",
+	for _, n := range []string{"RECON_DATABASE_URL", "PAYMENTS_DATABASE_URL", "LEDGER_ADDR", "RAIL_URL",
 		"RAIL_SETTLEMENT_ACCOUNT_ID", "RAIL_TLS_CERT_FILE", "TLS_CERT_FILE"} {
 		if !strings.Contains(err.Error(), n) {
 			t.Errorf("error %q does not name %s", err, n)
@@ -37,6 +37,12 @@ func TestConfig(t *testing.T) {
 	c, err := loadConfig(env(full()), noFile, true)
 	if err != nil || len(c.Accounts) != 1 || c.Accounts[0] != validIBAN || c.LedgerServer != "ledger" || c.RailServer != "simulators" {
 		t.Fatalf("%+v %v", c, err)
+	}
+	// Without accounts recon reads the participant-wide statement (AED).
+	wide := full()
+	delete(wide, "RAIL_STATEMENT_ACCOUNTS")
+	if c, err := loadConfig(env(wide), noFile, true); err != nil || len(c.Accounts) != 0 || c.StatementCurrency != "AED" {
+		t.Fatalf("participant-wide config %+v %v", c, err)
 	}
 	bad := full()
 	bad["RAIL_STATEMENT_ACCOUNTS"] = "AE070331234567890123457"

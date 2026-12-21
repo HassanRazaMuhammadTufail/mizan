@@ -13,6 +13,7 @@ var xsdCases = []struct{ golden, xsd string }{
 	{"pacs002.golden.xml", "pacs.002.001.10.xsd"},
 	{"pacs004.golden.xml", "pacs.004.001.09.xsd"},
 	{"camt053.golden.xml", "camt.053.001.08.xsd"},
+	{"camt053.participant.golden.xml", "camt.053.001.08.xsd"},
 }
 
 // TestXSDValidation validates every golden file with xmllint against the

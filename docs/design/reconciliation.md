@@ -117,20 +117,38 @@ per-date advisory lock, so two runs of one date serialise.
 
    and a `recon` certificate in `scripts/certs.sh`. The integration test runs
    the real ledger with exactly these rows added.
-2. **The rail** (`internal/rail`): a participant-wide statement. The
-   simulator serves camt.053 per IBAN and only to the IBAN's owning bank, so
-   reconciliation can only read accounts it is told about. Outbound payments
-   all debit the originator IBAN (payments decision 23), but an inbound one
-   lands on a customer's IBAN; a missed inbound to an IBAN not in
-   `RAIL_STATEMENT_ACCOUNTS` is invisible, which is the very case reconciling
-   is for. Proposed: `GET /v1/camt053?date=D` with no `account` returns one
-   statement of every booking on accounts the caller owns (the participant's
-   settlement position, as a real scheme's camt.053 to a bank is), with the
-   participant BIC as the account. `RailStatements` would then call it once
-   when no accounts are configured. Second, a read-only certificate name per
-   participant (e.g. `Participant.StatementReaders []string`) allowed only
-   `GET /v1/camt053`, so recon does not present the payments certificate,
-   which can also send money.
+2. **The rail** (`internal/rail`): **done** (issue #141 item 2). The simulator
+   used to serve camt.053 per IBAN, so reconciliation could only read accounts
+   it was told about, and an inbound payment to a Mizan IBAN not in
+   `RAIL_STATEMENT_ACCOUNTS` was invisible, which is the very case reconciling
+   is for. Now:
+   - `GET /v1/camt053?date=D` with no `account` returns one statement of every
+     booking on every account the caller's bank owns (outbound debits, inbound
+     credits to any IBAN, returns both ways), the participant's settlement
+     position as a scheme's camt.053 to a bank is. The account is the BIC
+     (`Acct/Id/Othr/Id`; `iso20022.Statement.AccountOther`), not an IBAN. A
+     statement has one currency: `&currency=AED` picks it, and is required
+     only if the bank has activity in several (400 otherwise). No activity at
+     all is 404, which recon reads as an empty statement.
+   - A read-only identity: `Participant.StatementReaders` (JSON
+     `statement_readers`) lists certificate names that act for the bank but may
+     only `GET /v1/camt053`. The rail enforces it as an allowlist before routing
+     (anything else, including a path added later, is 403), so the reader can
+     not submit a pacs.008, return a pacs.004 or otherwise move money. A reader
+     name must be a service name that is not itself a participant and is the
+     reader of one bank only; `deploy/rail/participants.json` gives Mizan
+     `["recon"]`.
+   - Decision: reuse the `recon` certificate (added to `scripts/certs.sh`, one
+     identity per service as for ledger, eod and the rest) rather than mint a
+     separate "statement" one. recon already presents it to the ledger, so
+     recon holds one credential, and the rail's policy, not another
+     certificate, is what makes it read-only. Reconciliation's rail cert
+     (`RAIL_TLS_*`) is therefore the `recon` one; the payments certificate is
+     not needed and its behaviour is unchanged.
+   - `RailStatements` calls the participant-wide endpoint once when
+     `RAIL_STATEMENT_ACCOUNTS` is unset (the default; currency
+     `RAIL_STATEMENT_CURRENCY`, default AED). Setting accounts keeps the
+     per-account mode as a fallback; it still has the blind spot above.
 3. **Payments**: a read RPC to replace the database read, policy `{recon}`:
 
    ```proto

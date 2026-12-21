@@ -82,6 +82,8 @@ type Rail struct {
 	now    func() time.Time
 	byBIC  map[string]*Participant
 	byName map[string]*Participant
+	// readers maps a read-only certificate name to the participant it reads for.
+	readers map[string]*Participant
 
 	clients map[string]*http.Client
 
@@ -123,9 +125,9 @@ func New(cfg Config) (*Rail, error) {
 	r := &Rail{
 		cfg: cfg, log: cfg.Logger, now: cfg.Now,
 		byBIC: map[string]*Participant{}, byName: map[string]*Participant{},
-		clients: map[string]*http.Client{},
-		rng:     rand.New(rand.NewSource(cfg.Seed)), //nolint:gosec // seeded on purpose: reproducible faults
-		faults:  newFaults(), txns: map[string]*Txn{},
+		clients: map[string]*http.Client{}, readers: map[string]*Participant{},
+		rng:    rand.New(rand.NewSource(cfg.Seed)), //nolint:gosec // seeded on purpose: reproducible faults
+		faults: newFaults(), txns: map[string]*Txn{},
 		accounts: map[string]string{}, acctCcy: map[string]string{},
 		position: map[string]map[string]int64{}, delivery: map[string]int{},
 		closing: make(chan struct{}),
@@ -143,6 +145,12 @@ func New(cfg Config) (*Rail, error) {
 			return nil, fmt.Errorf("rail: participant %s duplicates another BIC or name", p.BIC)
 		}
 		r.byBIC[bic8(p.BIC)], r.byName[p.Name] = &p, &p
+		for _, n := range p.StatementReaders {
+			if r.readers[n] != nil {
+				return nil, fmt.Errorf("rail: statement reader %q listed twice", n)
+			}
+			r.readers[n] = &p
+		}
 		c := &http.Client{Timeout: cfg.DeliveryTimeout}
 		if secure {
 			tc, err := mtls.ClientConfig(cfg.TLS, p.Name)
@@ -152,6 +160,13 @@ func New(cfg Config) (*Rail, error) {
 			c.Transport = &http.Transport{TLSClientConfig: tc.Clone()}
 		}
 		r.clients[bic8(p.BIC)] = c
+	}
+	// A reader name is an identity of its own: it must not also be a
+	// participant (which could send) or the reader of two banks.
+	for n := range r.readers {
+		if r.byName[n] != nil {
+			return nil, fmt.Errorf("rail: statement reader %q is also a participant", n)
+		}
 	}
 	d := cfg.BusinessDate
 	if d.IsZero() {
@@ -528,8 +543,70 @@ func (r *Rail) statement(p *Participant, ibanStr string, date time.Time) (iso200
 	}
 	r.mu.Unlock()
 
+	return r.assemble(iso20022.Statement{
+		StatementID: fmt.Sprintf("STMT%s%s", date.Format("20060102"), ibanStr[len(ibanStr)-8:]),
+		AccountIBAN: ibanStr, Currency: ccy, Entries: today,
+	}, opening, date), ok()
+}
+
+// participantStatement builds the participant-wide camt.053 for a business
+// date: every entry booked on every account the participant owns, whichever
+// IBAN it is on (outbound debits, inbound credits, returns both ways). A
+// statement has one currency: with activity in several the caller names one
+// (400 otherwise). Opening is everything booked before the date.
+func (r *Rail) participantStatement(p *Participant, ccy string, date time.Time) (iso20022.Statement, result) {
+	owner := bic8(p.BIC)
+	r.mu.Lock()
+	ccys := map[string]bool{}
+	for _, e := range r.entries {
+		if r.accounts[e.iban] == owner {
+			ccys[e.ccy] = true
+		}
+	}
+	switch {
+	case len(ccys) == 0 || (ccy != "" && !ccys[ccy]):
+		r.mu.Unlock()
+		return iso20022.Statement{}, result{code: http.StatusNotFound, msg: "no settled activity"}
+	case ccy == "" && len(ccys) > 1:
+		r.mu.Unlock()
+		return iso20022.Statement{}, result{code: http.StatusBadRequest, msg: "activity in several currencies: name one with currency="}
+	case ccy == "":
+		for c := range ccys {
+			ccy = c
+		}
+	}
+	var opening int64
+	var today []iso20022.Entry
+	for _, e := range r.entries {
+		if r.accounts[e.iban] != owner || e.ccy != ccy {
+			continue
+		}
+		switch {
+		case e.date.Before(date):
+			opening += e.minor
+		case e.date.Equal(date):
+			ind, amt := iso20022.Credit, e.minor
+			if amt < 0 {
+				ind, amt = iso20022.Debit, -amt
+			}
+			today = append(today, iso20022.Entry{
+				Amount: iso20022.Amount{Minor: amt, Currency: ccy}, Indicator: ind,
+				BookingDate: e.date, ValueDate: e.date, EndToEndID: e.e2e, UETR: e.uetr,
+			})
+		}
+	}
+	r.mu.Unlock()
+	return r.assemble(iso20022.Statement{
+		StatementID:  fmt.Sprintf("STMT%s%s", date.Format("20060102"), owner),
+		AccountOther: p.BIC, Currency: ccy, Entries: today,
+	}, opening, date), ok()
+}
+
+// assemble adds the message ids and the opening and closing balances to a
+// statement whose entries are set.
+func (r *Rail) assemble(st iso20022.Statement, opening int64, date time.Time) iso20022.Statement {
 	closing := opening
-	for _, e := range today {
+	for _, e := range st.Entries {
 		if e.Indicator == iso20022.Credit {
 			closing += e.Amount.Minor
 		} else {
@@ -541,15 +618,11 @@ func (r *Rail) statement(p *Participant, ibanStr string, date time.Time) (iso200
 		if v < 0 {
 			ind, v = iso20022.Debit, -v
 		}
-		return iso20022.Balance{Type: typ, Amount: iso20022.Amount{Minor: v, Currency: ccy}, Indicator: ind, Date: date}
+		return iso20022.Balance{Type: typ, Amount: iso20022.Amount{Minor: v, Currency: st.Currency}, Indicator: ind, Date: date}
 	}
-	return iso20022.Statement{
-		MessageID: r.nextID("CAMT"), CreatedAt: r.stamp(),
-		StatementID: fmt.Sprintf("STMT%s%s", date.Format("20060102"), ibanStr[len(ibanStr)-8:]),
-		AccountIBAN: ibanStr, Currency: ccy,
-		Balances: []iso20022.Balance{bal(iso20022.BalanceOpening, opening), bal(iso20022.BalanceClosing, closing)},
-		Entries:  today,
-	}, ok()
+	st.MessageID, st.CreatedAt = r.nextID("CAMT"), r.stamp()
+	st.Balances = []iso20022.Balance{bal(iso20022.BalanceOpening, opening), bal(iso20022.BalanceClosing, closing)}
+	return st
 }
 
 // sendStatus delivers a pacs.002 for t to the sending bank.
@@ -618,8 +691,15 @@ func (r *Rail) deliver(to *Participant, kind string, body []byte) {
 	}
 }
 
-// participantByName finds the participant a certificate name stands for.
-func (r *Rail) participantByName(name string) *Participant { return r.byName[name] }
+// participantByName finds the participant a certificate name stands for, and
+// whether the name is a statement reader (read-only) rather than the
+// participant itself.
+func (r *Rail) participantByName(name string) (p *Participant, readOnly bool) {
+	if p = r.byName[name]; p != nil {
+		return p, false
+	}
+	return r.readers[name], true
+}
 
 // tlsPeer is the verified peer name of a request.
 func tlsPeer(state *tls.ConnectionState) (string, error) {

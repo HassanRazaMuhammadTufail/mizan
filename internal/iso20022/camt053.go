@@ -51,10 +51,14 @@ type Statement struct {
 	MessageID   string
 	CreatedAt   time.Time
 	StatementID string
-	AccountIBAN string
-	Currency    string
-	Balances    []Balance
-	Entries     []Entry
+	// AccountIBAN identifies the account. A participant-wide statement (all
+	// of one bank's activity at a scheme) has no IBAN: it sets AccountOther
+	// (Acct/Id/Othr/Id, here the bank's BIC) instead. Exactly one is set.
+	AccountIBAN  string
+	AccountOther string
+	Currency     string
+	Balances     []Balance
+	Entries      []Entry
 }
 
 type camtDoc struct {
@@ -74,9 +78,18 @@ type camtStmt struct {
 	Ntrys []camtNtry `xml:"Ntry"`
 }
 
+type othrXML struct {
+	ID string `xml:"Id"`
+}
+
+type camtAcctID struct {
+	IBAN string   `xml:"IBAN,omitempty"`
+	Othr *othrXML `xml:"Othr,omitempty"`
+}
+
 type camtAcct struct {
-	ID  ibanXML `xml:"Id"`
-	Ccy string  `xml:"Ccy"`
+	ID  camtAcctID `xml:"Id"`
+	Ccy string     `xml:"Ccy"`
 }
 
 type balTpXML struct {
@@ -130,8 +143,17 @@ func (m Statement) validate() error {
 		checkText(c53Grp+"MsgId", m.MessageID, max35, true),
 		checkDateTime(c53Grp+"CreDtTm", m.CreatedAt),
 		checkText(c53Stmt+"Id", m.StatementID, max35, true),
-		checkIBAN(c53Stmt+"Acct/Id/IBAN", m.AccountIBAN),
 	); err != nil {
+		return err
+	}
+	if m.AccountOther != "" {
+		if m.AccountIBAN != "" {
+			return fieldErr(c53Stmt+"Acct/Id", "IBAN and Othr are alternatives")
+		}
+		if err := checkText(c53Stmt+"Acct/Id/Othr/Id", m.AccountOther, max34, true); err != nil {
+			return err
+		}
+	} else if err := checkIBAN(c53Stmt+"Acct/Id/IBAN", m.AccountIBAN); err != nil {
 		return err
 	}
 	if _, ok := Exponent(m.Currency); !ok {
@@ -190,7 +212,11 @@ func BuildStatement(m Statement) ([]byte, error) {
 	if err := m.validate(); err != nil {
 		return nil, err
 	}
-	st := camtStmt{ID: m.StatementID, Acct: camtAcct{ID: ibanXML{IBAN: m.AccountIBAN}, Ccy: m.Currency}}
+	id := camtAcctID{IBAN: m.AccountIBAN}
+	if m.AccountOther != "" {
+		id = camtAcctID{Othr: &othrXML{ID: m.AccountOther}}
+	}
+	st := camtStmt{ID: m.StatementID, Acct: camtAcct{ID: id, Ccy: m.Currency}}
 	for i, b := range m.Balances {
 		amt, err := fmtAmt(b.Amount)
 		if err != nil {
@@ -246,6 +272,9 @@ func ParseStatement(data []byte) (Statement, error) {
 		StatementID: st.ID,
 		AccountIBAN: st.Acct.ID.IBAN,
 		Currency:    st.Acct.Ccy,
+	}
+	if st.Acct.ID.Othr != nil {
+		m.AccountOther = st.Acct.ID.Othr.ID
 	}
 	for i, b := range st.Bals {
 		p := c53Stmt + "Bal[" + strconv.Itoa(i) + "]/"

@@ -32,9 +32,15 @@ func (r *Rail) Handler() http.Handler {
 			http.Error(w, "client certificate required", http.StatusUnauthorized)
 			return
 		}
-		p := r.participantByName(name)
+		p, readOnly := r.participantByName(name)
 		if p == nil {
 			http.Error(w, "not a participant", http.StatusForbidden)
+			return
+		}
+		// A statement reader is allowed exactly one thing. This is an
+		// allowlist, so an endpoint added later is closed to it by default.
+		if readOnly && (req.Method != http.MethodGet || req.URL.Path != "/v1/camt053") {
+			http.Error(w, "read-only statement certificate", http.StatusForbidden)
 			return
 		}
 		mux.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), ctxKey{}, p)))
@@ -107,7 +113,13 @@ func (r *Rail) handleCamt053(w http.ResponseWriter, req *http.Request) {
 		}
 		date = d.UTC()
 	}
-	st, res := r.statement(caller(req), q.Get("account"), date)
+	var st iso20022.Statement
+	var res result
+	if acct := q.Get("account"); acct != "" {
+		st, res = r.statement(caller(req), acct, date)
+	} else {
+		st, res = r.participantStatement(caller(req), q.Get("currency"), date)
+	}
 	if res.code != http.StatusAccepted {
 		reply(w, res)
 		return
