@@ -300,9 +300,9 @@ counterparty name in it.
   advisory and stored apart ([aml-triage.md](aml-triage.md)); nothing calls
   DraftStr from it. ListStrs returns at most 200, unpaged.
 
-- Payments publishes `payment.settled` (PR #182), but compose does not set
-  its `OUTBOX_DATABASE_URL` and `KAFKA_BROKERS`, so in the local stack the
-  service reads only what `make smoke` publishes.
+- Payments publishes `payment.settled` (PR #182), and compose runs its
+  outbox publisher, so in the local stack AML reads the events payments
+  itself published.
 - Card events (phase 7) would map to the same movement shape (channel `card`).
 - Replaying late movements, engine snapshots, and running more than one
   engine efficiently.

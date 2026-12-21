@@ -60,7 +60,7 @@ export LEDGER_DAY_CLOSE_EVERY
 
 .PHONY: ready help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up up-core down \
-        kafka-up kafka-init kafka-check edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
+        kafka-up kafka-init kafka-ui kafka-check edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
         eod-login aml-login cards-login recon-login ledger-dsn service-dsns service-env payments-env ledger-ready services-ready cards-up \
         jobs-build statements product-run eod-run recon-run smoke demo demo-full
 
@@ -119,7 +119,8 @@ secrets: ## Create local secrets for compose (git-ignored)
 	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token openbao_customers_token openbao_cards_token \
 	  customers_migrate_password customers_app_password payments_migrate_password payments_app_password payments_counterparty_ref_key \
 	  eod_migrate_password eod_app_password eod_ledger_reader_password aml_migrate_password aml_app_password \
-	  cards_migrate_password cards_app_password recon_migrate_password recon_app_password $(EDGE_SECRETS); do \
+	  cards_migrate_password cards_app_password recon_migrate_password recon_app_password \
+	  ledger_publisher_password customers_publisher_password payments_publisher_password cards_publisher_password $(EDGE_SECRETS); do \
 	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
 	done
 	@for k in customer_idp_rsa keycloak_realm_rsa; do \
@@ -157,6 +158,10 @@ service-dsns:
 	$(call dsn,aml_database_url,mizan_aml_app_login,aml_app_password,aml)
 	$(call dsn,cards_database_url,mizan_cards_app_login,cards_app_password,cards)
 	$(call dsn,recon_database_url,mizan_recon_app_login,recon_app_password,recon)
+	$(call dsn,ledger_outbox_database_url,mizan_ledger_publisher_login,ledger_publisher_password,ledger)
+	$(call dsn,customers_outbox_database_url,mizan_customers_publisher_login,customers_publisher_password,customers)
+	$(call dsn,payments_outbox_database_url,mizan_payments_publisher_login,payments_publisher_password,payments)
+	$(call dsn,cards_outbox_database_url,mizan_cards_publisher_login,cards_publisher_password,cards)
 
 # Ledger account ids the ledger migrations generate, read after migrating
 # into env files compose passes on (.secrets/, git-ignored):
@@ -284,6 +289,12 @@ kafka-up: certs ## Start Kafka (KRaft, TLS, ACLs), then create the topics and AC
 kafka-init: ## Create the topics and the per-service ACLs (idempotent)
 	docker compose --profile events exec -T kafka /bin/sh -s < deploy/kafka/init.sh
 
+kafka-ui: certs ## Kafka UI on http://127.0.0.1:8090 (read-only, after make up): topics, messages decoded, consumer groups
+	@umask 077; cat .certs/kafkaui.key .certs/kafkaui.crt > .certs/kafkaui.pem
+	@$(MAKE) --no-print-directory kafka-init >/dev/null
+	docker compose --profile kafka-ui up -d kafka-ui
+	@echo "kafka-ui: http://127.0.0.1:$${KAFKA_UI_PORT:-8090} (read-only)"
+
 kafka-check: ## Prove the broker's TLS and ACLs (denied writes, wrong group, no cert, wrong CA, TLS 1.2)
 	@deploy/kafka/check.sh
 
@@ -355,21 +366,27 @@ ledger-login: secrets
 	@(printf '\\set pw '; cat .secrets/ledger_migrate_password; \
 	  echo "ALTER ROLE mizan_ledger_migrate PASSWORD :'pw';"; \
 	  printf '\\set pw '; cat .secrets/ledger_app_password; \
-	  echo "ALTER ROLE mizan_ledger_app_login PASSWORD :'pw';") \
+	  echo "ALTER ROLE mizan_ledger_app_login PASSWORD :'pw';"; \
+	  printf '\\set pw '; cat .secrets/ledger_publisher_password; \
+	  echo "ALTER ROLE mizan_ledger_publisher_login PASSWORD :'pw';") \
 	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 
 customers-login: secrets
 	@(printf '\\set pw '; cat .secrets/customers_migrate_password; \
 	  echo "ALTER ROLE mizan_customers_migrate PASSWORD :'pw';"; \
 	  printf '\\set pw '; cat .secrets/customers_app_password; \
-	  echo "ALTER ROLE mizan_customers_app_login PASSWORD :'pw';") \
+	  echo "ALTER ROLE mizan_customers_app_login PASSWORD :'pw';"; \
+	  printf '\\set pw '; cat .secrets/customers_publisher_password; \
+	  echo "ALTER ROLE mizan_customers_publisher_login PASSWORD :'pw';") \
 	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 
 payments-login: secrets
 	@(printf '\\set pw '; cat .secrets/payments_migrate_password; \
 	  echo "ALTER ROLE mizan_payments_migrate PASSWORD :'pw';"; \
 	  printf '\\set pw '; cat .secrets/payments_app_password; \
-	  echo "ALTER ROLE mizan_payments_app_login PASSWORD :'pw';") \
+	  echo "ALTER ROLE mizan_payments_app_login PASSWORD :'pw';"; \
+	  printf '\\set pw '; cat .secrets/payments_publisher_password; \
+	  echo "ALTER ROLE mizan_payments_publisher_login PASSWORD :'pw';") \
 	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 
 # eod's logins: its migrate and app logins (roles from 07-eod-roles.sql), and
@@ -401,6 +418,9 @@ aml-login: secrets
 	$(call login_pair,aml)
 cards-login: secrets
 	$(call login_pair,cards)
+	@(printf '\\set pw '; cat .secrets/cards_publisher_password; \
+	  echo "ALTER ROLE mizan_cards_publisher_login PASSWORD :'pw';") \
+	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 recon-login: secrets
 	$(call login_pair,recon)
 

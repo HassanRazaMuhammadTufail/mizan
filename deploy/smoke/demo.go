@@ -198,16 +198,9 @@ func demo(ctx context.Context) error {
 		}
 		transfers = append(transfers, pm)
 	}
-	standIn("payments has no outbox publisher yet (PR #182 is not merged), so the demo publishes each payment's")
-	standIn("payment.settled event to Kafka itself, with the payments certificate, as that publisher would.")
-	parties := map[string]*customer{}
-	for _, cu := range cs {
-		parties[cu.account] = cu
-	}
+	say("Payments writes each settlement's payment.settled event to its outbox in the same transaction, and its")
+	say("outbox publisher sends them to Kafka (payments.events.v1); nothing in the demo publishes for it.")
 	pays := append(transfers, outbound)
-	if err := publishSettled(ctx, pays, parties); err != nil {
-		return err
-	}
 	say("The AML service consumes the events, its rules raise the alert; analyst1 reads it in the staff API:")
 	if _, err := staff.as(ctx, "analyst1"); err != nil {
 		return err

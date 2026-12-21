@@ -236,16 +236,8 @@ replaces a smoke run's files).
 
 Not wired here, because the code is not on develop yet:
 
-- #161 (outbox in ledger, cards, product) and #167 (customers): add the
-  publishers to compose, their topics' ACLs are already in
-  `deploy/kafka/init.sh` for ledger and customers; add `cards.events.v1` and
-  `product.events.v1` with their producers' Write ACLs.
-- payments' outbox publisher (#182): compose does not set payments'
-  `OUTBOX_DATABASE_URL` / `KAFKA_BROKERS` yet, so its events stay in
-  `payments.outbox` and make smoke publishes `payment.settled` itself.
-  Turning it on means the publisher login's DSN, the brokers, a Write ACL on
-  `payments.events.v1` for `payments`, and make smoke no longer publishing,
-  or AML would see each payment twice.
+- The product job's outbox publisher: product runs as a job and its engine
+  is off in compose, so nothing publishes `product.events.v1`.
 - #156 (AML triage worker): a service in profile `ai`, with its model API
   key as a secret file.
 - #158 (eod closes the day and runs the product engine): eod then needs the

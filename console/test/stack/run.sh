@@ -39,7 +39,7 @@ teardown() {
     echo "console-e2e: failed ($rc); the services' last log lines:"
     docker compose --profile core --profile edge logs --no-color --tail 40 staffapi customers payments ledger 2>/dev/null || true
   fi
-  docker compose --profile core --profile sims --profile jobs --profile events --profile edge down -v --remove-orphans
+  docker compose --profile core --profile sims --profile cards --profile jobs --profile events --profile edge down -v --remove-orphans
 }
 if [ "${KEEP:-}" = 1 ]; then
   trap 'echo "console-e2e: KEEP=1, stack left running (COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME COMPOSE_FILE=$COMPOSE_FILE)"' EXIT
@@ -47,7 +47,7 @@ else
   trap teardown EXIT
 fi
 docker rm -f "$BROWSER" >/dev/null 2>&1 || true # anything left from an interrupted run
-docker compose --profile core --profile sims --profile jobs --profile events --profile edge down -v --remove-orphans 2>/dev/null
+docker compose --profile core --profile sims --profile cards --profile jobs --profile events --profile edge down -v --remove-orphans 2>/dev/null
 
 make --no-print-directory up
 make --no-print-directory edge-up

@@ -50,5 +50,14 @@ consume aml ledger.events.v1 customers.events.v1 payments.events.v1
 consume payments ledger.events.v1 customers.events.v1
 consume customers payments.events.v1
 
+# Kafka UI (make kafka-ui, local only): read every topic and see every
+# consumer group's offsets, never write. Its own consumers use groups under
+# "kafbat-ui" / "kafka-ui".
+acl --allow-principal "User:kafkaui" --operation Read --operation Describe --operation DescribeConfigs --topic '*'
+acl --allow-principal "User:kafkaui" --operation Describe --group '*'
+acl --allow-principal "User:kafkaui" --operation Read --group kafbat-ui --resource-pattern-type prefixed
+acl --allow-principal "User:kafkaui" --operation Read --group kafka-ui --resource-pattern-type prefixed
+acl --allow-principal "User:kafkaui" --operation Describe --operation DescribeConfigs --cluster
+
 echo "kafka-init: topics and ACLs in place"
 "$BIN/kafka-acls.sh" --bootstrap-server "$BOOTSTRAP" --command-config "$CFG" --list

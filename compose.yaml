@@ -111,6 +111,10 @@ services:
       GRPC_ADDR: ":9090"
       HTTP_ADDR: ":8080"
       TLS_CERT_FILE: /certs/ledger.crt
+      # The outbox publisher (docs/design/events.md): its own login, and Kafka
+      # over mutual TLS with this certificate (principal User:ledger).
+      OUTBOX_DATABASE_URL_FILE: /run/secrets/ledger_outbox_database_url
+      KAFKA_BROKERS: kafka:9092
       TLS_KEY_FILE: /certs/ledger.key
       TLS_CA_FILE: /certs/ca.crt
       GRPC_REFLECTION: "false"
@@ -127,6 +131,7 @@ services:
       OPENBAO_TOKEN_FILE: /run/secrets/openbao_ledger_token
     secrets:
       - ledger_database_url
+      - ledger_outbox_database_url
       - openbao_ledger_token
     ports:
       - "127.0.0.1:${LEDGER_GRPC_PORT:-9090}:9090"
@@ -168,6 +173,10 @@ services:
       GRPC_ADDR: ":9090"
       HTTP_ADDR: ":8080"
       TLS_CERT_FILE: /certs/customers.crt
+      # The outbox publisher (docs/design/events.md): its own login, and Kafka
+      # over mutual TLS with this certificate (principal User:customers).
+      OUTBOX_DATABASE_URL_FILE: /run/secrets/customers_outbox_database_url
+      KAFKA_BROKERS: kafka:9092
       TLS_KEY_FILE: /certs/customers.key
       TLS_CA_FILE: /certs/ca.crt
       GRPC_REFLECTION: "false"
@@ -179,6 +188,7 @@ services:
       OPENBAO_TOKEN_FILE: /run/secrets/openbao_customers_token
     secrets:
       - customers_database_url
+      - customers_outbox_database_url
       - openbao_customers_token
     ports:
       - "127.0.0.1:${CUSTOMERS_HTTP_PORT:-8181}:8080"
@@ -222,6 +232,10 @@ services:
       GRPC_ADDR: ":9090"
       HTTP_ADDR: ":8080"
       TLS_CERT_FILE: /certs/payments.crt
+      # The outbox publisher (docs/design/events.md): its own login, and Kafka
+      # over mutual TLS with this certificate (principal User:payments).
+      OUTBOX_DATABASE_URL_FILE: /run/secrets/payments_outbox_database_url
+      KAFKA_BROKERS: kafka:9092
       TLS_KEY_FILE: /certs/payments.key
       TLS_CA_FILE: /certs/ca.crt
       GRPC_REFLECTION: "false"
@@ -241,6 +255,7 @@ services:
       PAYEE_COOLING_OFF: ${PAYEE_COOLING_OFF:-0s}
     secrets:
       - payments_database_url
+      - payments_outbox_database_url
       - payments_counterparty_ref_key
     ports:
       - "127.0.0.1:${PAYMENTS_HTTP_PORT:-8182}:8080"
@@ -330,6 +345,10 @@ services:
       ISO_ADDR: ":8583"
       CHARGEBACK_ADDR: ":8443"
       TLS_CERT_FILE: /certs/cards.crt
+      # The outbox publisher (docs/design/events.md): its own login, and Kafka
+      # over mutual TLS with this certificate (principal User:cards).
+      OUTBOX_DATABASE_URL_FILE: /run/secrets/cards_outbox_database_url
+      KAFKA_BROKERS: kafka:9092
       TLS_KEY_FILE: /certs/cards.key
       TLS_CA_FILE: /certs/ca.crt
       NETWORK_NAME: simulators
@@ -339,6 +358,7 @@ services:
       OPENBAO_TOKEN_FILE: /run/secrets/openbao_cards_token
     secrets:
       - cards_database_url
+      - cards_outbox_database_url
       - openbao_cards_token
     ports:
       - "127.0.0.1:${CARDS_HTTP_PORT:-8187}:8080"
@@ -623,9 +643,8 @@ services:
   # certificate (the broker's ACLs: read that topic, groups "aml." only),
   # the rules engine turns movements into alerts, and the alert RPCs serve
   # the console and the staff API only. Its database as
-  # mizan_aml_app_login. Nothing publishes payment.settled yet (payments has
-  # no outbox publisher on develop), so `make smoke` publishes the events its
-  # own payments would, as the "payments" certificate. No published gRPC
+  # mizan_aml_app_login. payments' outbox publisher sends payment.settled
+  # (ledger, customers and cards publish their topics too). No published gRPC
   # port; health is published for `make up`. It needs Postgres (profile
   # core) too, which a depends_on across profiles would force on every
   # `--profile events` command; make up starts Postgres first.
@@ -872,7 +891,56 @@ services:
       timeout: 3s
       retries: 12
 
+  # Kafka UI (kafbat), local only and opt-in: `make kafka-ui`, then
+  # http://127.0.0.1:8090. Read-only: the UI is in read-only mode and its
+  # principal (User:kafkaui, its own certificate) may only read topics and
+  # describe groups (deploy/kafka/init.sh). Values show through the raw
+  # protobuf decoder: every field by number with its value, the payload's
+  # type URL and its fields nested (envelope.proto and *_events.proto map
+  # the numbers to names); the headers carry event-type, event-id and
+  # aggregate-type in plain text. Kafka UI's schema-aware protobuf decoder
+  # cannot open the envelope's google.protobuf.Any payload ("Cannot find
+  # type for url"), so it is not configured.
+  kafka-ui:
+    profiles: [kafka-ui]
+    image: ghcr.io/kafbat/kafka-ui:v1.5.0@sha256:7cda86a33344160309fdb65146332e4da65db81a945614f2fe32e210803f6fd1
+    read_only: true
+    # exec: the snappy codec (the producers compress with it) unpacks its
+    # native library into /tmp and loads it from there.
+    tmpfs:
+      - /tmp:exec
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 768m
+    environment:
+      AUTH_TYPE: DISABLED
+      DYNAMIC_CONFIG_ENABLED: "false"
+      KAFKA_CLUSTERS_0_NAME: mizan
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka:9092
+      KAFKA_CLUSTERS_0_READONLY: "true"
+      KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: SSL
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_TYPE: PEM
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_LOCATION: /certs/kafkaui.pem
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_TYPE: PEM
+      KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_LOCATION: /certs/ca.crt
+      KAFKA_CLUSTERS_0_DEFAULTVALUESERDE: ProtobufDecodeRaw
+      KAFKA_CLUSTERS_0_DEFAULTKEYSERDE: String
+    ports:
+      - "127.0.0.1:${KAFKA_UI_PORT:-8090}:8080"
+    volumes:
+      - ./.certs/kafkaui.pem:/certs/kafkaui.pem:ro
+      - ./.certs/ca.crt:/certs/ca.crt:ro
+
 secrets:
+  ledger_outbox_database_url:
+    file: ./.secrets/ledger_outbox_database_url
+  customers_outbox_database_url:
+    file: ./.secrets/customers_outbox_database_url
+  payments_outbox_database_url:
+    file: ./.secrets/payments_outbox_database_url
+  cards_outbox_database_url:
+    file: ./.secrets/cards_outbox_database_url
   keycloak_realm_rsa_pub:
     file: ./.secrets/keycloak_realm_rsa.pub
   ledger_database_url:

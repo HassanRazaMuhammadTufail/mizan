@@ -126,6 +126,25 @@ removed on exit. It expects, and exits non-zero unless it sees:
 
 It takes a few minutes: every check starts a JVM.
 
+## Looking at topics: Kafka UI
+
+`make kafka-ui` (after `make up`) starts Kafka UI (kafbat v1.5.0, profile
+`kafka-ui`) on http://127.0.0.1:8090: topics, their messages, consumer
+groups and their lag, ACLs. It is read-only twice over: the cluster is
+configured read-only in the UI, and its principal `User:kafkaui` (its own
+certificate) may only read and describe topics, describe groups and the
+cluster, and read its own browsing groups (`kafbat-ui*`, `kafka-ui*`);
+`deploy/kafka/init.sh` grants exactly that. No login: it listens on
+127.0.0.1 only. Stop it with `docker compose --profile kafka-ui stop kafka-ui`.
+
+Values show through the raw protobuf decoder: each field by number with
+its value, the envelope's payload as its type URL and its fields, nested.
+`proto/mizan/events/v1/envelope.proto` and the `*_events.proto` files give
+the names (1 event_id, 5 event_type, 9 payload, ...). The headers carry
+`event-type`, `event-id` and `aggregate-type` in plain text. Kafka UI's
+schema-aware protobuf decoder is not used: it cannot open the envelope's
+`google.protobuf.Any` payload ("Cannot find type for url").
+
 ## Troubleshooting
 
 - `kafka-up` times out waiting for health: `docker compose --profile events logs kafka`. A changed `CLUSTER_ID` with an old `kafkadata` volume fails at start; `make down V=1` clears it.
