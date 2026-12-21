@@ -43,6 +43,9 @@ type DB struct {
 	App, Reader, Auditor *pgxpool.Pool
 	// Migrations applies migrations/customers as mizan_customers_owner.
 	Migrations *goose.Provider
+	// Publisher is the DSN of mizan_customers_publisher_login, for the
+	// outbox publisher.
+	Publisher string
 }
 
 // New starts Postgres in a container, bootstraps and migrates it and
@@ -101,6 +104,7 @@ func New(t testing.TB) DB {
 	out := DB{Super: open("postgres", "test")}
 	for _, q := range []string{
 		fmt.Sprintf("ALTER ROLE mizan_customers_migrate PASSWORD '%s'", password),
+		fmt.Sprintf("ALTER ROLE mizan_customers_publisher_login PASSWORD '%s'", password),
 		fmt.Sprintf("CREATE ROLE customers_svc LOGIN PASSWORD '%s' IN ROLE mizan_customers_app", password),
 		fmt.Sprintf("CREATE ROLE customers_report LOGIN PASSWORD '%s' IN ROLE mizan_customers_reader", password),
 		fmt.Sprintf("CREATE ROLE customers_audit LOGIN PASSWORD '%s' IN ROLE mizan_customers_auditor", password),
@@ -126,6 +130,7 @@ func New(t testing.TB) DB {
 	out.App = open("customers_svc", password)
 	out.Reader = open("customers_report", password)
 	out.Auditor = open("customers_audit", password)
+	out.Publisher = dsn("mizan_customers_publisher_login", password)
 	return out
 }
 

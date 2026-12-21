@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	eventsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store/sqlcgen"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
@@ -155,8 +156,12 @@ func (s *Store) Decide(ctx context.Context, id db.Identity, d Decision) (Decided
 				return err
 			}
 			out.Record.State, out.Record.RejectionReason = "rejected", d.RejectionReason
-			return s.audit.Record(ctx, tx, ActionKycRejected, subject, map[string]any{
-				"kyc_record_id": d.RecordID.String(), "reason": d.RejectionReason})
+			if err := s.audit.Record(ctx, tx, ActionKycRejected, subject, map[string]any{
+				"kyc_record_id": d.RecordID.String(), "reason": d.RejectionReason}); err != nil {
+				return err
+			}
+			return emit(ctx, tx, locked.CustomerID, TypeKycRejected, &eventsv1.KycRejected{
+				CustomerId: subject, KycRecordId: d.RecordID.String(), ReasonCode: d.RejectionReason})
 		}
 		if err := q.VerifyKycRecord(ctx, sqlcgen.VerifyKycRecordParams{
 			ID: d.RecordID, DecidedBy: by, ExpiresAt: pgtype.Timestamptz{Time: d.ExpiresAt, Valid: true}}); err != nil {
@@ -190,10 +195,17 @@ func (s *Store) Decide(ctx context.Context, id db.Identity, d Decision) (Decided
 			"kyc_record_id": d.RecordID.String(), "tier": tier}); err != nil {
 			return err
 		}
+		if err := emit(ctx, tx, locked.CustomerID, TypeKycVerified, &eventsv1.KycVerified{
+			CustomerId: subject, KycRecordId: d.RecordID.String(), Tier: tier, ExpiresAt: expiryOrNil(d.ExpiresAt)}); err != nil {
+			return err
+		}
 		if status != cust.Status {
 			out.Activated = true
-			return s.audit.Record(ctx, tx, ActionCustomerActive, subject, map[string]any{
-				"from": string(cust.Status), "to": string(status), "kyc_record_id": d.RecordID.String()})
+			if err := s.audit.Record(ctx, tx, ActionCustomerActive, subject, map[string]any{
+				"from": string(cust.Status), "to": string(status), "kyc_record_id": d.RecordID.String()}); err != nil {
+				return err
+			}
+			return emitStatus(ctx, tx, locked.CustomerID, string(cust.Status), string(status), reasonKycVerified, uuid.Nil, d.RecordID)
 		}
 		return nil
 	})
@@ -248,6 +260,10 @@ func (s *Store) ExpireKyc(ctx context.Context, id db.Identity, recordID uuid.UUI
 			"kyc_record_id": recordID.String()}); err != nil {
 			return err
 		}
+		if err := emit(ctx, tx, locked.CustomerID, TypeKycLapsed, &eventsv1.KycLapsed{
+			CustomerId: subject, KycRecordId: recordID.String()}); err != nil {
+			return err
+		}
 		cust, err := q.LockCustomer(ctx, locked.CustomerID)
 		if err != nil {
 			return err
@@ -259,8 +275,11 @@ func (s *Store) ExpireKyc(ctx context.Context, id db.Identity, recordID uuid.UUI
 			ID: locked.CustomerID, Status: sqlcgen.CustomersCustomerStatusSuspended, Tier: cust.Tier}); err != nil {
 			return err
 		}
-		return s.audit.Record(ctx, tx, ActionCustomerSuspend, subject, map[string]any{
-			"from": "active", "to": "suspended", "reason": "kyc_expired", "kyc_record_id": recordID.String()})
+		if err := s.audit.Record(ctx, tx, ActionCustomerSuspend, subject, map[string]any{
+			"from": "active", "to": "suspended", "reason": "kyc_expired", "kyc_record_id": recordID.String()}); err != nil {
+			return err
+		}
+		return emitStatus(ctx, tx, locked.CustomerID, "active", "suspended", reasonKycExpired, uuid.Nil, recordID)
 	})
 	return done, err
 }

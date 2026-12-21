@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	eventsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store/sqlcgen"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/audit"
@@ -163,11 +164,15 @@ func (s *Store) CreateCustomer(ctx context.Context, id db.Identity, p NewCustome
 			return err
 		}
 		// Ids and codes only: never PII in audit details.
-		return s.audit.Record(ctx, tx, ActionCustomerCreated, p.ID.String(), map[string]any{
+		if err := s.audit.Record(ctx, tx, ActionCustomerCreated, p.ID.String(), map[string]any{
 			"status":            string(out.Status),
 			"tier":              out.Tier,
 			"index_key_version": p.EmiratesIDIndexVersion,
-		})
+		}); err != nil {
+			return err
+		}
+		return emit(ctx, tx, p.ID, TypeCustomerCreated, &eventsv1.CustomerCreated{
+			CustomerId: p.ID.String(), Status: string(out.Status), Tier: out.Tier})
 	})
 	return out, err
 }

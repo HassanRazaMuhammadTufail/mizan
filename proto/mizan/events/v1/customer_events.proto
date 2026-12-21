@@ -1,0 +1,128 @@
+// Customer event payloads, version 1: what the customers service publishes
+// on customers.events.v1 inside a mizan.events.v1.Envelope (envelope.proto).
+// docs/design/events.md lists every event, its aggregate and its topic.
+//
+// Each is written to the customers outbox in the same transaction as the
+// change it describes (internal/customers/store), so it exists if and only if
+// the change committed. Every event of one customer has the same aggregate,
+// so a consumer sees that customer's changes in order.
+//
+// Ids, states and reason codes only. No name, Emirates ID, date of birth,
+// phone, email or IBAN, and no free text (ADR-007, docs/design/customers.md).
+// A consumer that needs more reads it from the customers API, under the
+// customers service's own authorisation.
+syntax = "proto3";
+
+package mizan.events.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1;eventsv1";
+
+// CustomerCreated says a customer record exists. Not yet verified: status is
+// "pending".
+//
+// Envelope: event_type "customer.created", aggregate_type "customer",
+// aggregate_id the customer id.
+message CustomerCreated {
+  // The customer, also the envelope's aggregate_id.
+  string customer_id = 1;
+  // The status the customer starts in, "pending".
+  string status = 2;
+  // The tier the customer starts in, "basic".
+  string tier = 3;
+}
+
+// KycVerified says a KYC record was verified.
+//
+// Envelope: event_type "kyc.verified", aggregate_type "customer",
+// aggregate_id the customer id.
+message KycVerified {
+  string customer_id = 1;
+  string kyc_record_id = 2;
+  // The customer's tier after the verification.
+  string tier = 3;
+  // When the verification lapses, if not renewed.
+  google.protobuf.Timestamp expires_at = 4;
+}
+
+// KycRejected says a KYC record was rejected.
+//
+// Envelope: event_type "kyc.rejected", aggregate_type "customer",
+// aggregate_id the customer id.
+message KycRejected {
+  string customer_id = 1;
+  string kyc_record_id = 2;
+  // A reason code, for example "document_expired"; never free text.
+  string reason_code = 3;
+}
+
+// KycLapsed says a verified KYC record passed its expiry and was marked
+// expired. A customer who was active is suspended too, which is announced by
+// a CustomerStatusChanged with reason_code "kyc_expired".
+//
+// Envelope: event_type "kyc.lapsed", aggregate_type "customer",
+// aggregate_id the customer id.
+message KycLapsed {
+  string customer_id = 1;
+  string kyc_record_id = 2;
+}
+
+// CustomerStatusChanged says a customer's status changed. Written for every
+// change of status, whatever caused it.
+//
+// Envelope: event_type "customer.status_changed", aggregate_type "customer",
+// aggregate_id the customer id.
+message CustomerStatusChanged {
+  string customer_id = 1;
+  // pending, active, suspended or closed.
+  string from_status = 2;
+  string to_status = 3;
+  // Why: "kyc_verified", "kyc_expired", "sanctions_potential_match",
+  // "sanctions_match_confirmed", "sanctions_case_dismissed" or
+  // "sanctions_freeze_lifted".
+  string reason_code = 4;
+  // The screening case behind the change, when there is one.
+  string case_id = 5;
+  // The KYC record behind the change, when there is one.
+  string kyc_record_id = 6;
+}
+
+// ScreeningMatchConfirmed says a person confirmed a sanctions case as a true
+// match. The customer stays suspended and the accounts are frozen.
+//
+// Envelope: event_type "screening.match_confirmed", aggregate_type
+// "customer", aggregate_id the customer id.
+message ScreeningMatchConfirmed {
+  string customer_id = 1;
+  string case_id = 2;
+}
+
+// ScreeningMatchDismissed says a sanctions case was dismissed as a false
+// match, the customer restored. Published once the dismissal is complete,
+// that is after any second approval.
+//
+// Envelope: event_type "screening.match_dismissed", aggregate_type
+// "customer", aggregate_id the customer id.
+message ScreeningMatchDismissed {
+  string customer_id = 1;
+  string case_id = 2;
+  // True when a second person approved lifting a freeze in the ledger; false
+  // when there was no account to unblock.
+  bool second_approval = 3;
+}
+
+// ChangeApproved says a second person approved a maker-checker change
+// request, and it took effect.
+//
+// Envelope: event_type "change.approved", aggregate_type "customer",
+// aggregate_id the customer id.
+message ChangeApproved {
+  string customer_id = 1;
+  string change_id = 2;
+  // limit_override, tier_change, freeze_lift, edd_clear or contact_change.
+  // For contact_change the new details are not here.
+  string kind = 3;
+  // The screening case a freeze_lift releases.
+  string case_id = 4;
+}

@@ -36,6 +36,12 @@
 //	OPENBAO_ADDR         OpenBao, for the customers-pii and customers-index transit
 //	                     keys (required); see envelope.LoadTransitConfig for
 //	                     OPENBAO_TOKEN(_FILE) and the rest
+//	OUTBOX_DATABASE_URL(_FILE)  Postgres DSN of a mizan_customers_publisher login,
+//	                     sslmode=verify-full (secret). With KAFKA_BROKERS, runs the
+//	                     outbox publisher; with neither, publishing is off and events
+//	                     wait in customers.outbox (docs/design/events.md)
+//	KAFKA_BROKERS        comma-separated seed brokers, host:port
+//	KAFKA_SERVER_NAME    the name the broker's certificate must carry, default "kafka"
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s
 package main
@@ -87,6 +93,8 @@ type customersConfig struct {
 	ScreeningLists          service.ListFiles
 	ScreeningReloadEvery    time.Duration
 	ScreeningRescreenOnLoad bool
+
+	Publisher publisherConfig
 }
 
 func loadCustomersConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (customersConfig, error) {
@@ -134,6 +142,9 @@ func loadCustomersConfig(lookup func(string) (string, bool), readFile func(strin
 	}
 	c.ScreeningReloadEvery = reload
 	c.ScreeningRescreenOnLoad = boolean("SCREENING_RESCREEN_ON_CHANGE")
+	if c.Publisher, err = loadPublisherConfig(l, lookup); err != nil {
+		problems = append(problems, err)
+	}
 
 	var errs []error
 	if err := l.Err(); err != nil {
@@ -212,6 +223,15 @@ func run(ctx context.Context) error {
 		return err
 	}
 	go svc.RunMaintenance(ctx, cc.MaintenanceEvery)
+	// lifecycle.Run cancels its own context on SIGTERM, not this one, so the
+	// publisher is stopped in OnShutdown.
+	pubCtx, stopPublisher := context.WithCancel(ctx)
+	publisherDone, err := startPublisher(pubCtx, store.Schema, cc.Publisher, cc.TLS, cc.Insecure, log)
+	if err != nil {
+		stopPublisher()
+		pool.Close()
+		return err
+	}
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	reloaded := make(chan struct{}, 1)
@@ -262,6 +282,7 @@ func run(ctx context.Context) error {
 			return err
 		},
 		OnShutdown: []func(context.Context) error{
+			func(context.Context) error { stopPublisher(); <-publisherDone; return nil },
 			func(context.Context) error { pool.Close(); return nil },
 		},
 	})

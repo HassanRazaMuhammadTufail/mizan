@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	eventsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store/sqlcgen"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
@@ -364,6 +365,13 @@ func (s *Store) ApproveChange(ctx context.Context, id db.Identity, changeID uuid
 		if err := s.audit.Record(ctx, tx, ActionChangeApproved, subject, out.subjectDetails()); err != nil {
 			return err
 		}
+		approved := &eventsv1.ChangeApproved{CustomerId: subject, ChangeId: changeID.String(), Kind: out.Kind}
+		if out.Kind == KindFreezeLift {
+			approved.CaseId = out.CaseID.String()
+		}
+		if err := emit(ctx, tx, out.CustomerID, TypeChangeApproved, approved); err != nil {
+			return err
+		}
 
 		switch out.Kind {
 		case KindLimitOverride:
@@ -392,7 +400,7 @@ func (s *Store) ApproveChange(ctx context.Context, id db.Identity, changeID uuid
 				"list_entry_id": lifted.EntryID.String, "list_version": lifted.ListVersion}); err != nil {
 				return err
 			}
-			return s.restore(ctx, tx, q, out.CustomerID, out.CaseID, lifted.PreviousStatus, verifiedTier, id.Actor)
+			return s.restore(ctx, tx, q, out.CustomerID, out.CaseID, lifted.PreviousStatus, verifiedTier, id.Actor, reasonFreezeLifted)
 		}
 		return nil
 	})
