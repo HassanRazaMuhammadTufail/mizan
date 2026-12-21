@@ -22,6 +22,9 @@
 //	                            the ledger's gRPC address and this job's certificate,
 //	                            named "statements", for month-end statements (run only)
 //	EOD_OWNER                   this orchestrator's name in the lease, default host:pid
+//	TRACING_ENDPOINT            OTLP/gRPC collector host:port; empty (default) = tracing off,
+//	                            see docs/design/tracing.md for TRACING_SAMPLE_RATIO and the rest
+//	                            (run only: one eod.run trace covers every step's calls)
 //
 // Reconciliation (run only; all of it, or none of it). Setting
 // RECON_DATABASE_URL turns it on, and then every other setting is required:
@@ -76,6 +79,7 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/eod"
@@ -83,6 +87,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/product/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/recon"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/statements"
@@ -93,6 +98,7 @@ type runConfig struct {
 	LedgerAddr, LedgerServer string
 	TLS                      mtls.Files
 	Owner                    string
+	Tracing                  otel.Config    // off unless TRACING_ENDPOINT is set (docs/design/tracing.md)
 	Recon                    *reconConfig   // nil: reconciliation is off
 	Close                    *closeConfig   // nil: the close step waits for the ledger's cut-off
 	Product                  *productConfig // nil: the product step reports NOT BUILT
@@ -108,11 +114,13 @@ func loadConfig(lookup lookupFunc, readFile func(string) ([]byte, error), forRun
 		c.LedgerAddr = l.Required("LEDGER_ADDR")
 		c.LedgerServer = l.Optional("LEDGER_SERVER_NAME", "ledger")
 		c.TLS = mtls.LoadFiles(l)
+		tc, terr := otel.LoadConfig(l)
+		c.Tracing = tc
 		rc, rerr := loadReconConfig(lookup, readFile)
 		cc, cerr := loadCloseConfig(lookup, readFile)
 		pc, perr := loadProductConfig(lookup, readFile)
 		c.Recon, c.Close, c.Product = rc, cc, pc
-		return c, errors.Join(l.Err(), rerr, cerr, perr)
+		return c, errors.Join(l.Err(), terr, rerr, cerr, perr)
 	}
 	return c, l.Err()
 }
@@ -228,6 +236,19 @@ func status(ctx context.Context, args []string, lookup lookupFunc, readFile func
 	return writeJSON(stdout, map[string]any{"business_date": eod.DateString(date), "steps": steps, "overrides": audits})
 }
 
+// startRun starts the eod.run root span, so that every step's calls to the
+// ledger, statements, product and recon land in one trace. Tracing off
+// (nil TracerProvider): ctx unchanged and a no-op end.
+func startRun(ctx context.Context, tracing *otel.Provider) (context.Context, func()) {
+	tp := tracing.TracerProvider()
+	if tp == nil {
+		return ctx, func() {}
+	}
+	var span trace.Span
+	ctx, span = tp.Tracer("mizan/eod").Start(ctx, "eod.run")
+	return ctx, func() { span.End() }
+}
+
 func runDay(ctx context.Context, args []string, lookup lookupFunc, readFile func(string) ([]byte, error), stdout io.Writer) error {
 	fs := flag.NewFlagSet("run", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
@@ -246,6 +267,19 @@ func runDay(ctx context.Context, args []string, lookup lookupFunc, readFile func
 	if err != nil {
 		return err
 	}
+	tracing, err := otel.Setup(ctx, eod.Service, cfg.Tracing, cfg.TLS)
+	if err != nil {
+		return err
+	}
+	// A one-shot job: flush the last spans before the process exits. Deferred
+	// first, so it runs after the eod.run span has ended.
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = tracing.Shutdown(sctx)
+	}()
+	ctx, endRun := startRun(ctx, tracing)
+	defer endRun()
 	eodPool, err := db.Open(ctx, db.Config{DSN: cfg.EODURL, MaxConns: 4})
 	if err != nil {
 		return err
@@ -260,18 +294,18 @@ func runDay(ctx context.Context, args []string, lookup lookupFunc, readFile func
 	if err != nil {
 		return err
 	}
-	client, conn, err := statements.Dial(cfg.LedgerAddr, credentials.NewTLS(tc))
+	client, conn, err := statements.Dial(cfg.LedgerAddr, credentials.NewTLS(tc), tracing.DialOptions()...)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = conn.Close() }()
 
-	logger := logging.New(os.Stderr, eod.Service, slog.LevelInfo)
+	logger := logging.WithTrace(logging.New(os.Stderr, eod.Service, slog.LevelInfo))
 	var rec eod.Reconciler = reconOff{}
 	if cfg.Recon == nil {
 		logger.WarnContext(ctx, "reconciliation is off: RECON_DATABASE_URL is not set; the reconcile step will report not configured")
 	} else {
-		r, closeRecon, err := openReconciler(ctx, cfg.Recon, cfg.LedgerAddr, cfg.LedgerServer, logging.New(os.Stderr, recon.Service, slog.LevelInfo))
+		r, closeRecon, err := openReconciler(ctx, cfg.Recon, cfg.LedgerAddr, cfg.LedgerServer, logging.WithTrace(logging.New(os.Stderr, recon.Service, slog.LevelInfo)), tracing.DialOptions()...)
 		if err != nil {
 			return err
 		}
@@ -283,7 +317,7 @@ func runDay(ctx context.Context, args []string, lookup lookupFunc, readFile func
 	if cfg.Close == nil {
 		logger.WarnContext(ctx, "the eod certificate is not set (EOD_TLS_CERT_FILE): the close step will wait for the ledger's own cut-off")
 	} else {
-		c, closeConn, err := openCloser(cfg.Close, cfg.LedgerAddr, cfg.LedgerServer)
+		c, closeConn, err := openCloser(cfg.Close, cfg.LedgerAddr, cfg.LedgerServer, tracing.DialOptions()...)
 		if err != nil {
 			return err
 		}
@@ -294,7 +328,7 @@ func runDay(ctx context.Context, args []string, lookup lookupFunc, readFile func
 	if cfg.Product == nil {
 		logger.WarnContext(ctx, "products are off: PRODUCT_BOOK_FILE is not set; the product step will report not configured")
 	} else {
-		p, closeProd, err := openProduct(cfg.Product, cfg.LedgerAddr, cfg.LedgerServer, readFile, logging.New(os.Stderr, ledgerclient.ServiceName, slog.LevelInfo))
+		p, closeProd, err := openProduct(cfg.Product, cfg.LedgerAddr, cfg.LedgerServer, readFile, logging.WithTrace(logging.New(os.Stderr, ledgerclient.ServiceName, slog.LevelInfo)), tracing.DialOptions()...)
 		if err != nil {
 			return err
 		}

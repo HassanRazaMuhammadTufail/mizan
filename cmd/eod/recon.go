@@ -145,7 +145,7 @@ func newReconciler(p reconParts) *recon.Reconciler {
 // openReconciler opens recon's database, the ledger and payments as
 // "recon" and the rail, and returns the reconciler and a func that closes
 // them.
-func openReconciler(ctx context.Context, c *reconConfig, ledgerAddr, ledgerServer string, logger *slog.Logger) (*recon.Reconciler, func(), error) {
+func openReconciler(ctx context.Context, c *reconConfig, ledgerAddr, ledgerServer string, logger *slog.Logger, opts ...grpc.DialOption) (*recon.Reconciler, func(), error) {
 	var closers []func()
 	closeAll := func() {
 		for i := len(closers) - 1; i >= 0; i-- {
@@ -162,7 +162,7 @@ func openReconciler(ctx context.Context, c *reconConfig, ledgerAddr, ledgerServe
 	if err != nil {
 		return fail(err)
 	}
-	conn, err := grpc.NewClient(ledgerAddr, grpc.WithTransportCredentials(credentials.NewTLS(ltc)))
+	conn, err := grpc.NewClient(ledgerAddr, append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(ltc))}, opts...)...)
 	if err != nil {
 		return fail(err)
 	}

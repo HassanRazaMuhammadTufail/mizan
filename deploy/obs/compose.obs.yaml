@@ -36,3 +36,5 @@ services:
     environment: *tracing
   product:
     environment: *tracing
+  eod:
+    environment: *tracing

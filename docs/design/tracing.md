@@ -2,7 +2,7 @@
 
 **Status:** accepted · task P4.5 (#40). The platform (#149), the wiring of
 ledger, cards, product, AML, statements and cardnet, and the `obs` compose
-overlay with a trace viewer are built. customers, payments and eod are wired
+overlay with a trace viewer are built. customers and payments are wired
 by their own changes: their exact steps are under "Still to wire".
 
 One trace follows a change from the API call that makes it, through the
@@ -159,8 +159,8 @@ gRPC clients (`ledgerclient.Dial`, `customersclient.Dial`,
 
 One-shot jobs (product, statements generate, eod) have no incoming call, so
 they start one root span for the run (`product.run_day`,
-`statements.generate`) and flush with `tracing.Shutdown` (5 s) in a `defer`
-that runs after the span ends; every ledger call is then a child in one trace.
+`statements.generate`, `eod.run`) and flush with `tracing.Shutdown` (5 s) in
+a `defer` that runs after the span ends; every ledger call is then a child in one trace.
 
 | Service | Server | Clients | Outbox publisher | Inbox | State |
 |---|---|---|---|---|---|
@@ -172,7 +172,7 @@ that runs after the span ends; every ledger call is then a child in one trace.
 | cardnet | none | none | none | none | config, logs with `trace_id`, shutdown only: nothing to span yet |
 | customers | `ServerOptions()` | ledger | as ledger | none | to wire |
 | payments | `ServerOptions(otel.PublicEndpoint())` | ledger, customers, rail | `TracerProvider: tracing.TracerProvider()` | none | to wire |
-| eod | n/a | ledger (`statements.Dial`) | n/a | n/a | to wire |
+| eod | n/a | ledger (`statements.Dial`, close-day, product, recon: all `DialOptions()`) | n/a | n/a | wired, root span |
 
 Services that write events from a gRPC handler need nothing more:
 `outbox.Write` picks up the server span from the handler's ctx.
@@ -200,12 +200,7 @@ for the services listed here.
   Its outbox publisher gets `TracerProvider: tracing.TracerProvider()`: this
   is what carries a payment's trace through Kafka into AML. Trace context is
   never identity: leave the `x-mizan-*` metadata alone.
-- **eod** (`cmd/eod/main.go`): the job's config and `Setup` as product; start
-  a root span `eod.run` on a `tracing.TracerProvider()` (nil-check as in
-  `cmd/product/main.go`), `statements.Dial(addr, creds, tracing.DialOptions()...)`,
-  and flush with a deferred `tracing.Shutdown`. Its calls to the product job
-  or any other service go through the same `DialOptions`.
-- Then add `customers`, `payments` and `eod` to `deploy/obs/compose.obs.yaml`
+- Then add `customers` and `payments` to `deploy/obs/compose.obs.yaml`
   (`environment: *tracing`).
 
 ## Trying it

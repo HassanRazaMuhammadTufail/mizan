@@ -104,12 +104,12 @@ func (c rpcCloser) CloseDay(ctx context.Context, d time.Time) error {
 
 // openCloser dials the ledger as "eod" and returns the closer and a func
 // that closes the connection.
-func openCloser(c *closeConfig, ledgerAddr, ledgerServer string) (eod.DayCloser, func(), error) {
+func openCloser(c *closeConfig, ledgerAddr, ledgerServer string, opts ...grpc.DialOption) (eod.DayCloser, func(), error) {
 	tc, err := mtls.ClientConfig(c.TLS, ledgerServer)
 	if err != nil {
 		return nil, nil, err
 	}
-	conn, err := grpc.NewClient(ledgerAddr, grpc.WithTransportCredentials(credentials.NewTLS(tc)))
+	conn, err := grpc.NewClient(ledgerAddr, append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(tc))}, opts...)...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("eod: dial ledger as eod: %w", err)
 	}
@@ -130,7 +130,7 @@ func (r engineRunner) RunDay(ctx context.Context, d time.Time) (string, error) {
 
 // openProduct loads the book and builds the engine over the ledger as
 // "product", returning the runner and a func that closes the connection.
-func openProduct(c *productConfig, ledgerAddr, ledgerServer string, readFile func(string) ([]byte, error), logger *slog.Logger) (eod.ProductRunner, func(), error) {
+func openProduct(c *productConfig, ledgerAddr, ledgerServer string, readFile func(string) ([]byte, error), logger *slog.Logger, opts ...grpc.DialOption) (eod.ProductRunner, func(), error) {
 	raw, err := readFile(c.BookFile)
 	if err != nil {
 		return nil, nil, fmt.Errorf("read product book: %w", err)
@@ -143,7 +143,7 @@ func openProduct(c *productConfig, ledgerAddr, ledgerServer string, readFile fun
 	if err != nil {
 		return nil, nil, err
 	}
-	client, conn, err := ledgerclient.Dial(ledgerAddr, credentials.NewTLS(tc))
+	client, conn, err := ledgerclient.Dial(ledgerAddr, credentials.NewTLS(tc), opts...)
 	if err != nil {
 		return nil, nil, err
 	}
