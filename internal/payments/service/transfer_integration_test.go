@@ -318,11 +318,13 @@ func (e *env) customerNamed(t *testing.T, name string, verify bool, fund int64) 
 	if name == "" {
 		name = fmt.Sprintf("Mariam Testcustomer%d Al Hashimi", n)
 	}
-	onb := callAs("onboarding", "system:onboarding", "")
 	// Created as the signed-in customer, through onboarding as Kong relays
 	// it, so the login subject is bound for real.
 	sub := fmt.Sprintf("login-%d", n)
-	r, err := e.customers.CreateCustomer(callAs("onboarding", "customer:"+sub, ""), &customersv1.CreateCustomerRequest{
+	// KYC is submitted the same way: onboarding acts only for a customer
+	// actor (#169 item 3).
+	onb := callAs("onboarding", "customer:"+sub, "")
+	r, err := e.customers.CreateCustomer(onb, &customersv1.CreateCustomerRequest{
 		IdempotencyKey: fmt.Sprintf("create-%d", n), FullName: name,
 		DateOfBirth: &date.Date{Year: 1990, Month: 4, Day: 17}, Nationality: "AE",
 		Mobile: fmt.Sprintf("+9715%08d", n), Email: fmt.Sprintf("mariam%d@example.ae", n),

@@ -634,9 +634,20 @@ audit roles.
 | ResolveCustomerActor | the customer id bound to `sub`; `NOT_FOUND` `CUSTOMER_NOT_FOUND` if none. The request is empty: only the caller's own actor is resolved |
 | RevealCustomerPii, the screening and change RPCs, the list RPCs | `PERMISSION_DENIED` `RPC_NOT_ALLOWED` whatever service relays it (they need `user:`) |
 
-Staff (`user:`) and job (`system:`) actors are not scoped by customer: the
-policy table and `person()` govern them, unchanged. ResolveCustomerActor
-refuses them (`INVALID_ARGUMENT`): they have no customer.
+Staff (`user:`) and job (`system:`) actors of the other services are not
+scoped by customer: the policy table and `person()` govern them, unchanged.
+ResolveCustomerActor refuses them (`INVALID_ARGUMENT`): they have no customer.
+
+**Onboarding must carry a customer actor (issue #169).** The `onboarding`
+service only ever speaks for the signed-in customer (Kong always sets
+`customer:<sub>`), so every RPC it may call (CreateCustomer, GetCustomer,
+SubmitKyc, GetKycStatus, GetCustomerLimits, ResolveCustomerActor) refuses any
+other actor from it, `user:` or `system:`, with `PERMISSION_DENIED`
+`RPC_NOT_ALLOWED` before anything is read or written, as payments' `actFor`
+does for `api`. Without it a `user:` actor relayed by onboarding would skip
+the ownership check. A missing or malformed actor is still refused earlier,
+`UNAUTHENTICATED` `IDENTITY_MISSING`. The check is by service, so prove and
+the staff services keep their behaviour.
 
 **Other services translate through customers.** Customers is the only
 service that knows which customer a subject belongs to. Any other service
@@ -788,7 +799,7 @@ gives payments exactly that for one payment, and nothing else:
   IBAN are plaintext columns (decision 1), read by the app role.
 - **Caller policy** `{payments}` only (not console, aml, onboarding or even
   prove). A customer actor is scoped to their own customer as everywhere
-  (`CUSTOMER_NOT_FOUND`, decided before anything is read); payments' job actor
+  (`CUSTOMER_NOT_FOUND`, decided before the named customer is read); payments' job actor
   (`system:payments-recovery`) is not scoped.
 - **Refusals**: no such customer `CUSTOMER_NOT_FOUND`; the account is not this
   customer's `ACCOUNT_NOT_FOUND`; the customer may not send now
@@ -802,7 +813,10 @@ gives payments exactly that for one payment, and nothing else:
   `outcome`: `disclosed` or the refusal cause; on `disclosed` also
   `name_truncated`, true when the name was shortened). Refusals are audited too; the
   only calls without a row are those refused before the read (validation,
-  policy, a customer actor naming someone else). The data is never in the row
+  policy). A customer actor naming someone else's customer is audited too,
+  with outcome `actor_mismatch` (ids only, nothing about the named customer
+  read) and answered exactly as for a customer that does not exist, so there is
+  no existence oracle (issue #169). The data is never in the row
   or a log line (the handler logs ids and the cause);
   `TestNoPersonalDataInLogs` runs the RPC on its success and refusal paths.
 - **Payments stores nothing of it** (payments.md, "The originator").

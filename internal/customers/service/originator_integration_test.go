@@ -139,10 +139,21 @@ func TestGetPaymentOriginator(t *testing.T) {
 		if customerserr.Reason(err) != "CUSTOMER_NOT_FOUND" || audits("customer_not_found") != 1 {
 			t.Fatalf("unknown customer: %v", err)
 		}
-		// A customer actor naming another customer: refused before any read.
+		// A customer actor naming another customer: refused before any read,
+		// answered as for an unknown customer, and audited once (issue #169).
+		_, unknownErr := get(e.as(Payments, "customer:sub-orig"), uuid.New(), otherAcct)
+		if audits("actor_mismatch") != 1 {
+			t.Fatalf("a customer actor's unknown id: %d mismatch rows", audits("actor_mismatch"))
+		}
 		_, err = get(e.as(Payments, "customer:sub-orig"), other, otherAcct)
-		if customerserr.Reason(err) != "CUSTOMER_NOT_FOUND" || audits("customer_not_found") != 1 {
-			t.Fatalf("foreign customer actor: %v", err)
+		if customerserr.Reason(err) != "CUSTOMER_NOT_FOUND" || audits("customer_not_found") != 1 || audits("actor_mismatch") != 2 ||
+			status.Code(err) != status.Code(unknownErr) || err.Error() != unknownErr.Error() {
+			t.Fatalf("foreign customer actor: %v (unknown: %v)", err, unknownErr)
+		}
+		var subject string
+		if err := e.d.Super.QueryRow(ctx, `SELECT subject FROM customers.audit_log WHERE action = 'pii.payment_originator'
+			AND details->>'outcome' = 'actor_mismatch' AND actor = 'customer:sub-orig' AND subject = $1`, other.String()).Scan(&subject); err != nil {
+			t.Fatalf("mismatch audit row: %v", err)
 		}
 		// Only payments may ask.
 		for _, svc := range []string{Console, Onboarding, Prove, AML} {

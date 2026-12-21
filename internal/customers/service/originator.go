@@ -18,7 +18,7 @@ import (
 // The read and its audit row (ids and the outcome) commit together before
 // anything is returned, refusals included; the name and IBAN are never
 // logged. A customer actor may only name their own customer, decided
-// before anything about the named customer is read.
+// before anything about the named customer is read, and audited as a refusal.
 func (s *Service) GetPaymentOriginator(ctx context.Context, req *customersv1.GetPaymentOriginatorRequest) (*customersv1.GetPaymentOriginatorResponse, error) {
 	id, err := s.identity.Identity(ctx)
 	if err != nil {
@@ -36,8 +36,19 @@ func (s *Service) GetPaymentOriginator(ctx context.Context, req *customersv1.Get
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ownCustomer(ctx, id, cid); err != nil {
+	owned, err := s.ownsCustomer(ctx, id, cid)
+	if err != nil {
 		return nil, err
+	}
+	if !owned {
+		// Audited like any other refusal (ids and the outcome only), and
+		// answered exactly as for a customer that does not exist.
+		if err := s.pii.AuditOriginatorRefusal(ctx, id, store.OriginatorRead{CustomerID: cid, AccountID: aid, PaymentID: pid, Now: s.now()}, store.OriginatorActorMismatch); err != nil {
+			return nil, s.storeError("payment originator refusal", err)
+		}
+		s.log.WarnContext(ctx, "payment originator refused", "customer_id", cid.String(), "ledger_account_id", aid.String(),
+			"payment_id", pid.String(), "cause", store.OriginatorActorMismatch)
+		return nil, customerNotFound()
 	}
 	o, err := s.pii.PaymentOriginator(ctx, id, store.OriginatorRead{CustomerID: cid, AccountID: aid, PaymentID: pid, Now: s.now()})
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -60,6 +61,7 @@ type fakeStore struct {
 	customers map[uuid.UUID]store.NewCustomer
 	creators  map[uuid.UUID]string
 	failWith  error
+	calls     int // every store method reached
 }
 
 func newFakeStore() *fakeStore {
@@ -67,6 +69,9 @@ func newFakeStore() *fakeStore {
 }
 
 func (f *fakeStore) IndexVersionsInUse(context.Context, db.Identity) ([]int32, error) {
+	f.mu.Lock()
+	f.calls++
+	f.mu.Unlock()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	seen := map[int32]bool{}
@@ -82,6 +87,9 @@ func (f *fakeStore) IndexVersionsInUse(context.Context, db.Identity) ([]int32, e
 
 func (f *fakeStore) CustomerIDByIdempotencyKey(_ context.Context, id db.Identity, key string) (uuid.UUID, error) {
 	f.mu.Lock()
+	f.calls++
+	f.mu.Unlock()
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	for cid, c := range f.customers {
 		if c.CreateIdempotencyKey == key && f.creators[cid] == id.Service {
@@ -92,6 +100,9 @@ func (f *fakeStore) CustomerIDByIdempotencyKey(_ context.Context, id db.Identity
 }
 
 func (f *fakeStore) CreateCustomer(_ context.Context, id db.Identity, p store.NewCustomer, dup []envelope.Index) (store.Created, error) {
+	f.mu.Lock()
+	f.calls++
+	f.mu.Unlock()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.failWith != nil {
@@ -115,6 +126,9 @@ func (f *fakeStore) CreateCustomer(_ context.Context, id db.Identity, p store.Ne
 
 func (f *fakeStore) GetCustomer(_ context.Context, _ db.Identity, cid uuid.UUID) (store.Customer, error) {
 	f.mu.Lock()
+	f.calls++
+	f.mu.Unlock()
+	f.mu.Lock()
 	defer f.mu.Unlock()
 	c, ok := f.customers[cid]
 	if !ok {
@@ -126,6 +140,9 @@ func (f *fakeStore) GetCustomer(_ context.Context, _ db.Identity, cid uuid.UUID)
 }
 
 func (f *fakeStore) CustomerIDBySubject(_ context.Context, _ db.Identity, subject string) (uuid.UUID, error) {
+	f.mu.Lock()
+	f.calls++
+	f.mu.Unlock()
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	for cid, c := range f.customers {
@@ -170,7 +187,7 @@ func wantStatus(t *testing.T, err error, code codes.Code, reason string) {
 
 func TestCreateCustomerUnit(t *testing.T) {
 	u := newUnit(t)
-	ctx := ctxAs("onboarding", "system:onboarding")
+	ctx := ctxAs("prove", "system:prove")
 
 	resp, err := u.svc.CreateCustomer(ctx, validRequest("k1"))
 	if err != nil {
@@ -215,7 +232,7 @@ func TestCreateCustomerUnit(t *testing.T) {
 	})
 
 	t.Run("same key from another service is a new request", func(t *testing.T) {
-		_, err := u.svc.CreateCustomer(ctxAs("prove", "system:prove"), validRequest("k1"))
+		_, err := u.svc.CreateCustomer(ctxAs("payments", "system:payments"), validRequest("k1"))
 		wantStatus(t, err, codes.AlreadyExists, "DUPLICATE_EMIRATES_ID")
 	})
 
@@ -263,7 +280,7 @@ func TestCreateCustomerUnit(t *testing.T) {
 
 func TestGetCustomerUnit(t *testing.T) {
 	u := newUnit(t)
-	ctx := ctxAs("onboarding", "system:onboarding")
+	ctx := ctxAs("prove", "system:prove")
 	resp, err := u.svc.CreateCustomer(ctx, validRequest("k1"))
 	if err != nil {
 		t.Fatal(err)
@@ -456,4 +473,85 @@ func (nopLedger) ApproveChange(context.Context, uuid.UUID, string) error { retur
 
 func (nopLedger) OpenCustomerAccount(context.Context, uuid.UUID, string, string) (uuid.UUID, error) {
 	return uuid.Nil, nil
+}
+
+// TestOnboardingNeedsACustomerActor is issue #169 (3): the onboarding service
+// speaks only for the signed-in customer, so on every RPC it may call
+// (CustomersPolicy) any other actor is refused before anything is read or
+// written.
+func TestOnboardingNeedsACustomerActor(t *testing.T) {
+	calls := map[string]func(*Service, context.Context) error{
+		customersv1.CustomerService_CreateCustomer_FullMethodName: func(s *Service, c context.Context) error {
+			_, err := s.CreateCustomer(c, validRequest("k"))
+			return err
+		},
+		customersv1.CustomerService_GetCustomer_FullMethodName: func(s *Service, c context.Context) error {
+			_, err := s.GetCustomer(c, &customersv1.GetCustomerRequest{CustomerId: uuid.NewString()})
+			return err
+		},
+		customersv1.CustomerService_SubmitKyc_FullMethodName: func(s *Service, c context.Context) error {
+			_, err := s.SubmitKyc(c, &customersv1.SubmitKycRequest{IdempotencyKey: "k", CustomerId: uuid.NewString()})
+			return err
+		},
+		customersv1.CustomerService_GetKycStatus_FullMethodName: func(s *Service, c context.Context) error {
+			_, err := s.GetKycStatus(c, &customersv1.GetKycStatusRequest{CustomerId: uuid.NewString()})
+			return err
+		},
+		customersv1.CustomerService_GetCustomerLimits_FullMethodName: func(s *Service, c context.Context) error {
+			_, err := s.GetCustomerLimits(c, &customersv1.GetCustomerLimitsRequest{CustomerId: uuid.NewString()})
+			return err
+		},
+		customersv1.CustomerService_ResolveCustomerActor_FullMethodName: func(s *Service, c context.Context) error {
+			_, err := s.ResolveCustomerActor(c, &customersv1.ResolveCustomerActorRequest{})
+			return err
+		},
+	}
+	// Every RPC the policy lets onboarding call is in the table.
+	for method, svcs := range CustomersPolicy() {
+		if slices.Contains(svcs, Onboarding) {
+			if _, ok := calls[method]; !ok {
+				t.Errorf("%s is callable by onboarding but not covered here", method)
+			}
+		}
+	}
+	for method, call := range calls {
+		for _, actor := range []string{"user:amal", "system:onboarding", "system:payments-recovery"} {
+			t.Run(method+" "+actor, func(t *testing.T) {
+				u := newUnit(t)
+				err := call(u.svc, ctxAs(Onboarding, actor))
+				wantStatus(t, err, codes.PermissionDenied, "RPC_NOT_ALLOWED")
+				if u.store.calls != 0 || len(u.store.customers) != 0 {
+					t.Fatalf("store reached %d times, %d customers", u.store.calls, len(u.store.customers))
+				}
+			})
+		}
+		t.Run(method+" missing or malformed actor", func(t *testing.T) {
+			u := newUnit(t)
+			for _, actor := range []string{"", "customer:", "bogus"} {
+				if err := call(u.svc, ctxAs(Onboarding, actor)); status.Code(err) != codes.Unauthenticated {
+					t.Fatalf("actor %q: %v", actor, err)
+				}
+			}
+			if u.store.calls != 0 {
+				t.Fatalf("store reached %d times", u.store.calls)
+			}
+		})
+	}
+
+	t.Run("customer actors and other services are unchanged", func(t *testing.T) {
+		u := newUnit(t)
+		if _, err := u.svc.CreateCustomer(ctxAs(Onboarding, "customer:sub-1"), validRequest("k1")); err != nil {
+			t.Fatal(err)
+		}
+		if err := calls[customersv1.CustomerService_GetCustomer_FullMethodName](u.svc, ctxAs(Onboarding, "customer:sub-1")); err == nil ||
+			customerserr.Reason(err) != "CUSTOMER_NOT_FOUND" {
+			t.Fatalf("foreign id for a customer actor: %v", err)
+		}
+		if _, err := u.svc.ResolveCustomerActor(ctxAs(Onboarding, "customer:sub-1"), &customersv1.ResolveCustomerActorRequest{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := u.svc.CreateCustomer(ctxAs(Prove, "system:prove"), validRequest("k2")); customerserr.Reason(err) != "DUPLICATE_EMIRATES_ID" {
+			t.Fatalf("prove with a system actor is not refused for its actor: %v", err)
+		}
+	})
 }

@@ -190,7 +190,7 @@ func TestCustomerActorsActOnlyOnTheirOwnRecord(t *testing.T) {
 			}
 			// (Bob's KYC is already open, so a job's SubmitKyc for him reaches
 			// his record and is refused on its merits, not as not found.)
-			if _, err := rpc(e.as(Onboarding, "system:onboarding"), bob); err != nil && customerserr.Reason(err) != "KYC_ALREADY_OPEN" {
+			if _, err := rpc(e.as(Prove, "system:prove"), bob); err != nil && customerserr.Reason(err) != "KYC_ALREADY_OPEN" {
 				t.Fatalf("system actor: %v", err)
 			}
 		})
@@ -289,7 +289,7 @@ func TestRevealCustomerPii(t *testing.T) {
 	e.svc.revealCap = 3
 	ctx := context.Background()
 	p := makePerson(20, "Huda", "Marzouqi")
-	r, err := e.client.CreateCustomer(e.as(Onboarding, "system:onboarding"), p.request("rev-1"))
+	r, err := e.client.CreateCustomer(e.as(Prove, "system:prove"), p.request("rev-1"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,7 +448,7 @@ func TestNoPersonalDataInLogs(t *testing.T) {
 	// A screening match, so the case RPCs have a case.
 	listed := testPerson{name: nameStrong, mobile: "+971509990001", email: "listed.person@example.ae", eid: "784-1971-7777777-1", dob: dobUN1001}
 	secrets = append(secrets, listed.secrets()...)
-	lr, err := e.client.CreateCustomer(e.as(Onboarding, "system:onboarding"), listed.request("listed"))
+	lr, err := e.client.CreateCustomer(e.as(Prove, "system:prove"), listed.request("listed"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestNoPersonalDataInLogs(t *testing.T) {
 	// Bad input that names a field: the value must not be echoed.
 	bad := people[0].request("bad")
 	bad.Email = "not an email " + people[0].email
-	_, _ = e.client.CreateCustomer(e.as(Onboarding, "system:onboarding"), bad)
+	_, _ = e.client.CreateCustomer(e.as(Prove, "system:prove"), bad)
 	// Maintenance passes log too.
 	if _, err := e.svc.RescreenAll(ctx); err != nil {
 		t.Fatal(err)

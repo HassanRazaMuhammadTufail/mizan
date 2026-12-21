@@ -38,20 +38,48 @@ func customerSubject(actor string) (string, bool) {
 // another customer's record and an unknown id get the same answer from the
 // same work.
 func (s *Service) ownCustomer(ctx context.Context, id db.Identity, cid uuid.UUID) error {
+	owned, err := s.ownsCustomer(ctx, id, cid)
+	if err != nil {
+		return err
+	}
+	if !owned {
+		return customerNotFound()
+	}
+	return nil
+}
+
+// ownsCustomer is ownCustomer's decision: false when a customer actor names
+// a customer that is not theirs (or has none yet), an error only when the
+// binding could not be read.
+func (s *Service) ownsCustomer(ctx context.Context, id db.Identity, cid uuid.UUID) (bool, error) {
 	sub, ok := customerSubject(id.Actor)
 	if !ok {
-		return nil
+		return true, nil
 	}
 	own, err := s.store.CustomerIDBySubject(ctx, id, sub)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
-		return customerNotFound()
+		return false, nil
 	case err != nil:
-		return s.storeError("customer by subject", err)
-	case own != cid:
-		return customerNotFound()
+		return false, s.storeError("customer by subject", err)
 	}
-	return nil
+	return own == cid, nil
+}
+
+// onboardingActor refuses a call from the onboarding service that does not
+// carry a customer actor (issue #169): onboarding only ever speaks for the
+// signed-in customer, so a user:, system: or other actor from it would skip
+// ownCustomer. Decided before anything is read. Staff and job services are
+// not affected.
+func onboardingActor(id db.Identity) error {
+	if id.Service != Onboarding {
+		return nil
+	}
+	if _, ok := customerSubject(id.Actor); ok {
+		return nil
+	}
+	return customerserr.New(codes.PermissionDenied, customersv1.ErrorReason_ERROR_REASON_RPC_NOT_ALLOWED,
+		"the onboarding service may only act for a customer actor")
 }
 
 // notCustomer refuses a customer actor an RPC that is for staff or jobs
@@ -73,6 +101,9 @@ func notCustomer(id db.Identity) error {
 func (s *Service) ResolveCustomerActor(ctx context.Context, _ *customersv1.ResolveCustomerActorRequest) (*customersv1.ResolveCustomerActorResponse, error) {
 	id, err := s.identity.Identity(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := onboardingActor(id); err != nil {
 		return nil, err
 	}
 	sub, ok := customerSubject(id.Actor)
