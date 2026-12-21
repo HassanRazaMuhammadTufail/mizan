@@ -7,7 +7,7 @@ import { date, enumLabel, money, ts, UUID_RE } from "../format.ts";
 import type { Ctx } from "../context.ts";
 import { lookupForm, run, section } from "./common.ts";
 
-function paymentRows(ctx: Ctx, ps: Payment[]) {
+export function paymentRows(ctx: Ctx, ps: Payment[]) {
   return ps.map((p) => [
     h("span", { class: "mono" }, p.id),
     enumLabel(PaymentKind, p.kind),
@@ -22,7 +22,7 @@ function paymentRows(ctx: Ctx, ps: Payment[]) {
   ]);
 }
 
-const PAYMENT_HEADERS = ["Payment", "Kind", "State", "Amount", "Debtor account", "Creditor account", "Reference", "Reject reason", "Created"];
+export const PAYMENT_HEADERS = ["Payment", "Kind", "State", "Amount", "Debtor account", "Creditor account", "Reference", "Reject reason", "Created"];
 
 export function paymentsView(ctx: Ctx, customerId?: string): HTMLElement {
   const one = h("div", { id: "payment-result" });

@@ -90,6 +90,8 @@ type Service struct {
 
 	changeTTL time.Duration
 	revealCap int
+
+	originatorMetrics *OriginatorMetrics
 }
 
 // Deps are what New needs.
@@ -122,6 +124,9 @@ type Deps struct {
 	Hasher        envelope.Hasher // computes their blind index
 	Identity      IdentityFromContext
 	Logger        *slog.Logger
+	// OriginatorMetrics counts GetPaymentOriginator outcomes. Default: a
+	// new, unpublished set (cmd/customers publishes it).
+	OriginatorMetrics *OriginatorMetrics
 }
 
 // New returns the customers service.
@@ -151,7 +156,10 @@ func New(d Deps) (*Service, error) {
 	if d.Logger == nil {
 		d.Logger = slog.Default()
 	}
-	return &Service{store: d.Store, kyc: d.Kyc, screen: d.Screening, changes: d.Changes, pii: d.Pii, revealCap: d.RevealDailyCap, changeTTL: d.ChangeTTL, lists: d.Lists, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
+	if d.OriginatorMetrics == nil {
+		d.OriginatorMetrics = NewOriginatorMetrics()
+	}
+	return &Service{originatorMetrics: d.OriginatorMetrics, store: d.Store, kyc: d.Kyc, screen: d.Screening, changes: d.Changes, pii: d.Pii, revealCap: d.RevealDailyCap, changeTTL: d.ChangeTTL, lists: d.Lists, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
 		sealer: d.Sealer, hasher: d.Hasher, identity: d.Identity,
 		log: d.Logger, now: time.Now, newID: uuid.NewV7}, nil
 }
