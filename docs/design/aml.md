@@ -1,0 +1,181 @@
+# AML service and alert store (P5.1)
+
+The AML service watches money move and raises alerts for staff to review.
+It reads settled payments from Kafka. The rules engine (`internal/aml/rules`,
+P5.2) turns them into alerts, the alerts are stored in the `aml` database,
+and analysts work through them over gRPC from the console. It never acts on
+an account and never talks to a customer (ADR-007).
+
+```
+payments.events.v1 ──► inbox consumer ──► aml.movements (pending)
+   (Kafka, 3 partitions)  (one tx per event)        │
+                                                      ▼
+                                rules engine: evaluate in (occurred_at, id) order
+                                up to the watermark; one tx per batch
+                                                      │
+                                                      ▼
+                                aml.alerts + aml.alert_history ◄── AmlService (console, staff)
+```
+
+| Piece | Where |
+|---|---|
+| Event contract | `proto/mizan/events/v1/payment_events.proto` (`PaymentSettled`) |
+| Staff API | `proto/mizan/aml/v1/aml.proto` (`AmlService`) |
+| Schema | `migrations/aml/00001_aml_schema.sql`; roles `deploy/postgres/init/06-aml-roles.sql` |
+| Store (sqlc) | `internal/aml/store` |
+| Consumer handler | `internal/aml/consumer` |
+| Engine loop | `internal/aml/engine` |
+| gRPC service | `internal/aml/service` |
+| Binary | `cmd/aml` |
+| End-to-end test | `internal/aml/e2e` |
+
+## Event contract
+
+Payments does not publish yet (P4.3), and no payment payload existed, so this
+task defines the one AML reads. It lives in `mizan.events.v1` next to the
+envelope. `PaymentSettled` is published once per payment, in the transaction
+that settles it, with event type `payment.settled`, aggregate `payment` and
+the payment id, producer `payments` and schema version 1.
+
+It carries ids and amounts only. Each side (`PaymentParty`) is either a Mizan
+account, given as `customer_id` and `account_id`, or an account at another
+bank, given as `external_ref`. That is an opaque, stable reference: payments
+computes a keyed hash of the IBAN, and the IBAN itself never appears. The
+rules only compare account identities (ring detection), so references are
+enough.
+
+The consumer stores one **movement** per side that names a customer:
+`<payment_id>:out` for the debtor and `<payment_id>:in` for the creditor. An
+internal transfer gives two, an inbound or outbound payment one. Other event
+types on the topic are applied as no-ops, so each stream's sequence keeps
+moving. An unusable `payment.settled` (bad payload, unknown schema version,
+missing ids, an amount that is not positive) is refused permanently, and the
+inbox dead-letters it.
+
+## Why a watermark, and not "run the rules in the handler"
+
+The rules need a stream in time order: per customer for most rules, and
+across customers for rings. Kafka orders records only within a partition.
+Payments are keyed by payment id, so one customer's payments land on all
+three partitions, and one consumer reads them interleaved, a batch from each
+partition in turn. If the rules ran inside the inbox handler, a large share
+of each customer's events would arrive "late" and be dropped by the engine.
+
+So the inbox handler only stores movements (state `pending`) and records the
+latest `occurred_at` it has stored per partition (`aml.partition_progress`),
+both in the inbox transaction, so they are applied once. The engine loop
+evaluates pending movements in `(occurred_at, id)` order, up to a watermark:
+
+- normally, the smallest per-partition latest time minus `ENGINE_SLACK`
+  (5 s), counting only partitions that had data in the last minute. A
+  partition that is behind holds evaluation back; an idle one does not.
+- nothing at all while a partition of the topic (`KAFKA_PARTITIONS`,
+  default 3) has not reported yet, for up to a minute after the engine first
+  saw progress. Without this the first batches run ahead of the partitions
+  the consumer has not reached, and their movements all arrive late. An
+  early end-to-end run did exactly that.
+- when nothing at all has arrived for `ENGINE_QUIET` (2 s), everything
+  pending.
+
+If a movement still sorts at or before the engine's cursor when it arrives,
+it is marked `late`. It is kept, counted and logged by id, but never
+evaluated. Evaluating it would make the engine's history differ from the
+order it is replayed in (below). With the watermark this should only happen
+when a producer's clock or commit order is off by more than the slack.
+
+## Engine state: rebuilt by replay, not stored
+
+The decision is to **rebuild the rules engine's memory on start by replaying
+the evaluated movements**, not to persist it. Memory here means the windows,
+the open alerts and the ring graph.
+
+- `aml.engine_cursor` (one row) holds how many movements were evaluated and
+  the last one, in `(occurred_at, id)` order. Ids compare byte-wise
+  (`COLLATE "C"`), the same as Go.
+- Each engine transaction locks that row first. If the engine's own count
+  differs from the row, it replays every `evaluated` movement in order into
+  a fresh engine before it evaluates anything. That happens when it has just
+  started, when another instance moved the cursor, or when its last
+  transaction rolled back after its memory had changed. The replay's own
+  alert updates are thrown away, because they are already stored.
+- The rules are deterministic, so the replay rebuilds the exact state behind
+  the stored alerts, alert ids included (an id is rule, lead customer and
+  first evidence event). The end-to-end test stops an engine part-way and
+  checks that its successor's alerts match a single direct run.
+- Evaluating a batch, marking its movements, moving the cursor and upserting
+  its alerts is one transaction. The row lock means two engines never
+  evaluate at once. Run one replica. A second is safe, but it replays
+  whenever the other has moved.
+
+The cost is replay time at start. That is linear in the movements kept: the
+engine itself does about 2.3 million events/s (PR #105), and reading the rows
+is the bound. Snapshots or a bounded replay horizon are later work. The
+dormant rule needs a customer's last activity from any time back, so a plain
+horizon would change results.
+
+## Alerts
+
+One row per pattern instance, keyed by the engine's alert id. The engine
+inserts it at version 1 and updates its evidence each time it extends it
+(version + 1). The upsert applies only a newer version, so applying an update
+twice changes nothing. The reason is the rule's own text: counts, amounts,
+durations and ids, never a name.
+
+```
+open --assign--> under_review --assign--> under_review
+open | under_review --close (reason code)--> closed_no_action
+open | under_review --escalate--> escalated      (to STR drafting, P5.6)
+closed_no_action --new evidence from the engine--> open   (reopened)
+```
+
+- The triggers keep engine fields (evidence, window, customers, reason,
+  version) and review fields (status, assignee, close reason) apart: neither
+  writer can change the other's fields (MA002). A late extension never undoes
+  a review, and a review never edits evidence. Escalated is final for staff;
+  the engine still adds evidence to it.
+- Closing needs a reason **code** (false positive, explained by profile,
+  duplicate, low risk). There is no free text, so nothing personal can be
+  typed into the alert store. A narrative belongs in the case file (P5.6).
+- `aml.alert_history` is written by a `SECURITY DEFINER` trigger on every
+  change, with the transaction's service and actor. The app role cannot
+  insert into it, and nobody can change or delete it (MA004). Alerts and
+  movements are never deleted: AML records are kept at least five years.
+- Staff actions (assign, close, escalate) and staff reads (list, get) are
+  written to the hash-chained audit log (`audit.SQL("aml")`) in the same
+  transaction.
+
+## Staff API
+
+`AmlService` has ListAlerts (filters: statuses, rule, customer, assignee;
+keyset paging, newest first), GetAlert (with history), AssignAlert (default
+assignee: the caller), CloseAlert (reason required) and EscalateAlert.
+
+- Policy: only `console` may call these RPCs. Every other service is refused
+  with `RPC_NOT_ALLOWED`, including `api`, so no customer-facing path reaches
+  an alert (tipping-off).
+- Within the console, the actor must be `user:<id>`. A customer or system
+  actor gets `STAFF_ONLY`.
+- Maker-checker is not required here; it comes with STR approval (P5.6).
+
+## Roles and data
+
+The roles follow the other services: owner, app, reader, auditor, migrate and
+app_login (`06-aml-roles.sql`). Every table holds ids, amounts, codes and rule
+numbers, so the reader sees all of them. The auditor also sees the inbox and
+the audit log. The end-to-end test generates a synthetic population, then
+searches every AML table and every log line for every customer, payee and
+counterparty name in it.
+
+## Not done here
+
+- Payments publishing `payment.settled` (P4.3). Until then the service has
+  nothing to read in the local stack.
+- Card events (phase 7) would map to the same movement shape (channel `card`).
+- Replaying late movements, engine snapshots, and running more than one
+  engine efficiently.
+- Thresholds come from `rules.DefaultConfig()`. Configuration per
+  environment comes with P5.2's remaining work.
+- Wiring: the Kafka ACL for `aml` already exists (`deploy/kafka/init.sh`).
+  Still to do: a compose service, the `06-aml-roles.sql` mount, goose
+  `migrate` targets for `migrations/aml`, and `internal/aml/store/sqlcgen`
+  in `make sqlc-check`.

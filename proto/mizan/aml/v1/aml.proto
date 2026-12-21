@@ -1,0 +1,212 @@
+// The AML service's gRPC contract, version 1 (docs/design/aml.md).
+//
+// Staff only: the operations console backend (`console`) calls it, over
+// mutual TLS, for a signed-in member of staff (`x-mizan-actor: user:<id>`).
+// No customer-facing service may call it, and a customer actor is refused:
+// a customer must never learn that an alert exists (tipping-off, ADR-007).
+//
+// Alerts carry ids, amounts and rule numbers only, never names.
+//
+// Errors are gRPC statuses with a google.rpc.ErrorInfo whose domain is
+// `aml.mizan` and whose reason is one of the ErrorReason values below
+// without the prefix.
+syntax = "proto3";
+
+package mizan.aml.v1;
+
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/aml/v1;amlv1";
+
+// AmlService is the analyst's view of the alert queue. Alerts are raised and
+// extended only by the rules engine; staff assign, close and escalate them.
+// Every change, and every read of one alert, is written to the audit log.
+service AmlService {
+  // ListAlerts lists alerts, newest first, one page at a time.
+  rpc ListAlerts(ListAlertsRequest) returns (ListAlertsResponse);
+
+  // GetAlert returns one alert with its history.
+  rpc GetAlert(GetAlertRequest) returns (GetAlertResponse);
+
+  // AssignAlert gives an OPEN or UNDER_REVIEW alert to an analyst and puts
+  // it UNDER_REVIEW.
+  rpc AssignAlert(AssignAlertRequest) returns (AssignAlertResponse);
+
+  // CloseAlert closes an OPEN or UNDER_REVIEW alert with no further action.
+  // A reason is required. New evidence for the same pattern reopens it.
+  rpc CloseAlert(CloseAlertRequest) returns (CloseAlertResponse);
+
+  // EscalateAlert sends an OPEN or UNDER_REVIEW alert to suspicious
+  // transaction report drafting (P5.6). Final for staff.
+  rpc EscalateAlert(EscalateAlertRequest) returns (EscalateAlertResponse);
+}
+
+// AlertStatus is where an alert is in review.
+enum AlertStatus {
+  ALERT_STATUS_UNSPECIFIED = 0;
+  // Raised (or reopened); nobody is on it.
+  ALERT_STATUS_OPEN = 1;
+  // Assigned to an analyst.
+  ALERT_STATUS_UNDER_REVIEW = 2;
+  // Reviewed; nothing to report. Reopened by new evidence for the pattern.
+  ALERT_STATUS_CLOSED_NO_ACTION = 3;
+  // Sent to STR drafting. New evidence is still added; the status stays.
+  ALERT_STATUS_ESCALATED = 4;
+}
+
+// CloseReason is why an alert was closed with no action. Codes only: a
+// narrative belongs in the case file (P5.6), not in the alert.
+enum CloseReason {
+  CLOSE_REASON_UNSPECIFIED = 0;
+  // The rule fired but the activity is not suspicious.
+  CLOSE_REASON_FALSE_POSITIVE = 1;
+  // The customer's profile or documents explain the activity.
+  CLOSE_REASON_EXPLAINED_BY_PROFILE = 2;
+  // Another alert or case already covers it.
+  CLOSE_REASON_DUPLICATE = 3;
+  // Below the bank's risk appetite after review.
+  CLOSE_REASON_LOW_RISK = 4;
+}
+
+// AlertEventKind is what happened to an alert.
+enum AlertEventKind {
+  ALERT_EVENT_KIND_UNSPECIFIED = 0;
+  ALERT_EVENT_KIND_RAISED = 1;
+  // The engine added evidence or widened the window.
+  ALERT_EVENT_KIND_EXTENDED = 2;
+  ALERT_EVENT_KIND_ASSIGNED = 3;
+  ALERT_EVENT_KIND_CLOSED = 4;
+  ALERT_EVENT_KIND_ESCALATED = 5;
+  // New evidence reopened a closed alert.
+  ALERT_EVENT_KIND_REOPENED = 6;
+}
+
+// ErrorReason is the `reason` in the google.rpc.ErrorInfo of every error the
+// AML service returns, with domain `aml.mizan`.
+enum ErrorReason {
+  ERROR_REASON_UNSPECIFIED = 0;
+  // INVALID_ARGUMENT. A field is missing, malformed or out of range. The
+  // ErrorInfo metadata names the field.
+  ERROR_REASON_INVALID_REQUEST = 1;
+  // UNAUTHENTICATED. The caller's service or actor is missing or malformed.
+  ERROR_REASON_IDENTITY_MISSING = 2;
+  // PERMISSION_DENIED. The calling service may not call this RPC.
+  ERROR_REASON_RPC_NOT_ALLOWED = 3;
+  // PERMISSION_DENIED. The actor is not a member of staff (`user:`).
+  ERROR_REASON_STAFF_ONLY = 4;
+  // NOT_FOUND. No such alert.
+  ERROR_REASON_ALERT_NOT_FOUND = 5;
+  // FAILED_PRECONDITION. The alert's status does not allow this change
+  // (for example closing an escalated alert). Metadata `status` is the
+  // alert's status.
+  ERROR_REASON_ALERT_STATUS = 6;
+  // INTERNAL. Not caused by the caller.
+  ERROR_REASON_INTERNAL = 7;
+}
+
+// Alert is one pattern instance: a rule, the customers involved and a time
+// window, with the events that triggered it.
+message Alert {
+  // Stable: the rule, the lead customer and the first evidence event.
+  string alert_id = 1;
+  // The rule, for example "structuring" or "rapid_in_out".
+  string rule = 2;
+  // The lead customer; for a ring, the smallest member id.
+  string customer_id = 3;
+  // Every customer involved, sorted; includes customer_id.
+  repeated string customer_ids = 4;
+  google.protobuf.Timestamp window_start = 5;
+  google.protobuf.Timestamp window_end = 6;
+  // The events that triggered the rule (AML event ids, "<payment>:in" or
+  // "<payment>:out"), in arrival order, capped by the engine.
+  repeated string evidence_event_ids = 7;
+  // More evidence existed than the cap kept.
+  bool evidence_truncated = 8;
+  // What the rule saw, in numbers: counts, amounts and durations.
+  string reason = 9;
+  // 1 when raised, +1 each time the engine extends it.
+  int32 version = 10;
+  AlertStatus status = 11;
+  // The analyst (`user:<id>`) it is assigned to; empty if none.
+  string assigned_to = 12;
+  // Set while CLOSED_NO_ACTION.
+  CloseReason close_reason = 13;
+  google.protobuf.Timestamp created_at = 14;
+  google.protobuf.Timestamp updated_at = 15;
+}
+
+// AlertEvent is one entry of an alert's history, written by the database.
+message AlertEvent {
+  AlertEventKind kind = 1;
+  AlertStatus from_status = 2;
+  AlertStatus to_status = 3;
+  // The alert's version after the change.
+  int32 version = 4;
+  string assigned_to = 5;
+  CloseReason close_reason = 6;
+  // Who made the change: the service and the actor (`user:<id>`, or the
+  // AML consumer's `system:` actor for engine changes).
+  string service = 7;
+  string actor = 8;
+  google.protobuf.Timestamp at = 9;
+}
+
+message ListAlertsRequest {
+  // Only alerts in these statuses; empty means all.
+  repeated AlertStatus statuses = 1;
+  // Only alerts of this rule; empty means all.
+  string rule = 2;
+  // Only alerts that involve this customer; empty means all.
+  string customer_id = 3;
+  // Only alerts assigned to this analyst (`user:<id>`); empty means all.
+  string assigned_to = 4;
+  // Page size. Defaults to 50, at most 200.
+  int32 page_size = 5;
+  // The next_page_token of the previous response, with the same filters.
+  string page_token = 6;
+}
+
+message ListAlertsResponse {
+  // Newest first (by when the alert was raised).
+  repeated Alert alerts = 1;
+  // Pass as page_token to get the next page. Empty on the last page.
+  string next_page_token = 2;
+}
+
+message GetAlertRequest {
+  string alert_id = 1;
+}
+
+message GetAlertResponse {
+  Alert alert = 1;
+  // Oldest first.
+  repeated AlertEvent history = 2;
+}
+
+message AssignAlertRequest {
+  string alert_id = 1;
+  // The analyst, `user:<id>`. Empty means the caller.
+  string assignee = 2;
+}
+
+message AssignAlertResponse {
+  Alert alert = 1;
+}
+
+message CloseAlertRequest {
+  string alert_id = 1;
+  // Required.
+  CloseReason reason = 2;
+}
+
+message CloseAlertResponse {
+  Alert alert = 1;
+}
+
+message EscalateAlertRequest {
+  string alert_id = 1;
+}
+
+message EscalateAlertResponse {
+  Alert alert = 1;
+}
