@@ -204,6 +204,44 @@ func (q *Queries) GetEmiratesIDEnvelope(ctx context.Context, id uuid.UUID) ([]by
 	return emirates_id_envelope, err
 }
 
+const getOriginatorAccountIBAN = `-- name: GetOriginatorAccountIBAN :one
+SELECT iban FROM customers.customer_accounts
+WHERE customer_id = $1 AND ledger_account_id = $2
+`
+
+type GetOriginatorAccountIBANParams struct {
+	CustomerID      uuid.UUID
+	LedgerAccountID uuid.UUID
+}
+
+// The IBAN of one of the customer's accounts; no row if the account is not
+// theirs.
+func (q *Queries) GetOriginatorAccountIBAN(ctx context.Context, arg GetOriginatorAccountIBANParams) (string, error) {
+	row := q.db.QueryRow(ctx, getOriginatorAccountIBAN, arg.CustomerID, arg.LedgerAccountID)
+	var iban string
+	err := row.Scan(&iban)
+	return iban, err
+}
+
+const getOriginatorCustomer = `-- name: GetOriginatorCustomer :one
+SELECT status, screening_status, full_name FROM customers.customers WHERE id = $1
+`
+
+type GetOriginatorCustomerRow struct {
+	Status          CustomersCustomerStatus
+	ScreeningStatus CustomersScreeningStatus
+	FullName        string
+}
+
+// What GetPaymentOriginator needs of the customer: whether they may
+// originate a payment, and their name.
+func (q *Queries) GetOriginatorCustomer(ctx context.Context, id uuid.UUID) (GetOriginatorCustomerRow, error) {
+	row := q.db.QueryRow(ctx, getOriginatorCustomer, id)
+	var i GetOriginatorCustomerRow
+	err := row.Scan(&i.Status, &i.ScreeningStatus, &i.FullName)
+	return i, err
+}
+
 const indexVersionsInUse = `-- name: IndexVersionsInUse :many
 SELECT DISTINCT emirates_id_index_version FROM customers.customers
 ORDER BY emirates_id_index_version

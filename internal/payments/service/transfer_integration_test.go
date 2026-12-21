@@ -92,6 +92,8 @@ type env struct {
 	// crashAt names the saga point the next payment stops at, as if the
 	// process died there; "" for none. It fires once.
 	crashAt atomic.Pointer[string]
+	// originators wraps the customers client in outbound tests.
+	originators *originatorSwitch
 	// Outbound only (newOutboundEnv).
 	store *store.Store
 	rail  *railEnv

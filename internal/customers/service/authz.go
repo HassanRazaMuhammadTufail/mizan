@@ -43,7 +43,8 @@ const (
 
 // CustomersPolicy is which service may call which RPC (ADR-007, "Who may do
 // what"). Personal data in full goes only to the console, and every such
-// read is audited; payments and AML see KYC state and limits, never PII.
+// read is audited; payments and AML see KYC state and limits, and payments
+// gets one payment's originator (name, IBAN), audited per call.
 //
 //	RPC                 onboarding console payments aml prove
 //	CreateCustomer           x         -       -      -    x
@@ -60,6 +61,7 @@ const (
 //	RejectCustomerChange     -         x       -      -    -
 //	ListCustomerChanges      -         x       -      -    -
 //	ResolveCustomerActor     x         -       x      -    x
+//	GetPaymentOriginator     -         -       x      -    -
 //	grpc.health.v1.Health/*  any client with a verified certificate
 //	gRPC reflection          the same (only with GRPC_REFLECTION=true)
 //
@@ -93,6 +95,11 @@ func CustomersPolicy() Policy {
 		// for the services that act for a signed-in customer. The handler
 		// refuses any actor but customer:, and resolves only the caller's own.
 		customersv1.CustomerService_ResolveCustomerActor_FullMethodName: {Onboarding, Payments, Prove},
+
+		// The originator of an outbound payment, in full (issue #128): the
+		// name and IBAN a pacs.008 must carry. Payments alone, audited per
+		// call; not even prove, which drives payments instead.
+		customersv1.CustomerService_GetPaymentOriginator_FullMethodName: {Payments},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

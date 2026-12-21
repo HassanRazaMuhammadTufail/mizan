@@ -51,8 +51,9 @@ cannot insert another status or screening result (no column grant).
 Plaintext PII is protected by: the database's own access control (no
 service but customers connects to this database); column grants (the
 `reader` and `auditor` roles cannot select any PII column, the IBAN, or the
-envelope and index); masked API responses; and an audited, purpose-stated
-RPC for the full record. Disk encryption is the platform's job and is not
+envelope and index); masked API responses; an audited, purpose-stated
+RPC for the full record; and an audited, payments-only RPC for the name and
+IBAN a payment message must carry (GetPaymentOriginator, below). Disk encryption is the platform's job and is not
 claimed here.
 
 The blind index is unique per `(key version, MAC)`: one number gives one MAC
@@ -128,6 +129,7 @@ intent, idempotency key on writes, identity from the certificate and
 | ApproveCustomerChange, RejectCustomerChange | yes (P2.7) | console, a person only |
 | ListCustomerChanges | yes (P2.7) | console |
 | ResolveCustomerActor (the caller's own customer actor to its customer id) | yes (#123) | payments, onboarding, prove |
+| GetPaymentOriginator (one payment's originator: name, full IBAN, customer reference; audited) | yes (#128) | payments |
 
 Every RPC is built. The three screening RPCs are the console's alone, not even `prove`'s: they are staff decisions, and a decision needs a person (`x-mizan-actor: user:<id>`), which a job's `system:` actor is refused. The policy table is in
 `internal/customers/service/authz.go`; a test fails if an RPC has no row.
@@ -744,6 +746,40 @@ backups once those age out. Change request rows keep the new contact values
 they asked for until that purge (their columns are immutable by trigger), which
 is the main gap in anonymising at closure.
 
+### Payment originator (issue #128)
+
+An outbound credit transfer must name its originator (FATF Recommendation
+16; the UAE wire transfer rule): name, account number, and one of address,
+national identity number, customer identification number, or date and place
+of birth. `GetPaymentOriginator(customer_id, ledger_account_id, payment_id)`
+gives payments exactly that for one payment, and nothing else:
+
+- **Returns** `full_name` (as on the Emirates ID), `iban` (the named account's,
+  electronic form) and `customer_reference`: the customer id without hyphens,
+  sent as the **customer identification number** (`Dbtr/Id/PrvtId/Othr`,
+  scheme `CUST`, issuer Mizan's BIC). No address is held; the Emirates ID and
+  the date of birth are not returned, so nothing is decrypted: the name and
+  IBAN are plaintext columns (decision 1), read by the app role.
+- **Caller policy** `{payments}` only (not console, aml, onboarding or even
+  prove). A customer actor is scoped to their own customer as everywhere
+  (`CUSTOMER_NOT_FOUND`, decided before anything is read); payments' job actor
+  (`system:payments-recovery`) is not scoped.
+- **Refusals**: no such customer `CUSTOMER_NOT_FOUND`; the account is not this
+  customer's `ACCOUNT_NOT_FOUND`; the customer may not send now
+  `ORIGINATOR_NOT_ALLOWED` (FAILED_PRECONDITION) with metadata `cause`:
+  `customer_closed`, `customer_frozen` (suspended with a confirmed sanctions
+  match), `customer_suspended`, `customer_pending`, or `kyc_not_verified` (the
+  latest KYC record is not verified, or has lapsed before the expiry job ran).
+- **Audit**: one transaction reads the customer, the account and the latest
+  KYC record and writes `pii.payment_originator` (subject the customer id;
+  details `purpose: payment_originator`, `payment_id`, `ledger_account_id`,
+  `outcome`: `disclosed` or the refusal cause). Refusals are audited too; the
+  only calls without a row are those refused before the read (validation,
+  policy, a customer actor naming someone else). The data is never in the row
+  or a log line (the handler logs ids and the cause);
+  `TestNoPersonalDataInLogs` runs the RPC on its success and refusal paths.
+- **Payments stores nothing of it** (payments.md, "The originator").
+
 ### Added decisions for review
 
 41. **The customer actor's subject is bound at creation** (`identity_subject`),
@@ -794,3 +830,16 @@ is the main gap in anonymising at closure.
     they know it (payments.md decision 48). Allowed to payments, onboarding
     and prove; not to console or aml, which never act as a customer. The
     request carries no subject, so it cannot be used to look up anyone else.
+52. **Payments gets the originator's name and full IBAN** (issue #128), an
+    exception to "full PII only to the console" that the wire transfer rule
+    requires. It is bounded: payments only, one customer and account per call,
+    tied to a payment id, audited per call with the outcome, and refused for
+    a customer who may not pay. No cap like the reveal cap: the volume is the
+    payment volume, and a cap would stop payments.
+53. **The customer identification number is the customer id** (hyphens
+    removed to fit Max35Text). It is stable, already Mizan's internal key,
+    and identifies the customer to Mizan when the beneficiary bank asks; a
+    separate customer number would be a schema change with no gain yet.
+54. **Every originator read takes the audit chain lock,** as every audited
+    write does, so originator reads serialise with the rest of the audit log.
+    Fine at this scale; a per-payment audit stream would lift it later.

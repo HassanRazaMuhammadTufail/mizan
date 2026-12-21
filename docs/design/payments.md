@@ -405,11 +405,11 @@ with the payment in `Begin`.
 |---|---|---|---|
 | `created`, no approval | key claimed, payment row committed | KYC, status, account, payee clear, limits → approval (request, retry, recovery) | refusal → `rejected` + key `failed` |
 | `created`, approved | approval committed (00003: no hold without it) | `CreateHold` (no `expires_at`), then record `held` | funds/frozen → `rejected` + key `failed`; ok → `held` |
-| `held` | hold in the ledger, maybe at the rail (crash after send) | submit pacs.008 | 202 → `sent`; no answer/5xx/408/429/409 → `unknown`; other 4xx or unbuildable → `VoidHold` → `voided` (`rail_refused` / `message_invalid`) |
+| `held` | hold in the ledger, maybe at the rail (crash after send) | customers `GetPaymentOriginator`, then submit pacs.008 | customers silent → stays `held`, nothing sent (`UNAVAILABLE`); originator refused → `VoidHold` → `voided` (`originator_<cause>`), nothing sent; 202 → `sent`; no answer/5xx/408/429/409 → `unknown`; other 4xx or unbuildable → `VoidHold` → `voided` (`rail_refused` / `message_invalid`) |
 | `held`/`sent`/`unknown` + ACSC recorded | rail settled | `SettleHold` into the settlement account → `settled` (callback, retry, recovery) | `settled` |
 | `held`/`sent`/`unknown` + RJCT recorded | rail rejected | `VoidHold` → `voided` (`rail_rejected`) | `voided` |
 | `sent` | rail acknowledged | wait for pacs.002; after the lease with no final status → `unknown` (recovery) | |
-| `unknown` | outcome not known; **hold kept** | resubmit the same pacs.008 each recovery pass | 202 → `sent` (rail re-delivers or produces the pacs.002); no answer → stays; 4xx → stays, incident |
+| `unknown` | outcome not known; **hold kept** | ask the originator again, resubmit the same pacs.008 each recovery pass | 202 → `sent` (rail re-delivers or produces the pacs.002); no answer or customers silent → stays; 4xx or originator refused → stays, incident |
 | `settled`, `voided`, `rejected` | final for the saga (`settled → returned` is P3.6) | none | |
 
 The key is completed (OK, payment as it stands) as soon as the payment is
@@ -469,6 +469,8 @@ inquiry the rail offers (resubmission).
 | ledger hold made, not recorded (test point `after_hold`) | hold in ledger, `created` | `CreateHold` replays the same hold, then `held`, send | 1 | 1 |
 | ledger refuses the hold (funds, frozen) | `rejected`, key `failed` | stored error | 0 | 0 |
 | `held` recorded, not sent (`before_send`) | `held`, key in progress | recovery or retry sends once | 1 | 1 |
+| customers does not answer `GetPaymentOriginator` | `held`, key in progress, nothing sent | retry or recovery asks again, then sends | 1 | 0, then 1 |
+| customers refuses the originator (account not theirs, frozen, suspended, closed, KYC lapsed) | `voided` (`originator_<cause>`), hold released, key completed | answer replayed | 1 (voided) | 0 |
 | sent, answer not recorded (`after_send`) | `held`; rail has the UETR | resubmits the same UETR: rail answers 202 without processing again; its pacs.002 settles | 1 | 1 (one record, position debited once) |
 | submission timed out / 5xx | `unknown`, hold kept | poll resubmits until the rail answers | 1 | ≤1 |
 | rail refused the message (4xx, not 409) from `held` | `voided` | answer replayed | 1 (voided) | 0 |
@@ -497,7 +499,14 @@ nothing at the rail); limits (single, and outbound counted in the daily
 total); payee unscreened / potential match / another customer's; authz,
 including the callback refusing a non-rail certificate; and the logs
 searched for payee and customer IBANs, names and the reference. The store
-test checks the 00003 rule.
+test checks the 00003 rule. Issue #128 added: the pacs.008 the rail holds
+names the customer (name, IBAN, `CUST` reference issued by Mizan's BIC), not
+the bank, with one audited originator read and nothing of it in
+`payments.payments`; customers down at the send (held, nothing at the rail,
+recovery sends once); and the originator refused after the hold (customer
+suspended: `voided`, `originator_customer_suspended`, hold voided, nothing at
+the rail, the refusal audited). The no-PII log check now includes every
+customer's name.
 
 ### Configuration (cmd/payments)
 
@@ -506,23 +515,62 @@ existing deployments start unchanged (compose is not touched here).
 `RAIL_URL`, `RAIL_SERVER_NAME` (simulators), `RAIL_BIC`,
 `RAIL_SETTLEMENT_ACCOUNT_ID` (the ledger id of `settlement:aani:AED`; the
 ledger seeds it with a random id, so it is configuration),
-`RAIL_ORIGINATOR_NAME` (Mizan Bank), `RAIL_ORIGINATOR_IBAN`,
 `RAIL_SUBMIT_TIMEOUT` (5s, below `CALL_TIMEOUT`), `RAIL_CALLBACK_ADDR`
 (:8443, mutual TLS), `RAIL_PEER_NAME` (simulators). The rail is always mutual
-TLS, also under `GRPC_INSECURE_FOR_TESTS`.
+TLS, also under `GRPC_INSECURE_FOR_TESTS`. `RAIL_ORIGINATOR_NAME` and
+`RAIL_ORIGINATOR_IBAN` are gone (issue #128): the debtor is the customer.
 
-### Needed from customers (additive, not made here)
+### The originator (issue #128, FATF Recommendation 16)
 
-A payments-only originator lookup, so the pacs.008 can name the customer
-(decision 23):
+A cross-border or domestic wire must carry the originator's name, account
+number, and one of: address, national identity number, customer
+identification number, or date and place of birth (FATF R.16 and its
+interpretive note; the UAE wire transfer rule in Cabinet Decision 10 of 2019
+follows it). Until #128 the pacs.008 named the bank (`RAIL_ORIGINATOR_*`),
+because payments holds no customer PII (ADR-007).
 
-```proto
-rpc GetPaymentOriginator(GetPaymentOriginatorRequest) returns (GetPaymentOriginatorResponse);
-message GetPaymentOriginatorRequest { string customer_id = 1; string ledger_account_id = 2; }
-message GetPaymentOriginatorResponse { string full_name = 1; string iban = 2; }
-```
+**What is sent.** `Dbtr/Nm` the customer's full name as on the Emirates ID;
+`DbtrAcct/Id/IBAN` the debit account's IBAN; `Dbtr/Id/PrvtId/Othr` the
+**customer identification number**: `Id` the customer id without hyphens (32
+characters, Max35Text), `SchmeNm/Cd` `CUST`, `Issr` Mizan's BIC. The bank stays
+the instructing party as `DbtrAgt/FinInstnId/BICFI`. Not sent: an address
+(customers holds none), the Emirates ID (national identity number: the
+customer reference meets the rule without putting the most sensitive
+identifier on the wire) and date of birth (no place of birth is held).
 
-policy `{payments}`, audited as a PII read.
+**Where it comes from.** customers `GetPaymentOriginator(customer_id,
+ledger_account_id, payment_id)`, policy `{payments}` only, with the
+request's actor (`customer:<sub>`, scoped to their own customer) or
+recovery's `system:payments-recovery`. customers checks the account is the
+customer's (`ACCOUNT_NOT_FOUND`), the customer is active with a verified,
+unlapsed KYC record (`ORIGINATOR_NOT_ALLOWED`, `cause`
+`kyc_not_verified`/`customer_pending`/`customer_suspended`/`customer_frozen`/`customer_closed`),
+and writes a `pii.payment_originator` audit row (purpose, payment, account,
+outcome; never the data) for every call, refusals included.
+
+**When.** Immediately before each pacs.008 is built: the first send from
+`held`, and each resubmission of an `unknown` payment. Not before the hold:
+the decision's `GetKycStatus` already refuses a customer who may not pay, and
+asking only when a message is about to leave keeps disclosures to payments
+that really go out (a refusal at the hold or limits discloses nothing).
+
+| At | customers answers | Payment |
+|---|---|---|
+| send (`held`) | originator | pacs.008 built and sent as before |
+| send | `UNAVAILABLE`, timeout, other transient | stays `held`, nothing sent, `DEPENDENCY_UNAVAILABLE`; retry or recovery asks again |
+| send | `CUSTOMER_NOT_FOUND`, `ACCOUNT_NOT_FOUND`, `ORIGINATOR_NOT_ALLOWED` | hold voided, `held → voided`, reason `originator_<cause>` (e.g. `originator_customer_frozen`, `originator_account_not_found`); key completed with the voided payment |
+| send | anything else (INTERNAL, PERMISSION_DENIED) | stays `held`, `INTERNAL`, left to retry |
+| resubmission (`unknown`) | not answering | stays `unknown`, nothing resubmitted |
+| resubmission | refused | stays `unknown` (the first submission may be at the rail; only RJCT voids), logged as incident `resubmission_originator_refused` |
+
+**Stored nowhere in payments.** The originator lives in memory for one
+build; payments has no message archive (no pacs.008 body is stored in its
+database, encrypted or not), and logs carry ids and reason codes only (the
+outbound no-PII test now searches for every customer's name and IBAN). The
+rail simulator keeps what it receives in memory, as a real rail would; that
+is outside Mizan. Every resubmission rebuilds the same message: the name is
+not changeable through any RPC and the IBAN belongs to the account, and the
+rail's duplicate fingerprint uses IBANs, not names, anyway.
 
 ## Inbound payments and returns (P3.6)
 
@@ -777,6 +825,7 @@ as small as the rail allows.
 | Counterparty IBAN and name | `payments.counterparty_iban`, `counterparty_name` (outbound: copied from the payee; inbound: from the pacs.008) | app only |
 | Remittance text | `payments.remittance_info`: payer-written, attacker-controlled | app only |
 | Masked copies | `*_iban_masked` (`AE07****3456`, the ledger's `counterparty_ref` format), `*_name_masked` (`M*** A*** H***`), generated by the database so they cannot drift | app, reader, auditor |
+| Our customer as originator: name, full IBAN, customer reference | **not stored**: asked of customers (`GetPaymentOriginator`, audited there) for each pacs.008 build and dropped after it (issue #128) | nobody |
 
 - Column grants: the reader and auditor roles cannot select the full IBAN,
   name, remittance text, stored API responses or request hashes.
@@ -901,7 +950,7 @@ and auditor SELECT (no personal data in it).
     with one. Only the saga resolves the hold: ACSC settles, RJCT (or an
     outright refusal from `held`) voids. Reconciliation (P3.9) is the backstop
     for a hold whose payment never resolves.
-23. **The pacs.008 debtor is the bank, not the customer, for now.** Payments
+23. **(Superseded by decision 51.)** **The pacs.008 debtor is the bank, not the customer, for now.** Payments
     cannot read the customer's name or full IBAN (ADR-007: masked only), so
     `Dbtr`/`DbtrAcct` are `RAIL_ORIGINATOR_NAME` and `RAIL_ORIGINATOR_IBAN`.
     This falls short of the wire transfer rule's originator information
@@ -1020,3 +1069,25 @@ and auditor SELECT (no personal data in it).
 50. **No cache of the resolution.** The binding never changes once made, so
     a cache would be safe, but a lookup per request is cheap and keeps
     customers the single source; revisit if it shows in latency.
+
+### Added decisions for review (issue #128)
+
+51. **The pacs.008 debtor is the customer** (decision 23 settled): name,
+    IBAN and the customer identification number (`CUST`, issued by Mizan's
+    BIC), fetched from customers for each build and never stored. The
+    customer reference rather than the Emirates ID or date of birth, as the
+    least sensitive identifier R.16 accepts; an address would need customers
+    to collect one first.
+52. **Asked after the hold, before every send and resubmission,** not at
+    decision time: one disclosure per message that actually leaves. The cost
+    is a payment that holds funds and then voids if the customer is frozen in
+    between (rare: the decision checked status moments earlier).
+53. **Customers unavailable leaves the payment `held`, not voided:** nothing
+    went out and the hold is kept for a retry or recovery, the same as the
+    ledger being down. A refusal is final: `voided` with `originator_<cause>`.
+54. **A refused originator on resubmission is an incident, not a void:** the
+    first submission may already be at the rail, and only RJCT may release
+    an `unknown` hold (schema rule). A person must look (a frozen customer
+    with a payment possibly in flight).
+55. **`RAIL_ORIGINATOR_NAME`/`RAIL_ORIGINATOR_IBAN` are removed** rather than
+    kept as a fallback, so no deployment can quietly send the bank as debtor.

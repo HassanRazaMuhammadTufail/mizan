@@ -15,12 +15,14 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/railclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
@@ -123,14 +125,12 @@ func newOutboundEnv(t *testing.T) *env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	orig, err := iban.New("AE", iban.MizanBankCode, "0000000000000001")
-	if err != nil {
-		t.Fatal(err)
-	}
 	e := newEnv(t, func(e *env, d *Deps) {
+		e.originators = &originatorSwitch{Customers: d.Customers}
+		d.Customers = e.originators
 		d.Rail = toggleRail{Rail: rc, down: &e.returnsDown}
 		d.RailConfig = RailConfig{BIC: mizanBIC, SettlementAccountID: uuid.MustParse(e.settlement),
-			OriginatorName: "Mizan Bank", OriginatorIBAN: orig.Electronic(), SuspenseAccountID: e.openSuspense(t)}
+			SuspenseAccountID: e.openSuspense(t)}
 		d.Accounts = flakyResolver{AccountResolver: customersDBResolver{db: e.cdb.Super}, down: &e.lookupDown}
 		d.Sanctions = testSanctions(t)
 	})
@@ -138,6 +138,45 @@ func newOutboundEnv(t *testing.T) *env {
 	r.handler.Store(&h)
 	e.rail = r
 	return e
+}
+
+// originatorSwitch counts GetPaymentOriginator calls and can make them fail
+// as if the customers service were down.
+type originatorSwitch struct {
+	Customers
+	down  atomic.Bool
+	calls atomic.Int64
+}
+
+func (c *originatorSwitch) PaymentOriginator(ctx context.Context, actor string, cid, acct, pid uuid.UUID) (customersclient.Originator, error) {
+	c.calls.Add(1)
+	if c.down.Load() {
+		return customersclient.Originator{}, status.Error(codes.Unavailable, "customers is down")
+	}
+	return c.Customers.PaymentOriginator(ctx, actor, cid, acct, pid)
+}
+
+// railTransfer is the pacs.008 content the rail holds for a UETR.
+func (e *env) railTransfer(t *testing.T, uetr string) iso20022.CreditTransfer {
+	t.Helper()
+	x, ok := e.rail.rail.Transfer(uetr)
+	if !ok {
+		t.Fatalf("the rail has no transfer %s", uetr)
+	}
+	return x.Transfer
+}
+
+// originatorAudits counts the customers audit rows of originator reads for
+// a payment with an outcome.
+func (e *env) originatorAudits(t *testing.T, pid, outcome string) int {
+	t.Helper()
+	var n int
+	if err := e.cdb.Super.QueryRow(context.Background(), `SELECT count(*) FROM customers.audit_log
+		WHERE action = 'pii.payment_originator' AND details->>'payment_id' = $1 AND details->>'outcome' = $2
+		AND details->>'purpose' = 'payment_originator'`, pid, outcome).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	return n
 }
 
 // payee saves a payee for the customer, the way P3.7 will (AddPayee, then
@@ -316,6 +355,29 @@ func TestOutboundPayments(t *testing.T) {
 		}
 		if n, st := e.railRecord(t, p.GetUetr()); n != 1 || st != rail.StateSettled || e.mizanPosition() != pos-250_00 {
 			t.Fatalf("rail %d %s position %d", n, st, e.mizanPosition()-pos)
+		}
+		// The debtor is the customer, not the bank (issue #128, FATF R.16):
+		// their name, their account's IBAN and their customer reference;
+		// Mizan is the debtor agent only.
+		var name, ib string
+		if err := e.cdb.Super.QueryRow(ctx, `SELECT c.full_name, a.iban FROM customers.customers c
+			JOIN customers.customer_accounts a ON a.customer_id = c.id WHERE a.ledger_account_id = $1`, acct).Scan(&name, &ib); err != nil {
+			t.Fatal(err)
+		}
+		d := e.railTransfer(t, p.GetUetr()).Debtor
+		want := iso20022.Party{Name: name, IBAN: ib, AgentBIC: mizanBIC,
+			ID: iso20022.PersonID{ID: strings.ReplaceAll(cid.String(), "-", ""), Scheme: "CUST", Issuer: mizanBIC}}
+		if d != want || strings.Contains(d.Name, "Mizan") {
+			t.Fatalf("pacs.008 debtor = %+v, want %+v", d, want)
+		}
+		if e.originatorAudits(t, p.GetId(), "disclosed") != 1 {
+			t.Fatal("want one audited originator read")
+		}
+		// Payments keeps none of it.
+		var kept int
+		if err := e.pdb.Super.QueryRow(ctx, `SELECT count(*) FROM payments.payments p
+			WHERE strpos(row_to_json(p)::text, $1) > 0 OR strpos(row_to_json(p)::text, $2) > 0`, name, ib).Scan(&kept); err != nil || kept != 0 {
+			t.Fatalf("payments stores the originator: %d %v", kept, err)
 		}
 		// The hold has no expiry (decision 4).
 		var expires *time.Time
@@ -702,6 +764,64 @@ func TestOutboundPayments(t *testing.T) {
 		}
 	})
 
+	t.Run("customers down at the send: nothing sent, the hold kept, recovery sends", func(t *testing.T) {
+		cid, acct, payee := payer(t, 500_00)
+		e.originators.down.Store(true)
+		_, err := e.client.CreateOutboundPayment(asCustomer(cid), outReq("out-orig-down", cid, acct, payee, 100_00))
+		e.originators.down.Store(false)
+		wantReason(t, err, codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
+		var pid, uetr string
+		if err := e.pdb.Super.QueryRow(ctx, `SELECT p.id::text, p.uetr FROM payments.payments p
+			JOIN payments.idempotency_keys k ON k.payment_id = p.id WHERE k.key = 'out-orig-down'`).Scan(&pid, &uetr); err != nil {
+			t.Fatal(err)
+		}
+		if g := e.get(t, pid); g.GetState() != paymentsv1.PaymentState_PAYMENT_STATE_HELD {
+			t.Fatalf("%s", g.GetState())
+		}
+		if n, _ := e.railRecord(t, uetr); n != 0 {
+			t.Fatal("sent without an originator")
+		}
+		if _, pending := e.balances(t, acct); pending != 100_00 {
+			t.Fatalf("hold %d", pending)
+		}
+		e.recoverNow(t)
+		e.waitState(t, pid, paymentsv1.PaymentState_PAYMENT_STATE_SETTLED)
+		if n, _ := e.railRecord(t, uetr); n != 1 || e.ledgerTxns(t, pid, "hold") != 1 {
+			t.Fatalf("rail records %d", n)
+		}
+	})
+
+	t.Run("originator refused at the send (customer suspended after the hold): voided, nothing sent", func(t *testing.T) {
+		cid, acct, payee := payer(t, 500_00)
+		point := "before_send"
+		e.crashAt.Store(&point)
+		_, err := e.client.CreateOutboundPayment(asCustomer(cid), outReq("out-orig-refused", cid, acct, payee, 100_00))
+		wantReason(t, err, codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
+		var pid, uetr string
+		if err := e.pdb.Super.QueryRow(ctx, `SELECT p.id::text, p.uetr FROM payments.payments p
+			JOIN payments.idempotency_keys k ON k.payment_id = p.id WHERE k.key = 'out-orig-refused'`).Scan(&pid, &uetr); err != nil {
+			t.Fatal(err)
+		}
+		e.suspend(t, cid)
+		e.recoverNow(t)
+		g := e.waitState(t, pid, paymentsv1.PaymentState_PAYMENT_STATE_VOIDED)
+		if g.GetRejectReason() != "originator_customer_suspended" {
+			t.Fatalf("reason %q", g.GetRejectReason())
+		}
+		if n, _ := e.railRecord(t, uetr); n != 0 {
+			t.Fatal("sent for a refused originator")
+		}
+		if posted, pending := e.balances(t, acct); posted != 500_00 || pending != 0 || e.ledgerTxns(t, pid, "void") != 1 {
+			t.Fatalf("posted %d pending %d", posted, pending)
+		}
+		if e.originatorAudits(t, pid, "customer_suspended") != 1 {
+			t.Fatal("the refusal is not audited")
+		}
+		if st, _ := e.keyState(t, "out-orig-refused"); st != "completed" {
+			t.Fatalf("key %s", st)
+		}
+	})
+
 	t.Run("insufficient funds at the hold: rejected, nothing sent", func(t *testing.T) {
 		cid, acct, payee := payer(t, 10_00)
 		_, err := e.client.CreateOutboundPayment(asCustomer(cid), outReq("out-funds", cid, acct, payee, 20_00))
@@ -826,7 +946,17 @@ func TestOutboundPayments(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, secret := range append(append(ibans, cibans...), payeeName, "Payeename", outRef, "Invoice 4471", "Mariam", "Testcustomer") {
+		nrows, err := e.cdb.Super.Query(ctx, `SELECT full_name FROM customers.customers`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names, err := pgx.CollectRows(nrows, pgx.RowTo[string])
+		if err != nil || len(names) == 0 {
+			t.Fatalf("names %v %v", names, err)
+		}
+		// The originators' names and IBANs (sent in every pacs.008) too.
+		secrets := append(append(append(ibans, cibans...), names...), payeeName, "Payeename", outRef, "Invoice 4471", "Mariam", "Testcustomer")
+		for _, secret := range secrets {
 			if strings.Contains(logs, secret) {
 				t.Fatalf("logs contain %q", secret)
 			}

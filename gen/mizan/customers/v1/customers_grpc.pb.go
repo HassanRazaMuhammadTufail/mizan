@@ -51,6 +51,7 @@ const (
 	CustomerService_RejectCustomerChange_FullMethodName      = "/mizan.customers.v1.CustomerService/RejectCustomerChange"
 	CustomerService_ListCustomerChanges_FullMethodName       = "/mizan.customers.v1.CustomerService/ListCustomerChanges"
 	CustomerService_ResolveCustomerActor_FullMethodName      = "/mizan.customers.v1.CustomerService/ResolveCustomerActor"
+	CustomerService_GetPaymentOriginator_FullMethodName      = "/mizan.customers.v1.CustomerService/GetPaymentOriginator"
 )
 
 // CustomerServiceClient is the client API for CustomerService service.
@@ -142,6 +143,22 @@ type CustomerServiceClient interface {
 	// CUSTOMER_NOT_FOUND if the subject is bound to no customer (not yet
 	// onboarded); INVALID_REQUEST for a staff or job actor, which has none.
 	ResolveCustomerActor(ctx context.Context, in *ResolveCustomerActorRequest, opts ...grpc.CallOption) (*ResolveCustomerActorResponse, error)
+	// GetPaymentOriginator returns the originator information an outbound
+	// credit transfer must carry (FATF Recommendation 16, the UAE wire
+	// transfer rule): the customer's full name, the full IBAN of the debtor
+	// account and the customer identification number. Payments only, for one
+	// payment it is about to send; payments never stores the answer. Every
+	// call that names an existing customer writes an audit row (ids and an
+	// outcome code only, purpose "payment_originator") in the same
+	// transaction as the read, refusals included.
+	//
+	// CUSTOMER_NOT_FOUND: no such customer (or, for a customer actor, not
+	// theirs). ACCOUNT_NOT_FOUND: the account is not this customer's.
+	// ORIGINATOR_NOT_ALLOWED: the customer may not originate a payment now;
+	// the ErrorInfo metadata `cause` says why: `kyc_not_verified`,
+	// `customer_pending`, `customer_suspended`, `customer_frozen` (a confirmed
+	// sanctions match) or `customer_closed`.
+	GetPaymentOriginator(ctx context.Context, in *GetPaymentOriginatorRequest, opts ...grpc.CallOption) (*GetPaymentOriginatorResponse, error)
 }
 
 type customerServiceClient struct {
@@ -292,6 +309,16 @@ func (c *customerServiceClient) ResolveCustomerActor(ctx context.Context, in *Re
 	return out, nil
 }
 
+func (c *customerServiceClient) GetPaymentOriginator(ctx context.Context, in *GetPaymentOriginatorRequest, opts ...grpc.CallOption) (*GetPaymentOriginatorResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPaymentOriginatorResponse)
+	err := c.cc.Invoke(ctx, CustomerService_GetPaymentOriginator_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CustomerServiceServer is the server API for CustomerService service.
 // All implementations must embed UnimplementedCustomerServiceServer
 // for forward compatibility.
@@ -381,6 +408,22 @@ type CustomerServiceServer interface {
 	// CUSTOMER_NOT_FOUND if the subject is bound to no customer (not yet
 	// onboarded); INVALID_REQUEST for a staff or job actor, which has none.
 	ResolveCustomerActor(context.Context, *ResolveCustomerActorRequest) (*ResolveCustomerActorResponse, error)
+	// GetPaymentOriginator returns the originator information an outbound
+	// credit transfer must carry (FATF Recommendation 16, the UAE wire
+	// transfer rule): the customer's full name, the full IBAN of the debtor
+	// account and the customer identification number. Payments only, for one
+	// payment it is about to send; payments never stores the answer. Every
+	// call that names an existing customer writes an audit row (ids and an
+	// outcome code only, purpose "payment_originator") in the same
+	// transaction as the read, refusals included.
+	//
+	// CUSTOMER_NOT_FOUND: no such customer (or, for a customer actor, not
+	// theirs). ACCOUNT_NOT_FOUND: the account is not this customer's.
+	// ORIGINATOR_NOT_ALLOWED: the customer may not originate a payment now;
+	// the ErrorInfo metadata `cause` says why: `kyc_not_verified`,
+	// `customer_pending`, `customer_suspended`, `customer_frozen` (a confirmed
+	// sanctions match) or `customer_closed`.
+	GetPaymentOriginator(context.Context, *GetPaymentOriginatorRequest) (*GetPaymentOriginatorResponse, error)
 	mustEmbedUnimplementedCustomerServiceServer()
 }
 
@@ -432,6 +475,9 @@ func (UnimplementedCustomerServiceServer) ListCustomerChanges(context.Context, *
 }
 func (UnimplementedCustomerServiceServer) ResolveCustomerActor(context.Context, *ResolveCustomerActorRequest) (*ResolveCustomerActorResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ResolveCustomerActor not implemented")
+}
+func (UnimplementedCustomerServiceServer) GetPaymentOriginator(context.Context, *GetPaymentOriginatorRequest) (*GetPaymentOriginatorResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPaymentOriginator not implemented")
 }
 func (UnimplementedCustomerServiceServer) mustEmbedUnimplementedCustomerServiceServer() {}
 func (UnimplementedCustomerServiceServer) testEmbeddedByValue()                         {}
@@ -706,6 +752,24 @@ func _CustomerService_ResolveCustomerActor_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CustomerService_GetPaymentOriginator_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPaymentOriginatorRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CustomerServiceServer).GetPaymentOriginator(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CustomerService_GetPaymentOriginator_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CustomerServiceServer).GetPaymentOriginator(ctx, req.(*GetPaymentOriginatorRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CustomerService_ServiceDesc is the grpc.ServiceDesc for CustomerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -768,6 +832,10 @@ var CustomerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ResolveCustomerActor",
 			Handler:    _CustomerService_ResolveCustomerActor_Handler,
+		},
+		{
+			MethodName: "GetPaymentOriginator",
+			Handler:    _CustomerService_GetPaymentOriginator_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

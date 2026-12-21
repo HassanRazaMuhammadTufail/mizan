@@ -32,7 +32,6 @@ import (
 	custledger "github.com/HassanRazaMuhammadTufail/mizan/internal/customers/ledgerclient"
 	customerssvc "github.com/HassanRazaMuhammadTufail/mizan/internal/customers/service"
 	customersstore "github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store"
-	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
 	payledger "github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/railclient"
@@ -277,15 +276,10 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 		return nil, err
 	}
 	s.holdCrash = &crashingLedger{Ledger: payledger.New(ledgerv1.NewLedgerServiceClient(payLedgerConn))}
-	orig, err := iban.New("AE", iban.MizanBankCode, "0000000000000001")
-	if err != nil {
-		return nil, err
-	}
 	psvc, err := paymentssvc.New(paymentssvc.Deps{
 		Store: pst, Ledger: s.holdCrash, Customers: customersclient.New(customersv1.NewCustomerServiceClient(payCustConn)),
 		Identity: paymentssvc.CertIdentity{}, Logger: log, Lease: gateLease, CallTimeout: 30 * time.Second,
-		Rail: rc, RailConfig: paymentssvc.RailConfig{BIC: mizanBIC, SettlementAccountID: s.settlement,
-			OriginatorName: "Mizan Bank", OriginatorIBAN: orig.Electronic()},
+		Rail: rc, RailConfig: paymentssvc.RailConfig{BIC: mizanBIC, SettlementAccountID: s.settlement},
 	})
 	if err != nil {
 		return nil, err

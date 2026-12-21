@@ -1,6 +1,8 @@
 // Package customersclient is the payments service's client of the
 // customers service's gRPC API: KYC state, customer status, accounts and
-// limits. It never asks for personal data (ADR-007). It speaks as service
+// limits, and, for one outbound payment at a time, the originator details
+// its pacs.008 must carry (issue #128), which the caller uses and never
+// stores or logs (ADR-007). It speaks as service
 // "payments" (the certificate's name under mutual TLS) with the actor of
 // the payment's request, or a system actor for recovery.
 //
@@ -73,4 +75,27 @@ func (c *Client) ResolveActor(ctx context.Context, actor string) (uuid.UUID, err
 		return uuid.Nil, fmt.Errorf("customersclient: resolved customer id: %w", err)
 	}
 	return id, nil
+}
+
+// Originator is what a pacs.008 says about the customer who sends it
+// (FATF Recommendation 16). Personal data: never logged, never stored.
+type Originator struct {
+	FullName string
+	IBAN     string // electronic form
+	// CustomerReference is the customer identification number (the
+	// customer id without hyphens).
+	CustomerReference string
+}
+
+// PaymentOriginator returns the originator of one outbound payment from
+// the given debtor account. The customers service audits every call.
+// ACCOUNT_NOT_FOUND if the account is not the customer's,
+// ORIGINATOR_NOT_ALLOWED (with a cause) if the customer may not send now.
+func (c *Client) PaymentOriginator(ctx context.Context, actor string, customerID, accountID, paymentID uuid.UUID) (Originator, error) {
+	r, err := c.customers.GetPaymentOriginator(as(ctx, actor), &customersv1.GetPaymentOriginatorRequest{
+		CustomerId: customerID.String(), LedgerAccountId: accountID.String(), PaymentId: paymentID.String()})
+	if err != nil {
+		return Originator{}, err
+	}
+	return Originator{FullName: r.GetFullName(), IBAN: r.GetIban(), CustomerReference: r.GetCustomerReference()}, nil
 }

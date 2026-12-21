@@ -153,6 +153,8 @@ func (s *Service) completeStaleOutboundKeys(ctx context.Context, sys db.Identity
 //	unknown, no answer                  stays unknown
 //	unknown, refused (4xx)              stays unknown, logged as an incident:
 //	                                    the rail may have the first submission
+//	unknown, customers silent           stays unknown, nothing resubmitted
+//	unknown, originator refused         stays unknown, logged as an incident
 func (s *Service) poll(ctx context.Context, id db.Identity, p store.Payment) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, s.callTimeout)
 	defer cancel()
@@ -166,7 +168,21 @@ func (s *Service) poll(ctx context.Context, id db.Identity, p store.Payment) (bo
 		q, err := s.move(ctx, id, p, store.StateUnknown)
 		return err == nil && q.State != p.State, err
 	}
-	outcome, _, err := s.submit(ctx, p)
+	// The same pacs.008 again, so the originator is asked again: payments
+	// does not keep it. Without it nothing is resubmitted and the payment
+	// stays unknown (the first submission may be at the rail).
+	o, refused, err := s.originatorOf(ctx, id.Actor, p)
+	if err != nil {
+		s.log.WarnContext(ctx, "outbound payment still unknown; customers did not give the originator", "payment_id", p.ID.String(),
+			"uetr", p.Uetr.String, "error", safeError(err))
+		return false, nil
+	}
+	if refused != "" {
+		s.log.ErrorContext(ctx, "rail incident: resubmission not sent, originator refused", "incident", "resubmission_originator_refused",
+			"payment_id", p.ID.String(), "uetr", p.Uetr.String, "state", string(p.State), "reason", refused)
+		return false, nil
+	}
+	outcome, _, err := s.submit(ctx, p, o)
 	switch outcome {
 	case railclient.Accepted:
 		s.log.InfoContext(ctx, "outbound payment resubmitted; rail has it", "payment_id", p.ID.String(), "uetr", p.Uetr.String)

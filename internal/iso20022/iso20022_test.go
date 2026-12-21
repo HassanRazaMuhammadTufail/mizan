@@ -48,9 +48,12 @@ func sampleTransfer(t testing.TB) CreditTransfer {
 		EndToEndID:       "E2E-INV-2026-0042",
 		UETR:             uetr1,
 		Amount:           Amount{Minor: 125050, Currency: "AED"},
-		Debtor:           Party{Name: "Layla Example", IBAN: ibanOf(t, iban.MizanBankCode, "0000000000000001"), AgentBIC: bicMizan},
-		Creditor:         Party{Name: "Omar Sample Trading LLC", IBAN: ibanOf(t, "998", "0000000000000002"), AgentBIC: bicOther},
-		RemittanceInfo:   "Invoice 2026-0042",
+		// The originator as Mizan sends it (FATF R.16): name, account and
+		// the customer identification number.
+		Debtor: Party{Name: "Layla Example", IBAN: ibanOf(t, iban.MizanBankCode, "0000000000000001"), AgentBIC: bicMizan,
+			ID: PersonID{ID: "0190a5dcac96774bbccebb02099a8057", Scheme: "CUST", Issuer: bicMizan}},
+		Creditor:       Party{Name: "Omar Sample Trading LLC", IBAN: ibanOf(t, "998", "0000000000000002"), AgentBIC: bicOther},
+		RemittanceInfo: "Invoice 2026-0042",
 	}
 }
 
@@ -255,6 +258,12 @@ func TestBuildRejects(t *testing.T) {
 		{"bad bic", tr(func(m *CreditTransfer) { m.Debtor.AgentBIC = "MIZN" }), p8Tx + "DbtrAgt/FinInstnId/BICFI"},
 		{"lower bic", tr(func(m *CreditTransfer) { m.Creditor.AgentBIC = "fkrlaea2" }), p8Tx + "CdtrAgt/FinInstnId/BICFI"},
 		{"remittance 141", tr(func(m *CreditTransfer) { m.RemittanceInfo = strings.Repeat("r", 141) }), p8Tx + "RmtInf/Ustrd"},
+		{"person id 36", tr(func(m *CreditTransfer) { m.Debtor.ID.ID = long36 }), p8Tx + "Dbtr/Id/PrvtId/Othr/Id"},
+		{"person id no id", tr(func(m *CreditTransfer) { m.Debtor.ID.ID = "" }), p8Tx + "Dbtr/Id/PrvtId/Othr/Id"},
+		{"person id no scheme", tr(func(m *CreditTransfer) { m.Debtor.ID.Scheme = "" }), p8Tx + "Dbtr/Id/PrvtId/Othr/SchmeNm/Cd"},
+		{"person id bad scheme", tr(func(m *CreditTransfer) { m.Debtor.ID.Scheme = "cust" }), p8Tx + "Dbtr/Id/PrvtId/Othr/SchmeNm/Cd"},
+		{"person id issuer 36", tr(func(m *CreditTransfer) { m.Debtor.ID.Issuer = long36 }), p8Tx + "Dbtr/Id/PrvtId/Othr/Issr"},
+		{"creditor person id", tr(func(m *CreditTransfer) { m.Creditor.ID = PersonID{ID: "x y "} }), p8Tx + "Cdtr/Id/PrvtId/Othr/Id"},
 		{"status no reason", func(_ *testing.T) error {
 			s := sampleStatus()
 			s.ReasonCode = ""
@@ -568,4 +577,36 @@ func FuzzParseStatement(f *testing.F) {
 			t.Fatalf("round trip changed message: %v", err)
 		}
 	})
+}
+
+// TestPersonIDOtherForms: a sender's identification in a form Mizan does not
+// model (an organisation id, a proprietary scheme) is dropped on parse, never
+// a reason to refuse the message; a message without one has a zero ID.
+func TestPersonIDOtherForms(t *testing.T) {
+	g := readGolden(t, "pacs008.golden.xml")
+	const cust = "<Cd>CUST</Cd>"
+	cases := map[string][]byte{
+		"proprietary scheme": mutate(t, g, cust, "<Prtry>MEMBER</Prtry>"),
+		"lower-case code":    mutate(t, g, cust, "<Cd>cust</Cd>"),
+		"none": func() []byte {
+			b := g
+			i, j := bytes.Index(b, []byte("<Id>\n          <PrvtId>")), bytes.Index(b, []byte("</PrvtId>"))
+			if i < 0 || j < 0 {
+				t.Fatal("golden has no debtor PrvtId")
+			}
+			end := j + len("</PrvtId>") + bytes.Index(b[j+len("</PrvtId>"):], []byte("</Id>")) + len("</Id>")
+			return append(append([]byte{}, b[:i]...), b[end:]...)
+		}(),
+	}
+	for name, in := range cases {
+		t.Run(name, func(t *testing.T) {
+			m, err := ParseCreditTransfer(in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !m.Debtor.ID.IsZero() || m.Debtor.Name != "Layla Example" {
+				t.Fatalf("debtor = %+v", m.Debtor)
+			}
+		})
+	}
 }
