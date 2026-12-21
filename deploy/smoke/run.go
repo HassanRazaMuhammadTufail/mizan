@@ -7,11 +7,13 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/genproto/googleapis/type/date"
+	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -48,62 +50,81 @@ type clients struct {
 	ledgerEOD ledgerv1.LedgerServiceClient      // as eod: the business day
 }
 
+// newClients dials every service the journeys call, each as the service
+// that makes those calls in production.
+func newClients() (clients, func(), error) {
+	var c clients
+	var conns []*grpc.ClientConn
+	done := func() {
+		for _, cc := range conns {
+			_ = cc.Close()
+		}
+	}
+	for _, d := range []struct{ as, addr, server string }{
+		{"onboarding", "customers:9090", "customers"},
+		{"api", "payments:9090", "payments"},
+		{"payments", "ledger:9090", "ledger"},
+		{"eod", "ledger:9090", "ledger"},
+	} {
+		cc, err := dial(d.as, d.addr, d.server)
+		if err != nil {
+			done()
+			return c, nil, err
+		}
+		conns = append(conns, cc)
+	}
+	c.customers = customersv1.NewCustomerServiceClient(conns[0])
+	c.payments = paymentsv1.NewPaymentServiceClient(conns[1])
+	c.ledger = ledgerv1.NewLedgerServiceClient(conns[2])
+	c.ledgerEOD = ledgerv1.NewLedgerServiceClient(conns[3])
+	return c, done, nil
+}
+
+// env is what a run needs from the environment (make smoke, make
+// demo-full): the rail settlement account and the ledger's demo day length.
+func env() (settlement string, every time.Duration, err error) {
+	settlement = os.Getenv("RAIL_SETTLEMENT_ACCOUNT_ID")
+	if settlement == "" {
+		return "", 0, errors.New("RAIL_SETTLEMENT_ACCOUNT_ID is not set (make service-env)")
+	}
+	every, err = time.ParseDuration(os.Getenv("LEDGER_DAY_CLOSE_EVERY"))
+	if err != nil || every <= 0 {
+		return "", 0, errors.New("this needs the ledger's demo business day: LEDGER_DAY_CLOSE_EVERY (default 30s) " +
+			"is empty, so the ledger closes at the real 24:00 Asia/Dubai cut-off and end of day cannot run in a test")
+	}
+	return settlement, every, nil
+}
+
 func run(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	settlement := os.Getenv("RAIL_SETTLEMENT_ACCOUNT_ID")
-	if settlement == "" {
-		return errors.New("RAIL_SETTLEMENT_ACCOUNT_ID is not set (make service-env)")
-	}
-	every, err := time.ParseDuration(os.Getenv("LEDGER_DAY_CLOSE_EVERY"))
-	if err != nil || every <= 0 {
-		return errors.New("make smoke needs the ledger's demo business day: LEDGER_DAY_CLOSE_EVERY (default 30s) " +
-			"is empty, so the ledger closes at the real 24:00 Asia/Dubai cut-off and end of day cannot run in a smoke test")
-	}
-	var c clients
-	onb, err := dial("onboarding", "customers:9090", "customers")
+	settlement, every, err := env()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = onb.Close() }()
-	api, err := dial("api", "payments:9090", "payments")
+	c, done, err := newClients()
 	if err != nil {
 		return err
 	}
-	defer func() { _ = api.Close() }()
-	led, err := dial("payments", "ledger:9090", "ledger")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = led.Close() }()
-	ledEOD, err := dial("eod", "ledger:9090", "ledger")
-	if err != nil {
-		return err
-	}
-	defer func() { _ = ledEOD.Close() }()
-	c.customers = customersv1.NewCustomerServiceClient(onb)
-	c.payments = paymentsv1.NewPaymentServiceClient(api)
-	c.ledger = ledgerv1.NewLedgerServiceClient(led)
-	c.ledgerEOD = ledgerv1.NewLedgerServiceClient(ledEOD)
+	defer done()
 
 	runID := uuid.NewString()[:8]
-	sys := actor(ctx, "x-mizan-actor", "system:smoke")
 	st := &State{RunID: runID, Accounts: map[string]string{}}
-	fmt.Printf("smoke run %s\n", runID)
+	outf("smoke run %s\n", runID)
 
 	// 1. Four customers, KYC verified, one ledger account each.
-	names := []string{"Smoke Tester Alpha", "Smoke Tester Beta", "Smoke Tester Gamma", "Smoke Tester Delta"}
+	names := []string{"Alpha", "Beta", "Gamma", "Delta"}
 	cs := make([]*customer, len(names))
 	for i, name := range names {
-		if cs[i], err = onboard(ctx, c, runID, i, name); err != nil {
+		if cs[i], err = onboard(ctx, c, "smoke", runID, i, "Smoke Tester "+name, name); err != nil {
 			return err
 		}
-		st.Accounts[strings.TrimPrefix(name, "Smoke Tester ")] = cs[i].account
+		st.Accounts[name] = cs[i].account
 	}
 	alpha, beta, gamma, delta := cs[0], cs[1], cs[2], cs[3]
 
 	// 2. A screened payee at the other bank for Alpha, and the cooling-off.
-	payee, err := addPayee(ctx, uuid.MustParse(alpha.id), runID)
+	payee, err := addPayee(ctx, uuid.MustParse(alpha.id), "Smoke", runID)
 	if err != nil {
 		return err
 	}
@@ -122,68 +143,23 @@ func run(ctx context.Context) error {
 	if err := setRailDate(ctx, day); err != nil {
 		return err
 	}
-	funding := map[*customer]int64{alpha: 100_000, gamma: 4_000_000, delta: 3_000_000}
-	step("ledger.Post (as payments): payment_in 71,000.00 AED from the rail settlement account: Alpha 1,000.00, Gamma 40,000.00, Delta 30,000.00")
-	entries := []*ledgerv1.Entry{{AccountId: settlement, Side: ledgerv1.EntrySide_ENTRY_SIDE_DEBIT, AmountMinor: 7_100_000, Currency: "AED"}}
-	for _, cu := range []*customer{alpha, gamma, delta} {
-		entries = append(entries, &ledgerv1.Entry{AccountId: cu.account, Side: ledgerv1.EntrySide_ENTRY_SIDE_CREDIT,
-			AmountMinor: funding[cu], Currency: "AED"})
+	if err := fund(ctx, c, st, settlement, "smoke", map[*customer]int64{alpha: 100_000, gamma: 4_000_000, delta: 3_000_000}); err != nil {
+		return err
 	}
-	p, err := c.ledger.Post(sys, &ledgerv1.PostRequest{IdempotencyKey: "smoke-" + runID + "-fund", Code: "payment_in",
-		Description: "Smoke funding", ExternalRef: "smoke-" + runID, CounterpartyRef: "AE07****0001", Entries: entries})
-	if err != nil {
-		return fmt.Errorf("ledger post: %w", err)
-	}
-	st.FundingTxn, st.FundingMinor = p.GetId(), 7_100_000
-	st.LedgerTxns = append(st.LedgerTxns, p.GetId())
-	fmt.Printf("ledger transaction %s effective date %s\n", p.GetId(), fmtDate(p.GetEffectiveDate()))
-	if got := fmtDate(p.GetEffectiveDate()); got != day {
-		return fmt.Errorf("funding is dated %s, not %s: the ledger closed the day under the smoke; run make smoke again", got, day)
-	}
-
-	step("payments.CreateOutboundPayment (as api, customer:%s): 100.00 AED -> payee %s over the rail", alpha.sub, payee)
-	out, err := c.payments.CreateOutboundPayment(asAlpha, &paymentsv1.CreateOutboundPaymentRequest{
-		IdempotencyKey: "smoke-" + runID + "-out", CustomerId: alpha.id, DebtorAccountId: alpha.account,
-		PayeeId: payee.String(), AmountMinor: 10_000, Currency: "AED", Reference: "smoke outbound"})
-	if err != nil {
-		return fmt.Errorf("CreateOutboundPayment: %w", err)
-	}
-	pay, err := settled(asAlpha, c, out.GetPayment())
+	outbound, err := sendOutbound(ctx, c, st, alpha, payee, "smoke")
 	if err != nil {
 		return err
 	}
-	fmt.Printf("payment %s state=%s uetr=%s counterparty=%s %s at %s hold=%s settle txn=%s\n", pay.GetId(), pay.GetState(),
-		pay.GetUetr(), pay.GetCounterpartyNameMasked(), pay.GetCounterpartyIbanMasked(), pay.GetCounterpartyAgentBic(),
-		pay.GetLedgerHoldId(), pay.GetLedgerTransactionId())
-	st.OutboundPaymentID, st.OutboundUETR, st.OutboundMinor = pay.GetId(), pay.GetUetr(), pay.GetAmountMinor()
-	st.PaymentIDs = append(st.PaymentIDs, pay.GetId())
-	st.LedgerTxns = append(st.LedgerTxns, pay.GetLedgerTransactionId())
 	if err := stillOpen(ctx, c, day); err != nil {
 		return err
 	}
-	outbound := pay
 
 	// 4. Internal transfers: one ordinary, five structuring into Beta.
 	var transfers []*paymentsv1.Payment
 	xfer := func(from, to *customer, minor int64, n int) error {
-		step("payments.CreateInternalTransfer (as api, customer:%s): %s AED %s -> %s", from.sub, aed(minor), from.name, to.name)
-		as := asCustomer(ctx, from)
-		r, err := c.payments.CreateInternalTransfer(as, &paymentsv1.CreateInternalTransferRequest{
-			IdempotencyKey: fmt.Sprintf("smoke-%s-xfer-%d", runID, n), CustomerId: from.id, DebtorAccountId: from.account,
-			Creditor:    &paymentsv1.CreateInternalTransferRequest_CreditorAccountId{CreditorAccountId: to.account},
-			AmountMinor: minor, Currency: "AED", Reference: "smoke transfer"})
-		if err != nil {
-			return fmt.Errorf("CreateInternalTransfer: %w", err)
-		}
-		pm, err := settled(as, c, r.GetPayment())
-		if err != nil {
-			return err
-		}
-		fmt.Printf("payment %s state=%s ledger txn=%s\n", pm.GetId(), pm.GetState(), pm.GetLedgerTransactionId())
+		pm, err := transfer(ctx, c, st, "smoke", from, to, minor, n)
 		transfers = append(transfers, pm)
-		st.PaymentIDs = append(st.PaymentIDs, pm.GetId())
-		st.LedgerTxns = append(st.LedgerTxns, pm.GetLedgerTransactionId())
-		return nil
+		return err
 	}
 	if err := xfer(alpha, beta, 25_000, 0); err != nil {
 		return err
@@ -201,7 +177,7 @@ func run(ctx context.Context) error {
 	if status.Code(err) != codes.NotFound {
 		return fmt.Errorf("GetPayment with the customer id as actor: want NOT_FOUND, got %s", status.Code(err))
 	}
-	fmt.Printf("refused: %s\n", status.Code(err))
+	outf("refused: %s\n", status.Code(err))
 
 	// 5. A card journey through the card network.
 	if err := cardJourney(ctx, c, alpha, runID); err != nil {
@@ -213,7 +189,11 @@ func run(ctx context.Context) error {
 	for _, cu := range cs {
 		parties[cu.account] = cu
 	}
-	if err := amlJourney(ctx, append(transfers, outbound), parties, beta); err != nil {
+	pays := append(transfers, outbound)
+	if err := publishSettled(ctx, pays, parties); err != nil {
+		return err
+	}
+	if err := amlAlert(ctx, staffAPIAlerts, "as staffapi, user:smoke-analyst", pays, beta); err != nil {
 		return err
 	}
 
@@ -238,40 +218,134 @@ func run(ctx context.Context) error {
 	return writeState(st)
 }
 
+// fund posts one payment_in from the rail settlement account to each
+// customer, as payments (a stand-in for inbound payments, which payments
+// cannot credit yet), and checks it is dated the run's business day.
+func fund(ctx context.Context, c clients, st *State, settlement, tag string, funding map[*customer]int64) error {
+	var total int64
+	var parts []string
+	entries := []*ledgerv1.Entry{{AccountId: settlement, Side: ledgerv1.EntrySide_ENTRY_SIDE_DEBIT, Currency: "AED"}}
+	for _, cu := range sortedByName(funding) {
+		total += funding[cu]
+		parts = append(parts, cu.name+" "+aed(funding[cu]))
+		entries = append(entries, &ledgerv1.Entry{AccountId: cu.account, Side: ledgerv1.EntrySide_ENTRY_SIDE_CREDIT,
+			AmountMinor: funding[cu], Currency: "AED"})
+	}
+	entries[0].AmountMinor = total
+	step("ledger.Post (as payments): payment_in %s AED from the rail settlement account: %s", aed(total), strings.Join(parts, ", "))
+	p, err := c.ledger.Post(actor(ctx, "x-mizan-actor", "system:"+tag), &ledgerv1.PostRequest{
+		IdempotencyKey: tag + "-" + st.RunID + "-fund", Code: "payment_in", Description: "Funding (" + tag + ")",
+		ExternalRef: tag + "-" + st.RunID, CounterpartyRef: "AE07****0001", Entries: entries})
+	if err != nil {
+		return fmt.Errorf("ledger post: %w", err)
+	}
+	st.FundingTxn, st.FundingMinor = p.GetId(), total
+	st.LedgerTxns = append(st.LedgerTxns, p.GetId())
+	outf("ledger transaction %s effective date %s\n", p.GetId(), fmtDate(p.GetEffectiveDate()))
+	if got := fmtDate(p.GetEffectiveDate()); got != st.BusinessDate {
+		return fmt.Errorf("funding is dated %s, not %s: the ledger closed the day under the run; run it again", got, st.BusinessDate)
+	}
+	return nil
+}
+
+// sortedByName orders the funded customers by name, so the posting's
+// entries (and the line printed) are the same every run.
+func sortedByName(m map[*customer]int64) []*customer {
+	out := make([]*customer, 0, len(m))
+	for cu := range m {
+		out = append(out, cu)
+	}
+	slices.SortFunc(out, func(a, b *customer) int { return strings.Compare(a.name, b.name) })
+	return out
+}
+
+// sendOutbound pays 100.00 AED from the customer to the payee over the
+// rail (api -> payments -> ledger hold, pacs.008 to the rail, pacs.002
+// back) and waits for it to settle.
+func sendOutbound(ctx context.Context, c clients, st *State, cu *customer, payee uuid.UUID, tag string) (*paymentsv1.Payment, error) {
+	as := asCustomer(ctx, cu)
+	step("payments.CreateOutboundPayment (as api, customer:%s): 100.00 AED -> payee %s over the rail", cu.sub, payee)
+	out, err := c.payments.CreateOutboundPayment(as, &paymentsv1.CreateOutboundPaymentRequest{
+		IdempotencyKey: tag + "-" + st.RunID + "-out", CustomerId: cu.id, DebtorAccountId: cu.account,
+		PayeeId: payee.String(), AmountMinor: 10_000, Currency: "AED", Reference: tag + " outbound"})
+	if err != nil {
+		return nil, fmt.Errorf("CreateOutboundPayment: %w", err)
+	}
+	pay, err := settled(as, c, out.GetPayment())
+	if err != nil {
+		return nil, err
+	}
+	outf("payment %s state=%s uetr=%s counterparty=%s %s at %s hold=%s settle txn=%s\n", pay.GetId(), pay.GetState(),
+		pay.GetUetr(), pay.GetCounterpartyNameMasked(), pay.GetCounterpartyIbanMasked(), pay.GetCounterpartyAgentBic(),
+		pay.GetLedgerHoldId(), pay.GetLedgerTransactionId())
+	st.OutboundPaymentID, st.OutboundUETR, st.OutboundMinor = pay.GetId(), pay.GetUetr(), pay.GetAmountMinor()
+	st.PaymentIDs = append(st.PaymentIDs, pay.GetId())
+	st.LedgerTxns = append(st.LedgerTxns, pay.GetLedgerTransactionId())
+	return pay, nil
+}
+
+// transfer makes one internal transfer (api -> payments -> ledger) as the
+// payer and waits for it to settle; n makes its idempotency key.
+func transfer(ctx context.Context, c clients, st *State, tag string, from, to *customer, minor int64, n int) (*paymentsv1.Payment, error) {
+	step("payments.CreateInternalTransfer (as api, customer:%s): %s AED %s -> %s", from.sub, aed(minor), from.name, to.name)
+	as := asCustomer(ctx, from)
+	r, err := c.payments.CreateInternalTransfer(as, &paymentsv1.CreateInternalTransferRequest{
+		IdempotencyKey: fmt.Sprintf("%s-%s-xfer-%d", tag, st.RunID, n), CustomerId: from.id, DebtorAccountId: from.account,
+		Creditor:    &paymentsv1.CreateInternalTransferRequest_CreditorAccountId{CreditorAccountId: to.account},
+		AmountMinor: minor, Currency: "AED", Reference: tag + " transfer"})
+	if err != nil {
+		return nil, fmt.Errorf("CreateInternalTransfer: %w", err)
+	}
+	pm, err := settled(as, c, r.GetPayment())
+	if err != nil {
+		return nil, err
+	}
+	outf("payment %s state=%s ledger txn=%s\n", pm.GetId(), pm.GetState(), pm.GetLedgerTransactionId())
+	st.PaymentIDs = append(st.PaymentIDs, pm.GetId())
+	st.LedgerTxns = append(st.LedgerTxns, pm.GetLedgerTransactionId())
+	return pm, nil
+}
+
 func asCustomer(ctx context.Context, cu *customer) context.Context {
 	return actor(ctx, "x-mizan-actor", "customer:"+cu.sub, "x-mizan-client-id", "smoke")
 }
 
 // onboard creates a customer as its own login subject (which binds the
 // subject to the new customer, issue #123), submits KYC and waits for its
-// ledger account.
-func onboard(ctx context.Context, c clients, runID string, i int, name string) (*customer, error) {
+// ledger account. tag ("smoke", "demo") goes into the subject, keys and
+// email; short is the name the output uses.
+func onboard(ctx context.Context, c clients, tag, runID string, i int, fullName, short string) (*customer, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(9_000_000))
 	if err != nil {
 		return nil, err
 	}
-	cu := &customer{name: strings.TrimPrefix(name, "Smoke Tester "), sub: fmt.Sprintf("smoke-%s-login-%d", runID, i)}
-	step("customers.CreateCustomer (as onboarding, customer:%s): %s", cu.sub, name)
+	cu := &customer{name: short, sub: fmt.Sprintf("%s-%s-login-%d", tag, runID, i)}
+	step("customers.CreateCustomer (as onboarding, customer:%s): %s", cu.sub, fullName)
 	r, err := c.customers.CreateCustomer(actor(ctx, "x-mizan-actor", "customer:"+cu.sub), &customersv1.CreateCustomerRequest{
-		IdempotencyKey: fmt.Sprintf("smoke-%s-c%d", runID, i), FullName: name,
+		IdempotencyKey: fmt.Sprintf("%s-%s-c%d", tag, runID, i), FullName: fullName,
 		DateOfBirth: &date.Date{Year: 1991, Month: 3, Day: int32(10 + i)}, Nationality: "AE", // #nosec G115 -- i < 4
 		Mobile:     fmt.Sprintf("+97150%07d", n.Int64()+1_000_000),
-		Email:      fmt.Sprintf("smoke.%s.%d@example.ae", runID, i),
+		Email:      fmt.Sprintf("%s.%s.%d@example.ae", tag, runID, i),
 		EmiratesId: fmt.Sprintf("784-1991-%07d-1", n.Int64()+1_000_000),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("CreateCustomer: %w", err)
 	}
 	cu.id = r.GetCustomer().GetId()
-	fmt.Printf("customer %s status=%s screening=%s name=%s\n", cu.id, r.GetCustomer().GetStatus(),
-		r.GetCustomer().GetScreeningStatus(), r.GetCustomer().GetFullNameMasked())
+	// customers tells a customer-facing caller nothing about screening.
+	screened := r.GetCustomer().GetScreeningStatus().String()
+	if r.GetCustomer().GetScreeningStatus() == customersv1.ScreeningStatus_SCREENING_STATUS_UNSPECIFIED {
+		screened = "(not shown to onboarding)"
+	}
+	outf("customer %s status=%s screening=%s name=%s\n", cu.id, r.GetCustomer().GetStatus(), screened,
+		r.GetCustomer().GetFullNameMasked())
 
 	// The customer submits their own KYC through onboarding, which may only
 	// act for a customer actor (#171).
 	me := actor(ctx, "x-mizan-actor", "customer:"+cu.sub)
 	step("customers.SubmitKyc (as onboarding, customer:%s): %s", cu.sub, cu.id)
 	k, err := c.customers.SubmitKyc(me, &customersv1.SubmitKycRequest{
-		IdempotencyKey: fmt.Sprintf("smoke-%s-k%d", runID, i), CustomerId: cu.id,
+		IdempotencyKey: fmt.Sprintf("%s-%s-k%d", tag, runID, i), CustomerId: cu.id,
 		Method:            customersv1.KycMethod_KYC_METHOD_EMIRATES_ID_MOCK,
 		DocumentExpiresOn: &date.Date{Year: 2030, Month: 6, Day: 30},
 	})
@@ -294,7 +368,7 @@ func onboard(ctx context.Context, c clients, runID string, i int, name string) (
 		return nil, err
 	}
 	cu.account = accounts[0].GetLedgerAccountId()
-	fmt.Printf("kyc=%s ledger account %s iban=%s product=%s\n", k.GetRecord().GetState(), cu.account,
+	outf("kyc=%s ledger account %s iban=%s product=%s\n", k.GetRecord().GetState(), cu.account,
 		accounts[0].GetIbanMasked(), accounts[0].GetProductCode())
 	return cu, nil
 }
@@ -302,7 +376,7 @@ func onboard(ctx context.Context, c clients, runID string, i int, name string) (
 // addPayee saves a payee for the customer at the other bank and records a
 // clear screening result, through the payments store with the payments app
 // login, as the api service (AddPayee) and payments' screening would.
-func addPayee(ctx context.Context, cid uuid.UUID, runID string) (uuid.UUID, error) {
+func addPayee(ctx context.Context, cid uuid.UUID, label, runID string) (uuid.UUID, error) {
 	dsn, err := os.ReadFile("/run/secrets/payments_database_url")
 	if err != nil {
 		return uuid.Nil, err
@@ -326,7 +400,7 @@ func addPayee(ctx context.Context, cid uuid.UUID, runID string) (uuid.UUID, erro
 	}
 	step("payee (payments store, as api): %s at %s", ib.Electronic()[:4]+"****", otherBankBIC)
 	p, err := st.AddPayee(ctx, db.Identity{Service: "api", Actor: "customer:" + cid.String()}, store.NewPayee{
-		ID: uuid.New(), CustomerID: cid, Iban: ib.Electronic(), Name: "Smoke Payee " + runID, AgentBic: otherBankBIC})
+		ID: uuid.New(), CustomerID: cid, Iban: ib.Electronic(), Name: label + " Payee " + runID, AgentBic: otherBankBIC})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("AddPayee: %w", err)
 	}
@@ -334,7 +408,7 @@ func addPayee(ctx context.Context, cid uuid.UUID, runID string) (uuid.UUID, erro
 		sqlcgen.PaymentsScreeningStatusClear, "smoke"); err != nil {
 		return uuid.Nil, fmt.Errorf("RecordPayeeScreening: %w", err)
 	}
-	fmt.Printf("payee %s screening=clear\n", p.ID)
+	outf("payee %s screening=clear\n", p.ID)
 	return p.ID, nil
 }
 
@@ -357,8 +431,8 @@ func coolingOffCheck(as context.Context, c clients, alpha *customer, payee uuid.
 	if status.Code(err) != codes.FailedPrecondition || info.GetReason() != want {
 		return fmt.Errorf("payment to a new payee: want FAILED_PRECONDITION %s, got %s %s", want, status.Code(err), info.GetReason())
 	}
-	fmt.Printf("refused: %s %s, available_at=%s\n", status.Code(err), info.GetReason(), info.GetMetadata()["available_at"])
-	fmt.Printf("waiting %s for the cooling-off to end\n", coolOff+time.Second)
+	outf("refused: %s %s, available_at=%s\n", status.Code(err), info.GetReason(), info.GetMetadata()["available_at"])
+	outf("waiting %s for the cooling-off to end\n", coolOff+time.Second)
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
@@ -415,7 +489,7 @@ func balance(ctx context.Context, c clients, name, id string, want int64) error 
 				aed(a.GetPendingBalanceMinor()), aed(want)), nil
 	})
 	if a != nil {
-		fmt.Printf("%-16s %-40s posted=%13s pending=%9s available=%13s\n", name, a.GetCode(), aed(a.GetPostedBalanceMinor()),
+		outf("%-16s %-40s posted=%13s pending=%9s available=%13s\n", name, a.GetCode(), aed(a.GetPostedBalanceMinor()),
 			aed(a.GetPendingBalanceMinor()), aed(a.GetAvailableBalanceMinor()))
 	}
 	return err
@@ -456,7 +530,7 @@ func pickDay(ctx context.Context, c clients, every time.Duration) (string, error
 		case left < windowNeeded:
 			return false, fmt.Sprintf("%s may close in %s", day, left.Round(time.Second)), nil
 		}
-		fmt.Printf("business day %s, opened %s, closes in %s or later\n", day,
+		outf("business day %s, opened %s, closes in %s or later\n", day,
 			bd.GetOpenedAt().AsTime().UTC().Format(time.RFC3339), left.Round(time.Second))
 		return true, "", nil
 	})
@@ -474,7 +548,7 @@ func stillOpen(ctx context.Context, c clients, day string) error {
 	if bd.GetStatus() != ledgerv1.BusinessDayStatus_BUSINESS_DAY_STATUS_OPEN {
 		return fmt.Errorf("the ledger closed %s while the smoke was paying in it; run make smoke again", day)
 	}
-	fmt.Printf("business day %s is still open: the funding and the outbound payment are both dated %s\n", day, day)
+	outf("business day %s is still open: the funding and the outbound payment are both dated %s\n", day, day)
 	return nil
 }
 
@@ -496,7 +570,7 @@ func waitClosed(ctx context.Context, c clients, day string, every time.Duration)
 	if err != nil {
 		return err
 	}
-	fmt.Printf("%s closed at %s, seal signed, unresolved expired holds %d (waited %s)\n", day,
+	outf("%s closed at %s, seal signed, unresolved expired holds %d (waited %s)\n", day,
 		bd.GetClosedAt().AsTime().UTC().Format(time.RFC3339), bd.GetUnresolvedExpiredHolds(), time.Since(start).Round(time.Second))
 	return nil
 }

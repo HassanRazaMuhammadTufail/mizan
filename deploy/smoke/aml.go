@@ -24,11 +24,10 @@ import (
 
 const paymentsTopic = "payments.events.v1"
 
-// amlJourney publishes the payment.settled event of each payment, as the
-// payments service's outbox would (it has no publisher yet), then waits for
-// the AML service to raise a structuring alert on target, reading it back as
-// the staff API does.
-func amlJourney(ctx context.Context, pays []*paymentsv1.Payment, parties map[string]*customer, target *customer) error {
+// publishSettled publishes the payment.settled event of each payment to
+// payments.events.v1 as the "payments" certificate, as the payments
+// service's outbox publisher would (it has none yet: PR #182).
+func publishSettled(ctx context.Context, pays []*paymentsv1.Payment, parties map[string]*customer) error {
 	recs := make([]*kgo.Record, 0, len(pays))
 	for _, p := range pays {
 		r, err := settledEvent(p, parties)
@@ -56,32 +55,51 @@ func amlJourney(ctx context.Context, pays []*paymentsv1.Payment, parties map[str
 		return fmt.Errorf("produce: %w", err)
 	}
 	for _, r := range res {
-		fmt.Printf("partition %d offset %d key %s\n", r.Record.Partition, r.Record.Offset, r.Record.Key)
+		outf("partition %d offset %d key %s\n", r.Record.Partition, r.Record.Offset, r.Record.Key)
 	}
+	return nil
+}
 
-	step("aml.ListAlerts (as staffapi, user:smoke-analyst): a structuring alert on %s (%s)", target.name, target.id)
+// alertLister lists the structuring alerts on one customer, as some member
+// of staff would see them.
+type alertLister func(ctx context.Context, customerID string) ([]*amlv1.Alert, error)
+
+// staffAPIAlerts reads alerts from the AML service as the staff API does
+// (its certificate, a person as the actor), without Kong or a token.
+func staffAPIAlerts(ctx context.Context, customerID string) ([]*amlv1.Alert, error) {
 	conn, err := dial("staffapi", "aml:9090", "aml")
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer func() { _ = conn.Close() }()
-	aml := amlv1.NewAmlServiceClient(conn)
-	staff := actor(ctx, "x-mizan-actor", "user:smoke-analyst")
+	r, err := amlv1.NewAmlServiceClient(conn).ListAlerts(actor(ctx, "x-mizan-actor", "user:smoke-analyst"),
+		&amlv1.ListAlertsRequest{Rule: "structuring", CustomerId: customerID, PageSize: 10})
+	if err != nil {
+		return nil, fmt.Errorf("ListAlerts: %w", err)
+	}
+	return r.GetAlerts(), nil
+}
+
+// amlAlert waits for the AML service to raise a structuring alert on
+// target, read through list (who names the reader), and checks that every
+// structuring transfer in pays is in its evidence.
+func amlAlert(ctx context.Context, list alertLister, who string, pays []*paymentsv1.Payment, target *customer) error {
+	step("aml.ListAlerts (%s): a structuring alert on %s (%s)", who, target.name, target.id)
 	var alert *amlv1.Alert
-	err = poll(ctx, 45*time.Second, time.Second, func() (bool, string, error) {
-		r, err := aml.ListAlerts(staff, &amlv1.ListAlertsRequest{Rule: "structuring", CustomerId: target.id, PageSize: 10})
+	err := poll(ctx, 45*time.Second, time.Second, func() (bool, string, error) {
+		alerts, err := list(ctx, target.id)
 		if err != nil {
-			return false, "", fmt.Errorf("ListAlerts: %w", err)
+			return false, "", err
 		}
-		if len(r.GetAlerts()) > 0 {
-			alert = r.GetAlerts()[0]
+		if len(alerts) > 0 {
+			alert = alerts[0]
 		}
 		return alert != nil, "no structuring alert yet", nil
 	})
 	if err != nil {
 		return err
 	}
-	fmt.Printf("alert %s rule=%s status=%s customer=%s window %s .. %s evidence=%d\nreason: %s\n", alert.GetAlertId(),
+	outf("alert %s rule=%s status=%s customer=%s window %s .. %s evidence=%d\nreason: %s\n", alert.GetAlertId(),
 		alert.GetRule(), alert.GetStatus(), alert.GetCustomerId(), alert.GetWindowStart().AsTime().UTC().Format(time.RFC3339),
 		alert.GetWindowEnd().AsTime().UTC().Format(time.RFC3339), len(alert.GetEvidenceEventIds()), alert.GetReason())
 	// Every structuring transfer must be in the evidence (movement ids are
@@ -113,14 +131,14 @@ func settledEvent(p *paymentsv1.Payment, parties map[string]*customer) (*kgo.Rec
 	}
 	ev.Debtor = side(p.GetDebtorAccountId())
 	if ev.Debtor == nil {
-		return nil, fmt.Errorf("payment %s: debtor account is not a smoke customer's", p.GetId())
+		return nil, fmt.Errorf("payment %s: debtor account is not one of this run's customers", p.GetId())
 	}
 	if p.GetKind() == paymentsv1.PaymentKind_PAYMENT_KIND_OUTBOUND {
 		h := sha256.Sum256([]byte("smoke|" + p.GetPayeeId()))
 		ev.Creditor = &eventsv1.PaymentParty{ExternalRef: "ext-" + hex.EncodeToString(h[:8])}
 		ev.PayeeId = p.GetPayeeId()
 	} else if ev.Creditor = side(p.GetCreditorAccountId()); ev.Creditor == nil {
-		return nil, fmt.Errorf("payment %s: creditor account is not a smoke customer's", p.GetId())
+		return nil, fmt.Errorf("payment %s: creditor account is not one of this run's customers", p.GetId())
 	}
 	payload, err := anypb.New(ev)
 	if err != nil {

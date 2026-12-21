@@ -174,6 +174,26 @@ one-shot jobs for the business day it paid in. `make up-core` starts only
 the core. `make help` lists every target; the runbook is
 [`docs/runbooks/services.md`](docs/runbooks/services.md).
 
+```bash
+make up
+make demo-full
+```
+
+A narrated walk through the same platform for a reviewer, in about a
+minute: onboarding with sanctions screening (and an applicant who matches
+the synthetic list), a maker-checker limit change by two members of staff
+signed in through Keycloak and Kong, an internal transfer and an outbound
+payment settled by the rail simulator with balances before and after, a
+card authorised and captured, a structuring pattern raising an AML alert
+that an analyst reads through the staff API, end of day and reconciliation
+against the rail's statement, and a customer token refused another
+customer's data at the edge. Each step prints the calls it made and the
+system's real answers. Where something is not built or not wired yet
+(payments crediting inbound payments, a card issuance API, payments' event
+publisher; and compose loads no sanctions list into payments, so the payee
+is written to its store) the demo does that step directly and its output
+says so. `make demo` is the older, ledger-only demo.
+
 What runs where:
 
 | | How it runs |

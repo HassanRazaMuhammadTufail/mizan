@@ -11,14 +11,21 @@
 //	              /state/state.env for the jobs
 //	smoke verify  after make smoke has run eod, recon and statements as
 //	              docker compose jobs: checks their output against the run
+//	smoke demo    the narrated demo's first part (make demo-full, demo.go):
+//	              the same journeys, plus screening, a maker-checker change
+//	              and AML alerts read by staff through Kong and the staff API
+//	smoke demo-finish  after make demo-full has run eod and recon: their
+//	              reports, then a customer token refused another
+//	              customer's data through Kong
 //
 // `smoke run`, step by step (run.go):
 //
 //  1. onboarding -> customers: four customers (Alpha, Beta, Gamma, Delta)
 //     and their KYC; customers opens each one's ledger account.
-//  2. A saved, screened payee for Alpha (there is no AddPayee RPC yet:
-//     written through the payments store, as the api service and screening
-//     would).
+//  2. A saved, screened payee for Alpha, written through the payments store
+//     as AddPayee and its screening would (payments has the AddPayee RPC,
+//     but the local stack loads no sanctions list into payments, so it would
+//     answer SCREENING_NOT_CONFIGURED).
 //  3. In one business day D with time left before the ledger closes it
 //     (D is never the last day of a month: eod would then need December's
 //     statements before December is over): the rail's business date is set
@@ -54,6 +61,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"google.golang.org/grpc"
@@ -79,27 +87,37 @@ type State struct {
 	OutboundMinor     int64             `json:"outbound_minor"`
 	PaymentIDs        []string          `json:"payment_ids"` // every payment the run made
 	LedgerTxns        []string          `json:"ledger_txns"` // every ledger transaction they made
+	// The demo's customers (name -> login subject, name -> customer id), for
+	// the refusal demo-finish shows.
+	Subjects    map[string]string `json:"subjects,omitempty"`
+	CustomerIDs map[string]string `json:"customer_ids,omitempty"`
 }
 
 const stateDir = "/state"
 
 func main() {
-	if len(os.Args) != 2 || (os.Args[1] != "run" && os.Args[1] != "verify") {
-		fmt.Fprintln(os.Stderr, "usage: smoke run|verify (see make smoke)")
+	cmds := map[string]func(context.Context) error{
+		"run":         run,
+		"verify":      func(context.Context) error { return verify() },
+		"demo":        demo,
+		"demo-finish": demoFinish,
+	}
+	if len(os.Args) != 2 || cmds[os.Args[1]] == nil {
+		fmt.Fprintln(os.Stderr, "usage: smoke run|verify|demo|demo-finish (see make smoke, make demo-full)")
 		os.Exit(2)
 	}
-	ctx := context.Background()
-	var err error
-	if os.Args[1] == "run" {
-		err = run(ctx)
-	} else {
-		err = verify()
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "\nsmoke: FAILED:", err)
+	demoMode = strings.HasPrefix(os.Args[1], "demo")
+	if err := cmds[os.Args[1]](context.Background()); err != nil {
+		if demoMode {
+			fmt.Fprintln(os.Stderr, "\ndemo: FAILED:", err)
+		} else {
+			fmt.Fprintln(os.Stderr, "\nsmoke: FAILED:", err)
+		}
 		os.Exit(1)
 	}
-	fmt.Printf("\nsmoke %s: OK\n", os.Args[1])
+	if !demoMode {
+		fmt.Printf("\nsmoke %s: OK\n", os.Args[1])
+	}
 }
 
 // dial opens a mutual-TLS connection to addr presenting the certificate of
@@ -120,7 +138,33 @@ func actor(ctx context.Context, kv ...string) context.Context {
 	return metadata.AppendToOutgoingContext(ctx, kv...)
 }
 
-func step(f string, a ...any) { fmt.Printf("\n== "+f+"\n", a...) }
+// demoMode is set for the demo's subcommands: the same steps then print as
+// indented detail under the demo's narration (demo.go).
+var demoMode bool
+
+// step names the call a step makes: a heading in the smoke, an indented
+// "> " line under the narration in the demo.
+func step(f string, a ...any) {
+	if demoMode {
+		fmt.Printf("    > "+f+"\n", a...)
+		return
+	}
+	fmt.Printf("\n== "+f+"\n", a...)
+}
+
+// outf prints a step's result: as is in the smoke, indented in the demo.
+func outf(f string, a ...any) {
+	s := fmt.Sprintf(f, a...)
+	if !demoMode {
+		fmt.Print(s)
+		return
+	}
+	for _, l := range strings.SplitAfter(s, "\n") {
+		if l != "" {
+			fmt.Print("      " + l)
+		}
+	}
+}
 
 func aed(minor int64) string {
 	sign := ""

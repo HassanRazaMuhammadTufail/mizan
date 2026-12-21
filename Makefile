@@ -62,7 +62,7 @@ export LEDGER_DAY_CLOSE_EVERY
         schema-test concurrency-test secrets certs up up-core down \
         kafka-up kafka-init kafka-check edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
         eod-login aml-login cards-login recon-login ledger-dsn service-dsns service-env payments-env ledger-ready services-ready cards-up \
-        jobs-build statements product-run eod-run recon-run smoke demo
+        jobs-build statements product-run eod-run recon-run smoke demo demo-full
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -245,7 +245,7 @@ recon-run: ## Run reconciliation: ARGS='run -date YYYY-MM-DD' (or show, suspense
 # eod and recon for the business day the smoke paid in, statements for the
 # last month that is over; then deploy/smoke checks their output. Each step
 # prints its result; any mismatch fails the target.
-SMOKE = docker run --rm --network "container:$$(docker compose --profile core ps -q rail)" \
+SMOKE_BASE = docker run --rm --network "container:$$(docker compose --profile core ps -q rail)" \
 	  -v "$(CURDIR)":/src:ro -w /src -v "$(CURDIR)/.certs:/certs:ro" \
 	  -v "$(CURDIR)/bin/smoke:/state" -v "$(CURDIR)/bin/statements:/statements:ro" \
 	  -v "$(CURDIR)/.secrets/payments_database_url:/run/secrets/payments_database_url:ro" \
@@ -253,8 +253,8 @@ SMOKE = docker run --rm --network "container:$$(docker compose --profile core ps
 	  -v "$(CURDIR)/.secrets/openbao_cards_token:/run/secrets/openbao_cards_token:ro" \
 	  -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build \
 	  --env-file .secrets/payments.env --env-file .secrets/cards.env \
-	  -e PAYEE_COOLING_OFF=$(PAYEE_COOLING_OFF) -e LEDGER_DAY_CLOSE_EVERY -e GOFLAGS=-buildvcs=false \
-	  $(GO_IMAGE) go run ./deploy/smoke
+	  -e PAYEE_COOLING_OFF=$(PAYEE_COOLING_OFF) -e LEDGER_DAY_CLOSE_EVERY -e GOFLAGS=-buildvcs=false
+SMOKE = $(SMOKE_BASE) $(GO_IMAGE) go run ./deploy/smoke
 JOB = docker compose --profile jobs run --rm --no-deps -T
 smoke: ## Smoke the whole platform: payments, rail, AML over Kafka, cards, eod, recon, statements
 	@mkdir -p bin/smoke bin/statements && rm -f bin/smoke/*
@@ -517,3 +517,29 @@ ledger-protoset: ## Compile the ledger contract for grpcurl into bin/ledger.prot
 
 demo: ledger-protoset ## Ledger demo over mutual TLS: accounts, transfer, hold, settle, two refusals
 	@scripts/ledger-demo.sh
+
+# The narrated demo of the whole platform against `make up`
+# (docs/runbooks/services.md, "The demo"): the smoke's code (deploy/smoke
+# demo, demo-finish) in the same container, plus the files a client of the
+# edge holds: the customer identity provider's signing key and the mobile
+# app's API key (customer tokens through Kong), and the staff people's
+# Keycloak passwords and TOTP secrets with the scripted-check client's
+# secret (staff tokens). Between the two halves, the eod and recon jobs for
+# the business day it paid in, as in make smoke.
+DEMO_SECRETS := customer_idp_rsa.key kong_key_mobile_app keycloak_edge_check_secret \
+	$(foreach u,analyst1 compliance1 ops1 supervisor1,keycloak_$(u)_password keycloak_$(u)_totp)
+DEMO = $(SMOKE_BASE) $(foreach f,$(DEMO_SECRETS),-v "$(CURDIR)/.secrets/$(f):/run/secrets/demo/$(f):ro") \
+	  $(GO_IMAGE) go run ./deploy/smoke
+.PHONY: demo-full
+demo-full: ## Narrated demo of the whole platform on make up: onboarding, maker-checker, payments, rail, cards, AML, eod, recon, a refusal
+	@mkdir -p bin/smoke bin/statements && rm -f bin/smoke/*
+	@$(DEMO) demo
+	@. bin/smoke/state.env && \
+	  echo "    > eod run -date $$SMOKE_DATE (the end-of-day job, docker compose run)" && \
+	  { $(JOB) eod run -date "$$SMOKE_DATE" -statements-dir /out > bin/smoke/eod.json 2> bin/smoke/eod.log || \
+	    { cat bin/smoke/eod.json bin/smoke/eod.log; echo "demo: FAILED: eod run"; exit 1; }; } && \
+	  echo "    > recon run -date $$SMOKE_DATE (the reconciliation job, docker compose run)" && \
+	  { $(JOB) recon run -date "$$SMOKE_DATE" > bin/smoke/recon.json 2> bin/smoke/recon.log || \
+	    { cat bin/smoke/recon.log; echo "demo: FAILED: recon run"; exit 1; }; }
+	@$(DEMO) demo-finish
+	@echo && echo "demo: done. The jobs' reports are in bin/smoke/ (eod.json, recon.json)."

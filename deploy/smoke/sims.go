@@ -83,7 +83,7 @@ func setRailDate(ctx context.Context, day string) error {
 	if err := call(ctx, http.MethodPut, railControl+"/businessdate", map[string]string{"date": day}, &cur); err != nil {
 		return err
 	}
-	fmt.Printf("rail business date %s\n", cur.Date)
+	outf("rail business date %s\n", cur.Date)
 	return nil
 }
 
@@ -126,7 +126,7 @@ func cardJourney(ctx context.Context, c clients, cu *customer, runID string) err
 		"merchant_id": "SMOKE" + strings.ToUpper(runID), "merchant_name": "Smoke Cafe", "mcc": "5814", "amount_minor": amount}, &a); err != nil {
 		return err
 	}
-	fmt.Printf("authorisation %s state=%s response=%s auth code=%s stand-in=%t card=%s rrn=%s\n", a.ID, a.State, a.ResponseCode,
+	outf("authorisation %s state=%s response=%s auth code=%s stand-in=%t card=%s rrn=%s\n", a.ID, a.State, a.ResponseCode,
 		a.AuthCode, a.StandIn, a.PANMasked, a.RRN)
 	if a.ResponseCode != "00" || a.StandIn {
 		return fmt.Errorf("authorisation: want response 00 from the issuer, got %q (stand-in %t)", a.ResponseCode, a.StandIn)
@@ -140,7 +140,7 @@ func cardJourney(ctx context.Context, c clients, cu *customer, runID string) err
 		map[string]int64{"amount_minor": amount}, &a); err != nil {
 		return err
 	}
-	fmt.Printf("authorisation %s state=%s captured=%s\n", a.ID, a.State, aed(a.Captured))
+	outf("authorisation %s state=%s captured=%s\n", a.ID, a.State, aed(a.Captured))
 	if a.Captured != amount {
 		return fmt.Errorf("capture: network shows %s captured, want %s", aed(a.Captured), aed(amount))
 	}
@@ -165,7 +165,7 @@ func cardBalance(ctx context.Context, c clients, cu *customer, posted, pending i
 		}
 		ok := a.GetPostedBalanceMinor() == posted && abs(a.GetPendingBalanceMinor()) == pending
 		if ok {
-			fmt.Printf("ledger: %s posted=%s pending=%s available=%s\n", cu.name, aed(a.GetPostedBalanceMinor()),
+			outf("ledger: %s posted=%s pending=%s available=%s\n", cu.name, aed(a.GetPostedBalanceMinor()),
 				aed(a.GetPendingBalanceMinor()), aed(a.GetAvailableBalanceMinor()))
 		}
 		return ok, fmt.Sprintf("%s posted %s pending %s, want posted %s pending %s", cu.name, aed(a.GetPostedBalanceMinor()),
@@ -218,7 +218,7 @@ func issueCard(ctx context.Context, pan iso8583.PAN, expiry iso8583.Expiry, cu *
 		AccountID: uuid.MustParse(cu.account), Currency: "AED", Expiry: expiry.Reveal()}); err != nil {
 		return "", fmt.Errorf("insert card: %w", store.Err(err))
 	}
-	fmt.Printf("card %s token %s expiry %s, account %s\n", pan, r.Token, expiry, cu.account)
+	outf("card %s token %s expiry %s, account %s\n", pan, r.Token, expiry, cu.account)
 	return r.Token, nil
 }
 
