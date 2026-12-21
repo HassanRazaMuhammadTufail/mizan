@@ -755,3 +755,33 @@ func TestBackoff(t *testing.T) {
 		}
 	}
 }
+
+// inertProduct is a product runner that posts nothing, as cmd/eod's
+// runner when products are not configured.
+type inertProduct struct{ calls *int }
+
+func (p inertProduct) RunDay(_ context.Context, d time.Time) (string, error) {
+	*p.calls++
+	return NotBuilt("products not configured for " + DateString(d)), nil
+}
+
+func (inertProduct) PostsNothing() {}
+
+// A runner that posts nothing has no posting to date wrongly, so the product
+// step runs it for a day the ledger has already closed (the compose stack:
+// the ledger closes each day on its own cut-off, then eod runs for it).
+func TestInertProductRunsForAClosedDay(t *testing.T) {
+	w := newWorld(date(t, "2026-02-28"))
+	d := date(t, "2026-02-27")
+	w.closed[DateString(d)] = time.Now()
+	var calls int
+	step := Config{Ledger: w, Product: inertProduct{&calls}}
+	out, err := step.product(context.Background(), Input{Date: d})
+	if err != nil || !IsNotBuilt(out) || calls != 1 {
+		t.Fatalf("out %q err %v calls %d", out, err, calls)
+	}
+	// A runner that posts keeps the refusal (TestWrongBusinessDate).
+	if _, err := (Config{Ledger: w, Product: product{w}}).product(context.Background(), Input{Date: d}); err == nil || !IsPermanent(err) {
+		t.Fatalf("posting runner on a closed day: %v", err)
+	}
+}
