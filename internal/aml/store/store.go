@@ -11,6 +11,8 @@
 //   - STR cases (strs.go): draft, approve, reject, withdraw and export,
 //     with the state machine and their audit rows in the database's
 //     triggers.
+//   - the triage worker's side (P5.4): alerts awaiting a draft, their
+//     evidence, advisory drafts and the daily model budget (triage.go).
 //
 // Everything stored is ids, amounts, codes and rule numbers; nothing here
 // can hold a name (ADR-007), except an STR's narrative (strs.go), which
@@ -53,7 +55,7 @@ var (
 	// ErrStatus is returned when the alert's status does not allow the
 	// change (MA001). The error wraps a StatusError naming the status.
 	ErrStatus = errors.New("store: alert status does not allow this change")
-	// ErrImmutable is raised by the database (MA002, MA004, MA005): a write
+	// ErrImmutable is raised by the database (MA002, MA004, MA005, MA011): a write
 	// the schema never allows. A bug, not a client error.
 	ErrImmutable = errors.New("store: change not allowed by the schema")
 	// ErrInvalid is a CHECK or foreign key violation: a bug in the caller's
@@ -157,7 +159,7 @@ func MapErr(err error) error {
 		if pe.Constraint == "strs_one_live_per_alert" {
 			return ErrLiveStr
 		}
-	case "MA002", "MA004", "MA005":
+	case "MA002", "MA004", "MA005", "MA011":
 		return fmt.Errorf("%w: %s", ErrImmutable, pe.Message)
 	}
 	return err

@@ -365,6 +365,135 @@ func (ns NullAmlStrState) Value() (driver.Value, error) {
 	return string(ns.AmlStrState), nil
 }
 
+type AmlTriageAction string
+
+const (
+	AmlTriageActionCloseFalsePositive AmlTriageAction = "close_false_positive"
+	AmlTriageActionCloseLowRisk       AmlTriageAction = "close_low_risk"
+	AmlTriageActionNeedsReview        AmlTriageAction = "needs_review"
+	AmlTriageActionEscalate           AmlTriageAction = "escalate"
+)
+
+func (e *AmlTriageAction) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AmlTriageAction(s)
+	case string:
+		*e = AmlTriageAction(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AmlTriageAction: %T", src)
+	}
+	return nil
+}
+
+type NullAmlTriageAction struct {
+	AmlTriageAction AmlTriageAction
+	Valid           bool // Valid is true if AmlTriageAction is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAmlTriageAction) Scan(value interface{}) error {
+	if value == nil {
+		ns.AmlTriageAction, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AmlTriageAction.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAmlTriageAction) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AmlTriageAction), nil
+}
+
+type AmlTriageOutcome string
+
+const (
+	AmlTriageOutcomeDrafted AmlTriageOutcome = "drafted"
+	AmlTriageOutcomeRefused AmlTriageOutcome = "refused"
+)
+
+func (e *AmlTriageOutcome) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AmlTriageOutcome(s)
+	case string:
+		*e = AmlTriageOutcome(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AmlTriageOutcome: %T", src)
+	}
+	return nil
+}
+
+type NullAmlTriageOutcome struct {
+	AmlTriageOutcome AmlTriageOutcome
+	Valid            bool // Valid is true if AmlTriageOutcome is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAmlTriageOutcome) Scan(value interface{}) error {
+	if value == nil {
+		ns.AmlTriageOutcome, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AmlTriageOutcome.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAmlTriageOutcome) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AmlTriageOutcome), nil
+}
+
+type AmlTriageRisk string
+
+const (
+	AmlTriageRiskLow    AmlTriageRisk = "low"
+	AmlTriageRiskMedium AmlTriageRisk = "medium"
+	AmlTriageRiskHigh   AmlTriageRisk = "high"
+)
+
+func (e *AmlTriageRisk) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AmlTriageRisk(s)
+	case string:
+		*e = AmlTriageRisk(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AmlTriageRisk: %T", src)
+	}
+	return nil
+}
+
+type NullAmlTriageRisk struct {
+	AmlTriageRisk AmlTriageRisk
+	Valid         bool // Valid is true if AmlTriageRisk is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAmlTriageRisk) Scan(value interface{}) error {
+	if value == nil {
+		ns.AmlTriageRisk, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AmlTriageRisk.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAmlTriageRisk) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AmlTriageRisk), nil
+}
+
 type AmlAlert struct {
 	ID                string
 	Rule              string
@@ -540,4 +669,35 @@ type AmlStrExport struct {
 	XmlBytes   int32
 	ExportedBy string
 	ExportedAt time.Time
+}
+
+type AmlTriageBudget struct {
+	Day       pgtype.Date
+	Calls     int32
+	Tokens    int64
+	UpdatedAt time.Time
+}
+
+type AmlTriageDraft struct {
+	ID                int64
+	AlertID           string
+	AlertVersion      int32
+	Outcome           AmlTriageOutcome
+	RiskLevel         NullAmlTriageRisk
+	RecommendedAction NullAmlTriageAction
+	Confidence        pgtype.Numeric
+	Rationale         []byte
+	Refs              []byte
+	RefusalCode       pgtype.Text
+	Model             string
+	PromptVersion     string
+	PromptSha256      []byte
+	ResponseSha256    []byte
+	LatencyMs         int32
+	Attempts          int16
+	PromptTokens      int32
+	CompletionTokens  int32
+	Service           string
+	Actor             string
+	CreatedAt         time.Time
 }

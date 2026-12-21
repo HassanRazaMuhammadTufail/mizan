@@ -32,18 +32,19 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AmlService_ListAlerts_FullMethodName    = "/mizan.aml.v1.AmlService/ListAlerts"
-	AmlService_GetAlert_FullMethodName      = "/mizan.aml.v1.AmlService/GetAlert"
-	AmlService_AssignAlert_FullMethodName   = "/mizan.aml.v1.AmlService/AssignAlert"
-	AmlService_CloseAlert_FullMethodName    = "/mizan.aml.v1.AmlService/CloseAlert"
-	AmlService_EscalateAlert_FullMethodName = "/mizan.aml.v1.AmlService/EscalateAlert"
-	AmlService_DraftStr_FullMethodName      = "/mizan.aml.v1.AmlService/DraftStr"
-	AmlService_GetStr_FullMethodName        = "/mizan.aml.v1.AmlService/GetStr"
-	AmlService_ListStrs_FullMethodName      = "/mizan.aml.v1.AmlService/ListStrs"
-	AmlService_ApproveStr_FullMethodName    = "/mizan.aml.v1.AmlService/ApproveStr"
-	AmlService_RejectStr_FullMethodName     = "/mizan.aml.v1.AmlService/RejectStr"
-	AmlService_WithdrawStr_FullMethodName   = "/mizan.aml.v1.AmlService/WithdrawStr"
-	AmlService_ExportStr_FullMethodName     = "/mizan.aml.v1.AmlService/ExportStr"
+	AmlService_ListAlerts_FullMethodName     = "/mizan.aml.v1.AmlService/ListAlerts"
+	AmlService_GetAlert_FullMethodName       = "/mizan.aml.v1.AmlService/GetAlert"
+	AmlService_AssignAlert_FullMethodName    = "/mizan.aml.v1.AmlService/AssignAlert"
+	AmlService_CloseAlert_FullMethodName     = "/mizan.aml.v1.AmlService/CloseAlert"
+	AmlService_EscalateAlert_FullMethodName  = "/mizan.aml.v1.AmlService/EscalateAlert"
+	AmlService_DraftStr_FullMethodName       = "/mizan.aml.v1.AmlService/DraftStr"
+	AmlService_GetStr_FullMethodName         = "/mizan.aml.v1.AmlService/GetStr"
+	AmlService_ListStrs_FullMethodName       = "/mizan.aml.v1.AmlService/ListStrs"
+	AmlService_ApproveStr_FullMethodName     = "/mizan.aml.v1.AmlService/ApproveStr"
+	AmlService_RejectStr_FullMethodName      = "/mizan.aml.v1.AmlService/RejectStr"
+	AmlService_WithdrawStr_FullMethodName    = "/mizan.aml.v1.AmlService/WithdrawStr"
+	AmlService_ExportStr_FullMethodName      = "/mizan.aml.v1.AmlService/ExportStr"
+	AmlService_GetTriageDraft_FullMethodName = "/mizan.aml.v1.AmlService/GetTriageDraft"
 )
 
 // AmlServiceClient is the client API for AmlService service.
@@ -91,6 +92,11 @@ type AmlServiceClient interface {
 	// records the export with the file's SHA-256. The caller must be a
 	// compliance officer. The file is the same, byte for byte, every time.
 	ExportStr(ctx context.Context, in *ExportStrRequest, opts ...grpc.CallOption) (*ExportStrResponse, error)
+	// GetTriageDraft returns the newest advisory triage draft for an alert,
+	// written by the triage worker (docs/design/aml-triage.md). A draft is
+	// advice for the analyst: it never changes the alert. The read is
+	// audited.
+	GetTriageDraft(ctx context.Context, in *GetTriageDraftRequest, opts ...grpc.CallOption) (*GetTriageDraftResponse, error)
 }
 
 type amlServiceClient struct {
@@ -221,6 +227,16 @@ func (c *amlServiceClient) ExportStr(ctx context.Context, in *ExportStrRequest, 
 	return out, nil
 }
 
+func (c *amlServiceClient) GetTriageDraft(ctx context.Context, in *GetTriageDraftRequest, opts ...grpc.CallOption) (*GetTriageDraftResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetTriageDraftResponse)
+	err := c.cc.Invoke(ctx, AmlService_GetTriageDraft_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AmlServiceServer is the server API for AmlService service.
 // All implementations must embed UnimplementedAmlServiceServer
 // for forward compatibility.
@@ -266,6 +282,11 @@ type AmlServiceServer interface {
 	// records the export with the file's SHA-256. The caller must be a
 	// compliance officer. The file is the same, byte for byte, every time.
 	ExportStr(context.Context, *ExportStrRequest) (*ExportStrResponse, error)
+	// GetTriageDraft returns the newest advisory triage draft for an alert,
+	// written by the triage worker (docs/design/aml-triage.md). A draft is
+	// advice for the analyst: it never changes the alert. The read is
+	// audited.
+	GetTriageDraft(context.Context, *GetTriageDraftRequest) (*GetTriageDraftResponse, error)
 	mustEmbedUnimplementedAmlServiceServer()
 }
 
@@ -311,6 +332,9 @@ func (UnimplementedAmlServiceServer) WithdrawStr(context.Context, *WithdrawStrRe
 }
 func (UnimplementedAmlServiceServer) ExportStr(context.Context, *ExportStrRequest) (*ExportStrResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ExportStr not implemented")
+}
+func (UnimplementedAmlServiceServer) GetTriageDraft(context.Context, *GetTriageDraftRequest) (*GetTriageDraftResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetTriageDraft not implemented")
 }
 func (UnimplementedAmlServiceServer) mustEmbedUnimplementedAmlServiceServer() {}
 func (UnimplementedAmlServiceServer) testEmbeddedByValue()                    {}
@@ -549,6 +573,24 @@ func _AmlService_ExportStr_Handler(srv interface{}, ctx context.Context, dec fun
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AmlService_GetTriageDraft_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetTriageDraftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AmlServiceServer).GetTriageDraft(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AmlService_GetTriageDraft_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AmlServiceServer).GetTriageDraft(ctx, req.(*GetTriageDraftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AmlService_ServiceDesc is the grpc.ServiceDesc for AmlService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -603,6 +645,10 @@ var AmlService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ExportStr",
 			Handler:    _AmlService_ExportStr_Handler,
+		},
+		{
+			MethodName: "GetTriageDraft",
+			Handler:    _AmlService_GetTriageDraft_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

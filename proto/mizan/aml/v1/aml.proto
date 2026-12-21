@@ -70,6 +70,12 @@ service AmlService {
   // records the export with the file's SHA-256. The caller must be a
   // compliance officer. The file is the same, byte for byte, every time.
   rpc ExportStr(ExportStrRequest) returns (ExportStrResponse);
+
+  // GetTriageDraft returns the newest advisory triage draft for an alert,
+  // written by the triage worker (docs/design/aml-triage.md). A draft is
+  // advice for the analyst: it never changes the alert. The read is
+  // audited.
+  rpc GetTriageDraft(GetTriageDraftRequest) returns (GetTriageDraftResponse);
 }
 
 // StrState is where a suspicious transaction report case is.
@@ -177,6 +183,10 @@ enum ErrorReason {
   // FAILED_PRECONDITION. The service has no reporting entity id configured,
   // so it cannot export.
   ERROR_REASON_REPORTING_NOT_CONFIGURED = 14;
+
+  // NOT_FOUND. The alert exists but has no triage draft yet. (Numbered
+  // apart from the STR workflow's reasons, 8 to 14.)
+  ERROR_REASON_TRIAGE_DRAFT_NOT_FOUND = 20;
 }
 
 // Alert is one pattern instance: a rule, the customers involved and a time
@@ -397,4 +407,85 @@ message ExportStrResponse {
   bytes xml = 2;
   // Hex SHA-256 of xml, as recorded.
   string xml_sha256 = 3;
+}
+
+// TriageOutcome says whether the worker produced a draft.
+enum TriageOutcome {
+  TRIAGE_OUTCOME_UNSPECIFIED = 0;
+  // The model's answer passed validation; the fields below are set.
+  TRIAGE_OUTCOME_DRAFTED = 1;
+  // No usable draft: the answer failed validation, the prompt failed the
+  // PII guard, or the provider rejected the request. refusal_code says
+  // which; the refused text is not kept.
+  TRIAGE_OUTCOME_REFUSED = 2;
+}
+
+// TriageRisk is the model's risk rating.
+enum TriageRisk {
+  TRIAGE_RISK_UNSPECIFIED = 0;
+  TRIAGE_RISK_LOW = 1;
+  TRIAGE_RISK_MEDIUM = 2;
+  TRIAGE_RISK_HIGH = 3;
+}
+
+// TriageAction is what the draft recommends the analyst consider. Nothing
+// is done automatically.
+enum TriageAction {
+  TRIAGE_ACTION_UNSPECIFIED = 0;
+  TRIAGE_ACTION_CLOSE_FALSE_POSITIVE = 1;
+  TRIAGE_ACTION_CLOSE_LOW_RISK = 2;
+  TRIAGE_ACTION_NEEDS_REVIEW = 3;
+  TRIAGE_ACTION_ESCALATE = 4;
+}
+
+// TriagePoint is one rationale point and the evidence it cites.
+message TriagePoint {
+  // The model's text, validated: plain, at most 280 characters, naming
+  // parties only by the references in TriageDraft.references.
+  string point = 1;
+  // AML event ids ("<payment>:in" or "<payment>:out") from the alert's
+  // evidence.
+  repeated string evidence_event_ids = 2;
+}
+
+// TriageDraft is an advisory triage of one version of an alert.
+message TriageDraft {
+  string alert_id = 1;
+  // The alert version the draft was made from.
+  int32 alert_version = 2;
+  TriageOutcome outcome = 3;
+  TriageRisk risk_level = 4;
+  TriageAction recommended_action = 5;
+  // 0 to 1, as the model stated it.
+  double confidence = 6;
+  repeated TriagePoint rationale = 7;
+  // The opaque references the prompt used (E1, C1, X1, P1) and the ids
+  // they stand for, to read the points.
+  map<string, string> references = 8;
+  // Set when REFUSED, for example "unknown_evidence" or "invalid_action".
+  string refusal_code = 9;
+  // Provider and model, for example "deepseek/deepseek-flash".
+  string model = 10;
+  string prompt_version = 11;
+  // Hex SHA-256 of the prompt and of the raw answer, for audit.
+  string prompt_sha256 = 12;
+  string response_sha256 = 13;
+  int32 latency_ms = 14;
+  int32 attempts = 15;
+  int32 prompt_tokens = 16;
+  int32 completion_tokens = 17;
+  google.protobuf.Timestamp created_at = 18;
+}
+
+message GetTriageDraftRequest {
+  string alert_id = 1;
+}
+
+message GetTriageDraftResponse {
+  TriageDraft draft = 1;
+  // The alert's current version.
+  int32 alert_version = 2;
+  // The alert has changed since the draft was made (a newer draft may be
+  // on its way).
+  bool stale = 3;
 }

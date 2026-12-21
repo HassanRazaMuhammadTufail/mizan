@@ -42,6 +42,7 @@ func (p Policy) Allows(method, service string) bool {
 //	DraftStr, GetStr, ListStrs  x
 //	Approve/Reject/Withdraw/
 //	ExportStr                   x
+//	GetTriageDraft              x
 //	grpc.health.v1.Health/*  any client with a verified certificate
 //	gRPC reflection          the same (only with GRPC_REFLECTION=true)
 //
@@ -49,18 +50,19 @@ func (p Policy) Allows(method, service string) bool {
 // otherwise. TestPolicyCoversEveryRPC fails until a new RPC has a row.
 func AmlPolicy() Policy {
 	return Policy{
-		amlv1.AmlService_ListAlerts_FullMethodName:    {Console, StaffAPI},
-		amlv1.AmlService_GetAlert_FullMethodName:      {Console, StaffAPI},
-		amlv1.AmlService_AssignAlert_FullMethodName:   {Console, StaffAPI},
-		amlv1.AmlService_CloseAlert_FullMethodName:    {Console, StaffAPI},
-		amlv1.AmlService_EscalateAlert_FullMethodName: {Console, StaffAPI},
-		amlv1.AmlService_DraftStr_FullMethodName:      {Console, StaffAPI},
-		amlv1.AmlService_GetStr_FullMethodName:        {Console, StaffAPI},
-		amlv1.AmlService_ListStrs_FullMethodName:      {Console, StaffAPI},
-		amlv1.AmlService_ApproveStr_FullMethodName:    {Console, StaffAPI},
-		amlv1.AmlService_RejectStr_FullMethodName:     {Console, StaffAPI},
-		amlv1.AmlService_WithdrawStr_FullMethodName:   {Console, StaffAPI},
-		amlv1.AmlService_ExportStr_FullMethodName:     {Console, StaffAPI},
+		amlv1.AmlService_ListAlerts_FullMethodName:     {Console, StaffAPI},
+		amlv1.AmlService_GetAlert_FullMethodName:       {Console, StaffAPI},
+		amlv1.AmlService_AssignAlert_FullMethodName:    {Console, StaffAPI},
+		amlv1.AmlService_CloseAlert_FullMethodName:     {Console, StaffAPI},
+		amlv1.AmlService_EscalateAlert_FullMethodName:  {Console, StaffAPI},
+		amlv1.AmlService_DraftStr_FullMethodName:       {Console, StaffAPI},
+		amlv1.AmlService_GetStr_FullMethodName:         {Console, StaffAPI},
+		amlv1.AmlService_ListStrs_FullMethodName:       {Console, StaffAPI},
+		amlv1.AmlService_ApproveStr_FullMethodName:     {Console, StaffAPI},
+		amlv1.AmlService_RejectStr_FullMethodName:      {Console, StaffAPI},
+		amlv1.AmlService_WithdrawStr_FullMethodName:    {Console, StaffAPI},
+		amlv1.AmlService_ExportStr_FullMethodName:      {Console, StaffAPI},
+		amlv1.AmlService_GetTriageDraft_FullMethodName: {Console, StaffAPI},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},
