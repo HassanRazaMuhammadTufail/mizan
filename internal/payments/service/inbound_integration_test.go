@@ -75,17 +75,11 @@ func testSanctions(t *testing.T) *sanctions.List {
 	return l
 }
 
-// openSuspense opens the suspense account inbound payments wait in, and
-// adds the ledger transaction code that moves money into it: exactly the
-// row ledger migration 00004 is to add (docs/design/payments.md, "Needed
-// from the ledger"); this repository's ledger does not have it yet.
+// openSuspense opens the suspense account inbound payments wait in. The
+// payment_suspense code that moves money into it comes from ledger
+// migration 00004.
 func (e *env) openSuspense(t *testing.T) uuid.UUID {
 	t.Helper()
-	if _, err := e.ldb.Owner.Exec(context.Background(), `INSERT INTO ledger.txn_codes VALUES
-		('payment_suspense', 'Inbound payment held in suspense while compliance reviews it, or released from it',
-		 '{payments}', '{posted}', '{customer,settlement,suspense}')`); err != nil {
-		t.Fatal(err)
-	}
 	a, err := e.ledger.OpenAccount(callAs("prove", "system:test", ""), &ledgerv1.OpenAccountRequest{
 		Code: "suspense:test:AED", Type: ledgerv1.AccountType_ACCOUNT_TYPE_LIABILITY,
 		AccountClass: ledgerv1.AccountClass_ACCOUNT_CLASS_SUSPENSE, Currency: "AED"})
