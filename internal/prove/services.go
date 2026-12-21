@@ -41,6 +41,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/envelope"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken/usertokentest"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/rail"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/screening"
 )
@@ -55,6 +56,10 @@ var serviceCertNames = []string{"customers", "onboarding", "console", "api", "si
 
 // Rail participants in the phase 3 scenarios.
 const (
+	// customerIssuer is the iss of the harness's customer identity provider,
+	// the demo's (deploy/kong/customer-token.sh).
+	customerIssuer = "mizan-customer-idp-demo"
+
 	mizanBIC = "MIZNAEA0XXX"
 	otherBIC = "FKRLAEA0XXX"
 	// gateLease is the payments service's lease: short, so a retry after a
@@ -109,6 +114,12 @@ type Services struct {
 	// aml is the AML service the phase 5 scenarios share: the first sets it
 	// up, the second drafts and files reports from its alerts.
 	aml *amlEnv
+
+	// idp is the throwaway customer identity provider whose key, issuer and
+	// audience customers and payments pin. Every harness client of theirs
+	// sends a fresh token for the subject of each customer actor
+	// (usertokentest.KongInterceptor), as Kong would.
+	idp *usertokentest.Issuer
 }
 
 // crashingLedger is the payments service's ledger client, which can lose
@@ -143,6 +154,14 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 		holdBound: e.Target.HoldExpiryEvery + 2*time.Second, emb: e,
 	}
 	log := e.log
+	if s.idp, err = usertokentest.New(); err != nil {
+		return nil, err
+	}
+	// No certificate may assert a customer actor without the customer's
+	// token, so every harness client of customers and payments sends one
+	// whenever it acts for a customer, as Kong (or payments, forwarding the
+	// request's token) would.
+	withToken := grpc.WithUnaryInterceptor(s.idp.KongInterceptor(customerIssuer))
 	ledgerCC := func(name string) (*grpc.ClientConn, error) { return e.dialTLS(e.ledgerAddr, name) }
 	adm, err := ledgerCC("prove")
 	if err != nil {
@@ -191,7 +210,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	csvc, err := customerssvc.New(customerssvc.Deps{
 		Store: cst, Kyc: cst, Screening: cst, Changes: cst, Pii: cst, Lists: s.lists,
 		Ledger: custledger.New(ledgerv1.NewLedgerServiceClient(custLedgerConn)), Verifier: customerssvc.MockIDVerifier{Reject: s.rejectID},
-		Sealer: ciph, Hasher: keys, Identity: customerssvc.CertIdentity{}, Logger: log,
+		Sealer: ciph, Hasher: keys, Identity: customerssvc.CertIdentity{CustomerTokens: s.idp.Verifier(customerIssuer)}, Logger: log,
 	})
 	if err != nil {
 		return nil, err
@@ -214,7 +233,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	}
 	s.custAddr = custAddr
 	for _, caller := range []string{"onboarding", "console", "prove", "payments"} {
-		cc, err := e.dialTLS(custAddr, caller)
+		cc, err := e.dialTLS(custAddr, caller, withToken)
 		if err != nil {
 			return nil, err
 		}
@@ -300,7 +319,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	s.holdCrash = &crashingLedger{Ledger: payledger.New(ledgerv1.NewLedgerServiceClient(payLedgerConn))}
 	psvc, err := paymentssvc.New(paymentssvc.Deps{
 		Store: pst, Ledger: s.holdCrash, Customers: customersclient.New(customersv1.NewCustomerServiceClient(payCustConn)),
-		Identity: paymentssvc.CertIdentity{}, Logger: log, Lease: gateLease, CallTimeout: 30 * time.Second,
+		Identity: paymentssvc.CertIdentity{CustomerTokens: s.idp.Verifier(customerIssuer)}, Logger: log, Lease: gateLease, CallTimeout: 30 * time.Second,
 		Rail: rc, RailConfig: paymentssvc.RailConfig{BIC: mizanBIC, SettlementAccountID: s.settlement},
 	})
 	if err != nil {
@@ -326,7 +345,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	}
 	s.payAddr = payAddr
 	for _, caller := range []string{"api", "console", "prove"} {
-		cc, err := e.dialTLS(payAddr, caller)
+		cc, err := e.dialTLS(payAddr, caller, withToken)
 		if err != nil {
 			return nil, err
 		}
@@ -337,7 +356,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 
 // dialTLS opens a gRPC connection to addr with the named client
 // certificate.
-func (e *Embedded) dialTLS(addr, name string) (*grpc.ClientConn, error) {
+func (e *Embedded) dialTLS(addr, name string, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
 	f, ok := e.certs[name]
 	if !ok {
 		return nil, fmt.Errorf("prove: no certificate for %q", name)
@@ -346,7 +365,7 @@ func (e *Embedded) dialTLS(addr, name string) (*grpc.ClientConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	cc, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
+	cc, err := grpc.NewClient(addr, append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(cfg))}, opts...)...)
 	if err != nil {
 		return nil, err
 	}

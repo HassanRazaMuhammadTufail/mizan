@@ -27,9 +27,9 @@ wired.
 | `customers.events.v1` | `customers` | `customers.outbox` (migration customers 00006) | customer, KYC, screening and change events |
 
 `cards.events.v1` is new: `deploy/kafka/init.sh` creates it and grants
-`User:cards` Write and IdempotentWrite. No consumer reads it yet, and the
-compose stack does not yet issue `cards` a Kafka client certificate or run
-the publishers (`OUTBOX_DATABASE_URL` unset: publishing off).
+`User:cards` Write and IdempotentWrite. No consumer reads it yet. Compose
+runs the ledger, customers, payments and cards publishers, each with its
+publisher login and its service certificate as the Kafka principal.
 
 ## Ledger (`proto/mizan/events/v1/ledger_events.proto`)
 

@@ -41,6 +41,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/envelope"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken/usertokentest"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/screening"
 )
 
@@ -219,7 +220,7 @@ func newEnvTraced(t *testing.T, tp *otel.Provider, opts ...func(*env, *Deps)) *e
 	}
 	csvc, err := customerssvc.New(customerssvc.Deps{Store: cst, Kyc: cst, Screening: cst, Changes: cst, Pii: cst, Lists: lists, Ledger: cl,
 		Verifier: customerssvc.MockIDVerifier{},
-		Sealer:   ciph, Hasher: keys, Identity: customerssvc.MetadataIdentity{}, Logger: quiet})
+		Sealer:   ciph, Hasher: keys, Identity: customerssvc.MetadataIdentity{CustomerTokens: testIDP.Verifier(testIssuer)}, Logger: quiet})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -262,7 +263,7 @@ func newEnvTraced(t *testing.T, tp *otel.Provider, opts ...func(*env, *Deps)) *e
 	// history), behind a switch a test can turn to other rules.
 	e.fraud = &switchDecider{}
 	e.fraud.def = e.fraudEngine(t, fraud.DefaultConfig())
-	deps := Deps{Store: pst, Ledger: e.crash, Customers: pc, Identity: MetadataIdentity{}, Logger: log,
+	deps := Deps{Store: pst, Ledger: e.crash, Customers: pc, Identity: MetadataIdentity{CustomerTokens: testIDP.Verifier(testIssuer)}, Logger: log,
 		Lease: testLease, CallTimeout: time.Minute, Fraud: e.fraud,
 		StepUp: fraud.MockStepUp{Key: []byte("payments-test-step-up-key"), Code: testStepUpCode}}
 	for _, o := range opts {
@@ -282,10 +283,31 @@ func newEnvTraced(t *testing.T, tp *otel.Provider, opts ...func(*env, *Deps)) *e
 	return e
 }
 
+// testIDP is the customer identity provider the integration env's
+// customers and payments trust (MetadataIdentity with a verifier): every
+// customer actor needs its token, as in production, so payments' calls to
+// customers carry the token of the request they serve.
+var testIDP = func() *usertokentest.Issuer {
+	i, err := usertokentest.New()
+	if err != nil {
+		panic(err)
+	}
+	return i
+}()
+
+// callAs calls as svc for actor. A customer actor gets a token for its
+// subject, as Kong forwards it.
 func callAs(svc, actor, clientID string) context.Context {
 	kv := []string{ServiceHeader, svc, ActorHeader, actor}
 	if clientID != "" {
 		kv = append(kv, ClientIDHeader, clientID)
+	}
+	if sub, ok := strings.CutPrefix(actor, "customer:"); ok {
+		tok, err := testIDP.Mint(sub, testIssuer, 5*time.Minute)
+		if err != nil {
+			panic(err)
+		}
+		kv = append(kv, "authorization", "Bearer "+tok)
 	}
 	return metadata.AppendToOutgoingContext(context.Background(), kv...)
 }
@@ -762,7 +784,8 @@ func TestInternalTransfers(t *testing.T) {
 			{callAs("customers", "system:x", ""), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_RPC_NOT_ALLOWED},
 			{callAs("payments", "system:x", ""), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_RPC_NOT_ALLOWED},
 			{asCustomer(bob), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH},
-			{callAs(API, "user:staff1", "mobile-app"), codes.PermissionDenied, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_MISMATCH},
+			// The customer plane carries customer actors only: refused before actFor.
+			{callAs(API, "user:staff1", "mobile-app"), codes.Unauthenticated, paymentsv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING},
 			{callAs(API, actorOf(alice), ""), codes.Unauthenticated, paymentsv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING},
 		} {
 			_, err := e.client.CreateInternalTransfer(c.ctx, req)
@@ -901,4 +924,34 @@ func TestInternalTransfers(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestCustomerTokenEndToEnd: a customer's request reaches payments with
+// the customer's token, and payments forwards that token to customers with
+// the customer actor, which customers requires; no service gets a customer
+// actor past customers on its word.
+func TestCustomerTokenEndToEnd(t *testing.T) {
+	e := newEnv(t)
+	cid, _ := e.customer(t, true, 0)
+	// ListPayments resolves the actor through customers: only possible if
+	// payments forwarded the token.
+	if _, err := e.client.ListPayments(asCustomer(cid), &paymentsv1.ListPaymentsRequest{CustomerId: cid.String()}); err != nil {
+		t.Fatalf("customer's request through payments: %v", err)
+	}
+	// The customer's request without a token is refused by payments.
+	bare := metadata.AppendToOutgoingContext(context.Background(), ServiceHeader, API, ActorHeader, actorOf(cid), ClientIDHeader, "mobile-app")
+	_, err := e.client.ListPayments(bare, &paymentsv1.ListPaymentsRequest{CustomerId: cid.String()})
+	wantReason(t, err, codes.Unauthenticated, paymentsv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING)
+	// payments (or prove) asserting the customer actor to customers without
+	// the token is refused; with it, accepted.
+	for _, svc := range []string{"payments", "prove"} {
+		bare := metadata.AppendToOutgoingContext(context.Background(), ServiceHeader, svc, ActorHeader, actorOf(cid))
+		if _, err := e.customers.ResolveCustomerActor(bare, &customersv1.ResolveCustomerActorRequest{}); status.Code(err) != codes.Unauthenticated {
+			t.Fatalf("%s without the token: %v, want UNAUTHENTICATED", svc, err)
+		}
+		r, err := e.customers.ResolveCustomerActor(callAs(svc, actorOf(cid), ""), &customersv1.ResolveCustomerActorRequest{})
+		if err != nil || r.GetCustomerId() != cid.String() {
+			t.Fatalf("%s with the token: %v %v", svc, r, err)
+		}
+	}
 }

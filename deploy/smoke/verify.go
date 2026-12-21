@@ -13,13 +13,17 @@ import (
 )
 
 // verify checks what the jobs make smoke ran wrote: eod's report for D,
-// recon's report for D, and the statement.
+// the Wakala profit eod accrued for D in the ledger, recon's report for D,
+// and the statement.
 func verify() error {
 	st, err := readState()
 	if err != nil {
 		return err
 	}
 	if err := verifyEOD(st); err != nil {
+		return err
+	}
+	if err := verifyWakala(st); err != nil {
 		return err
 	}
 	if err := verifyRecon(st); err != nil {
@@ -59,11 +63,11 @@ func verifyEOD(st *State) error {
 	if !r.Complete || !strings.HasPrefix(r.Date, st.BusinessDate) {
 		return fmt.Errorf("eod for %s is not complete (report date %s)", st.BusinessDate, r.Date)
 	}
-	// compose configures eod's reconcile step (#141): it must have run, not
-	// reported NOT BUILT.
+	// compose configures eod's reconcile step (#141), its product step and
+	// its close (#158): each must have run, not reported NOT BUILT.
 	for _, s := range r.NotBuilt {
-		if s == "reconcile" {
-			return fmt.Errorf("eod for %s did not reconcile: the step reports NOT BUILT", st.BusinessDate)
+		if s == "reconcile" || s == "product" {
+			return fmt.Errorf("eod for %s did not run its %s step: it reports NOT BUILT", st.BusinessDate, s)
 		}
 	}
 	return nil

@@ -18,6 +18,12 @@
 //	DAY_CLOSE_CUTOFF     wall-clock cut-off of the business day in Asia/Dubai, HH:MM, default 24:00
 //	DAY_CLOSE_EVERY      instead of a cut-off, close each day after it has been open
 //	                     this long (e.g. 5m), for demos. Not with DAY_CLOSE_CUTOFF.
+//	DAY_CLOSE_MANUAL     "true": no cut-off and no timer; a day closes only when end of
+//	                     day asks (CloseBusinessDay, the "eod" certificate). For local
+//	                     stacks. Not with DAY_CLOSE_CUTOFF or DAY_CLOSE_EVERY.
+//	                     With DAY_CLOSE_EVERY or DAY_CLOSE_MANUAL business days are not
+//	                     tied to the wall clock, so CloseBusinessDay may close an open
+//	                     day dated after today in Asia/Dubai; with a cut-off it may not.
 //	OPENBAO_ADDR         if set, day seals are signed through OpenBao transit; see
 //	                     seal.LoadTransitConfig for OPENBAO_TOKEN(_FILE) and the rest
 //	OUTBOX_DATABASE_URL(_FILE)  Postgres DSN of a mizan_ledger_publisher login,
@@ -75,6 +81,10 @@ type ledgerConfig struct {
 
 	DayClose     worker.Schedule
 	DayCloseDesc string // for the start-up log
+	// CloseAhead: business days are not tied to the wall clock (DAY_CLOSE_EVERY
+	// or DAY_CLOSE_MANUAL), so CloseBusinessDay may close a day dated after
+	// today in Asia/Dubai (service.AllowCloseAhead).
+	CloseAhead bool
 
 	// Transit is set when OPENBAO_ADDR is: day seals are then signed.
 	Transit *seal.TransitConfig
@@ -107,11 +117,17 @@ func loadLedgerConfig(lookup func(string) (string, bool), readFile func(string) 
 
 	every := l.Duration("DAY_CLOSE_EVERY", 0)
 	cutoff, cutoffSet := lookup("DAY_CLOSE_CUTOFF")
+	cutoffSet = cutoffSet && cutoff != ""
+	manual := boolean("DAY_CLOSE_MANUAL")
 	switch {
-	case every > 0 && cutoffSet && cutoff != "":
+	case manual && (every > 0 || cutoffSet):
+		problems = append(problems, errors.New("DAY_CLOSE_MANUAL is true and DAY_CLOSE_CUTOFF or DAY_CLOSE_EVERY is set; set one"))
+	case every > 0 && cutoffSet:
 		problems = append(problems, errors.New("DAY_CLOSE_CUTOFF and DAY_CLOSE_EVERY are both set; set one"))
+	case manual:
+		c.DayClose, c.DayCloseDesc, c.CloseAhead = worker.Manual{}, "manual (end of day closes each day)", true
 	case every > 0:
-		c.DayClose, c.DayCloseDesc = worker.Every(every), "every "+every.String()
+		c.DayClose, c.DayCloseDesc, c.CloseAhead = worker.Every(every), "every "+every.String(), true
 	default:
 		cutoff = l.Optional("DAY_CLOSE_CUTOFF", "24:00")
 		dubai, err := worker.Dubai()
@@ -186,6 +202,9 @@ func run(ctx context.Context) error {
 	}
 
 	svc := service.New(store.New(pool), identity, log)
+	if lc.CloseAhead {
+		svc.AllowCloseAhead()
+	}
 	opts.Reflection, opts.Logger = lc.Reflection, log
 	opts.Extra = tracing.ServerOptions()
 	srv := service.NewGRPCServer(svc, opts)

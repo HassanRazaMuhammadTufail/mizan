@@ -51,16 +51,19 @@ goose = PGPASSWORD="$$(cat .secrets/$(1)_migrate_password)" \
 	go run -tags '$(GOOSE_TAGS)' $(GOOSE_PKG) -dir /migrations/$(1) postgres \
 	'host=localhost port=5432 dbname=$(1) user=mizan_$(1)_migrate sslmode=verify-full sslrootcert=/ca.crt'
 
-# The ledger's demo business day (compose.yaml): the ledger closes a day once
-# it has been open this long, checking every 30s. Exported so compose and
-# make smoke agree; LEDGER_DAY_CLOSE_EVERY= (empty) means the real 24:00
-# Asia/Dubai cut-off.
-LEDGER_DAY_CLOSE_EVERY ?= 30s
-export LEDGER_DAY_CLOSE_EVERY
+# How the local ledger closes business days (compose.yaml). Manual (the
+# default): only end of day closes a day (the eod job, which also runs the
+# product engine first). LEDGER_DAY_CLOSE_MANUAL=false gives the real 24:00
+# Asia/Dubai cut-off, or with LEDGER_DAY_CLOSE_EVERY=30s a day that closes
+# itself after 30 to 60s. Exported so compose and make smoke agree; make
+# smoke refuses anything but manual.
+LEDGER_DAY_CLOSE_MANUAL ?= true
+LEDGER_DAY_CLOSE_EVERY ?=
+export LEDGER_DAY_CLOSE_MANUAL LEDGER_DAY_CLOSE_EVERY
 
 .PHONY: ready help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up up-core down \
-        kafka-up kafka-init kafka-check edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
+        kafka-up kafka-init kafka-ui kafka-check triage-live triage-fake edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
         eod-login aml-login cards-login recon-login ledger-dsn service-dsns service-env payments-env ledger-ready services-ready cards-up \
         jobs-build statements product-run eod-run recon-run smoke demo demo-full
 
@@ -119,7 +122,9 @@ secrets: ## Create local secrets for compose (git-ignored)
 	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token openbao_customers_token openbao_cards_token \
 	  customers_migrate_password customers_app_password payments_migrate_password payments_app_password payments_counterparty_ref_key \
 	  eod_migrate_password eod_app_password eod_ledger_reader_password aml_migrate_password aml_app_password \
-	  cards_migrate_password cards_app_password recon_migrate_password recon_app_password $(EDGE_SECRETS); do \
+	  cards_migrate_password cards_app_password recon_migrate_password recon_app_password \
+	  ledger_publisher_password customers_publisher_password payments_publisher_password cards_publisher_password \
+	  aml_triage_password $(EDGE_SECRETS); do \
 	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
 	done
 	@for k in customer_idp_rsa keycloak_realm_rsa; do \
@@ -155,8 +160,13 @@ service-dsns:
 	$(call dsn,eod_database_url,mizan_eod_app_login,eod_app_password,eod)
 	$(call dsn,eod_ledger_database_url,mizan_eod_ledger_reader,eod_ledger_reader_password,ledger)
 	$(call dsn,aml_database_url,mizan_aml_app_login,aml_app_password,aml)
+	$(call dsn,aml_triage_database_url,mizan_aml_triage_login,aml_triage_password,aml)
 	$(call dsn,cards_database_url,mizan_cards_app_login,cards_app_password,cards)
 	$(call dsn,recon_database_url,mizan_recon_app_login,recon_app_password,recon)
+	$(call dsn,ledger_outbox_database_url,mizan_ledger_publisher_login,ledger_publisher_password,ledger)
+	$(call dsn,customers_outbox_database_url,mizan_customers_publisher_login,customers_publisher_password,customers)
+	$(call dsn,payments_outbox_database_url,mizan_payments_publisher_login,payments_publisher_password,payments)
+	$(call dsn,cards_outbox_database_url,mizan_cards_publisher_login,cards_publisher_password,cards)
 
 # Ledger account ids the ledger migrations generate, read after migrating
 # into env files compose passes on (.secrets/, git-ignored):
@@ -195,6 +205,8 @@ up: secrets certs ## Start the whole platform: core, cards, Kafka + AML, edge; b
 	@$(MAKE) --no-print-directory kafka-up
 	docker compose --profile events up -d --build aml
 	@$(MAKE) --no-print-directory ready NAME=aml PORT=$${AML_HTTP_PORT:-8186}
+	docker compose --profile ai up -d --build aml-triage
+	@$(MAKE) --no-print-directory ready NAME=aml-triage PORT=$${AML_TRIAGE_HTTP_PORT:-8189}
 	@$(MAKE) --no-print-directory edge-up
 	@$(MAKE) --no-print-directory jobs-build
 
@@ -242,18 +254,22 @@ recon-run: ## Run reconciliation: ARGS='run -date YYYY-MM-DD' (or show, suspense
 # listen (loopback only) and the compose network's names resolve. It
 # presents, for each call, the certificate of the service that would make it
 # in production. Then the jobs, as docker compose run would in production:
-# eod and recon for the business day the smoke paid in, statements for the
-# last month that is over; then deploy/smoke checks their output. Each step
-# prints its result; any mismatch fails the target.
+# eod for the business day the smoke paid in, which runs the product engine
+# over the smoke's book (bin/smoke/book.json: one Wakala contract, which
+# accrues profit that day) and then closes the day; recon for that day;
+# statements for the last month that is over. Then deploy/smoke checks their
+# output and the accrual in the ledger. Each step prints its result; any
+# mismatch fails the target.
 SMOKE_BASE = docker run --rm --network "container:$$(docker compose --profile core ps -q rail)" \
 	  -v "$(CURDIR)":/src:ro -w /src -v "$(CURDIR)/.certs:/certs:ro" \
 	  -v "$(CURDIR)/bin/smoke:/state" -v "$(CURDIR)/bin/statements:/statements:ro" \
 	  -v "$(CURDIR)/.secrets/payments_database_url:/run/secrets/payments_database_url:ro" \
 	  -v "$(CURDIR)/.secrets/cards_database_url:/run/secrets/cards_database_url:ro" \
 	  -v "$(CURDIR)/.secrets/openbao_cards_token:/run/secrets/openbao_cards_token:ro" \
+	  -v "$(CURDIR)/.secrets/customer_idp_rsa.key:/run/secrets/demo/customer_idp_rsa.key:ro" \
 	  -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build \
 	  --env-file .secrets/payments.env --env-file .secrets/cards.env \
-	  -e PAYEE_COOLING_OFF=$(PAYEE_COOLING_OFF) -e LEDGER_DAY_CLOSE_EVERY -e GOFLAGS=-buildvcs=false
+	  -e PAYEE_COOLING_OFF=$(PAYEE_COOLING_OFF) -e LEDGER_DAY_CLOSE_MANUAL -e LEDGER_DAY_CLOSE_EVERY -e GOFLAGS=-buildvcs=false
 SMOKE = $(SMOKE_BASE) $(GO_IMAGE) go run ./deploy/smoke
 JOB = docker compose --profile jobs run --rm --no-deps -T
 smoke: ## Smoke the whole platform: payments, rail, AML over Kafka, cards, eod, recon, statements
@@ -261,7 +277,7 @@ smoke: ## Smoke the whole platform: payments, rail, AML over Kafka, cards, eod, 
 	@$(SMOKE) run
 	@. bin/smoke/state.env && \
 	  printf "\n== %s\n" "eod run -date $$SMOKE_DATE (job)" && \
-	  { $(JOB) eod run -date "$$SMOKE_DATE" -statements-dir /out > bin/smoke/eod.json 2> bin/smoke/eod.log || \
+	  { PRODUCT_BOOK=./bin/smoke/book.json $(JOB) eod run -date "$$SMOKE_DATE" -statements-dir /out > bin/smoke/eod.json 2> bin/smoke/eod.log || \
 	    { cat bin/smoke/eod.json bin/smoke/eod.log; echo "smoke: FAILED: eod run"; exit 1; }; } && \
 	  echo "eod: done" && \
 	  printf "\n== %s\n" "recon run -date $$SMOKE_DATE (job)" && \
@@ -283,6 +299,20 @@ kafka-up: certs ## Start Kafka (KRaft, TLS, ACLs), then create the topics and AC
 
 kafka-init: ## Create the topics and the per-service ACLs (idempotent)
 	docker compose --profile events exec -T kafka /bin/sh -s < deploy/kafka/init.sh
+
+triage-live: ## The AML triage worker on DeepSeek (needs .secrets/deepseek_api_key, which you create; capped by TRIAGE_DAILY_CALLS, default 50)
+	@test -s .secrets/deepseek_api_key || { echo "triage-live: create .secrets/deepseek_api_key (one line, mode 600) first"; exit 1; }
+	docker compose -f compose.yaml -f deploy/ai/compose.deepseek.yaml --profile ai up -d aml-triage
+	@$(MAKE) --no-print-directory ready NAME=aml-triage PORT=$${AML_TRIAGE_HTTP_PORT:-8189}
+
+triage-fake: ## Back to the fake model (no network, no key)
+	docker compose --profile ai up -d --force-recreate aml-triage
+
+kafka-ui: certs ## Kafka UI on http://127.0.0.1:8090 (read-only, after make up): topics, messages decoded, consumer groups
+	@umask 077; cat .certs/kafkaui.key .certs/kafkaui.crt > .certs/kafkaui.pem
+	@$(MAKE) --no-print-directory kafka-init >/dev/null
+	docker compose --profile kafka-ui up -d kafka-ui
+	@echo "kafka-ui: http://127.0.0.1:$${KAFKA_UI_PORT:-8090} (read-only)"
 
 kafka-check: ## Prove the broker's TLS and ACLs (denied writes, wrong group, no cert, wrong CA, TLS 1.2)
 	@deploy/kafka/check.sh
@@ -346,7 +376,7 @@ ready:
 	  echo "$(NAME): ready"
 
 down: ## Stop the local stack, keep data (make down V=1 also deletes the volumes)
-	docker compose --profile core --profile cards --profile jobs --profile events --profile edge down $(if $(V),-v)
+	docker compose --profile core --profile cards --profile jobs --profile events --profile ai --profile kafka-ui --profile edge down $(if $(V),-v)
 
 # The logins' passwords (migrate, and the ledger runtime's app login) live in
 # .secrets/, not in the bootstrap SQL, so they are set (or rotated) here
@@ -355,21 +385,27 @@ ledger-login: secrets
 	@(printf '\\set pw '; cat .secrets/ledger_migrate_password; \
 	  echo "ALTER ROLE mizan_ledger_migrate PASSWORD :'pw';"; \
 	  printf '\\set pw '; cat .secrets/ledger_app_password; \
-	  echo "ALTER ROLE mizan_ledger_app_login PASSWORD :'pw';") \
+	  echo "ALTER ROLE mizan_ledger_app_login PASSWORD :'pw';"; \
+	  printf '\\set pw '; cat .secrets/ledger_publisher_password; \
+	  echo "ALTER ROLE mizan_ledger_publisher_login PASSWORD :'pw';") \
 	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 
 customers-login: secrets
 	@(printf '\\set pw '; cat .secrets/customers_migrate_password; \
 	  echo "ALTER ROLE mizan_customers_migrate PASSWORD :'pw';"; \
 	  printf '\\set pw '; cat .secrets/customers_app_password; \
-	  echo "ALTER ROLE mizan_customers_app_login PASSWORD :'pw';") \
+	  echo "ALTER ROLE mizan_customers_app_login PASSWORD :'pw';"; \
+	  printf '\\set pw '; cat .secrets/customers_publisher_password; \
+	  echo "ALTER ROLE mizan_customers_publisher_login PASSWORD :'pw';") \
 	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 
 payments-login: secrets
 	@(printf '\\set pw '; cat .secrets/payments_migrate_password; \
 	  echo "ALTER ROLE mizan_payments_migrate PASSWORD :'pw';"; \
 	  printf '\\set pw '; cat .secrets/payments_app_password; \
-	  echo "ALTER ROLE mizan_payments_app_login PASSWORD :'pw';") \
+	  echo "ALTER ROLE mizan_payments_app_login PASSWORD :'pw';"; \
+	  printf '\\set pw '; cat .secrets/payments_publisher_password; \
+	  echo "ALTER ROLE mizan_payments_publisher_login PASSWORD :'pw';") \
 	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 
 # eod's logins: its migrate and app logins (roles from 07-eod-roles.sql), and
@@ -399,8 +435,14 @@ define login_pair
 endef
 aml-login: secrets
 	$(call login_pair,aml)
+	@(printf '\\set pw '; cat .secrets/aml_triage_password; \
+	  echo "ALTER ROLE mizan_aml_triage_login PASSWORD :'pw';") \
+	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 cards-login: secrets
 	$(call login_pair,cards)
+	@(printf '\\set pw '; cat .secrets/cards_publisher_password; \
+	  echo "ALTER ROLE mizan_cards_publisher_login PASSWORD :'pw';") \
+	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 recon-login: secrets
 	$(call login_pair,recon)
 
@@ -526,7 +568,7 @@ demo: ledger-protoset ## Ledger demo over mutual TLS: accounts, transfer, hold, 
 # Keycloak passwords and TOTP secrets with the scripted-check client's
 # secret (staff tokens). Between the two halves, the eod and recon jobs for
 # the business day it paid in, as in make smoke.
-DEMO_SECRETS := customer_idp_rsa.key kong_key_mobile_app keycloak_edge_check_secret \
+DEMO_SECRETS := kong_key_mobile_app keycloak_edge_check_secret \
 	$(foreach u,analyst1 compliance1 ops1 supervisor1,keycloak_$(u)_password keycloak_$(u)_totp)
 DEMO = $(SMOKE_BASE) $(foreach f,$(DEMO_SECRETS),-v "$(CURDIR)/.secrets/$(f):/run/secrets/demo/$(f):ro") \
 	  $(GO_IMAGE) go run ./deploy/smoke

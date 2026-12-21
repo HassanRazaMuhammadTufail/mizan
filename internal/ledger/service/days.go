@@ -43,6 +43,15 @@ type SealFunc func(ctx context.Context) (int, error)
 // before serving.
 func (s *Service) SetSealer(f SealFunc) { s.seal = f }
 
+// AllowCloseAhead lets CloseBusinessDay close the open day even when its
+// date is after today in Asia/Dubai. It is for a ledger whose business days
+// are not tied to the wall clock (cmd/ledger's DAY_CLOSE_MANUAL and
+// DAY_CLOSE_EVERY, local and demo stacks): there the open day runs ahead of
+// the calendar, and without this end of day could never close it. With a
+// wall-clock cut-off (production) the check stays: a day is never closed
+// before it has begun. Call it before serving.
+func (s *Service) AllowCloseAhead() { s.closeAhead = true }
+
 // GetBusinessDay returns the open business day, or the day asked for.
 func (s *Service) GetBusinessDay(ctx context.Context, req *ledgerv1.GetBusinessDayRequest) (*ledgerv1.BusinessDay, error) {
 	var day *time.Time
@@ -85,7 +94,7 @@ func (s *Service) CloseBusinessDay(ctx context.Context, req *ledgerv1.CloseBusin
 		return nil, err
 	}
 	y, m, d := s.now().In(bankZone).Date()
-	if day.After(time.Date(y, m, d, 0, 0, 0, 0, time.UTC)) {
+	if !s.closeAhead && day.After(time.Date(y, m, d, 0, 0, 0, 0, time.UTC)) {
 		return nil, invalid("business_date", "is after today in Asia/Dubai")
 	}
 	who, err := s.identity.Identity(ctx)

@@ -87,7 +87,8 @@ Checked against `develop` at `a142070` on 2026-12-22. Status words:
 
 `make prove` on `4f8592f`: `VERDICT: PASS`. The ledger run passes I1 to I6, both
 negative controls are caught, and the 15 gate scenarios for phases 2 to 8 pass,
-each with its own negative control. The scenarios start the services in process;
+each with its own negative control except `p3-8-rail-duplicate`. CI's proof harness
+job gave the same verdict on `23d48ae`'s tree (#194). The scenarios start the services in process;
 they are not the compose stack. `make up` runs every service in compose and
 `make smoke` drives all of them (see [Running it](#running-it)).
 
@@ -111,8 +112,10 @@ required check: `develop` has no branch protection.
 **Phases 2 to 9: built since phase 1, and what is still open.** No phase has passed
 its gate yet. Phase 1's gate is P1.13 (issue #15): this README, then `develop`
 merged into `main` (the earlier pull request for that, #107, was closed unmerged).
-The gate documents for phases 2 to 8 are in [docs/gates](docs/gates/README.md);
-each one says **NOT PASSED** and lists what stands in the way.
+The gate documents for phases 2 to 8 are in [docs/gates](docs/gates/README.md),
+re-checked against `develop` at `23d48ae`; each one says **NOT PASSED** and lists
+what stands in the way. Phase 2 meets every criterion the repository can show and
+waits on the owner's review.
 
 | Phase | Item | State |
 |---|---|---|
@@ -127,18 +130,18 @@ each one says **NOT PASSED** and lists what stands in the way.
 | 3 | Reconciliation against the rail's camt.053, payments and the ledger | **Built** ([`internal/recon`](internal/recon), [design](docs/design/reconciliation.md); #142, #166, #177); end of day reconciles the closed day in compose (#189) |
 | 4 | Kafka: KRaft, TLS 1.3 with client certificates, per-service topic permissions | **Built**; runs in `make up`, checked by `make kafka-check`, which CI does not run ([runbook](docs/runbooks/kafka.md)) |
 | 4 | Outbox publisher and inbox consumer (one leader, order per aggregate, dedupe, dead letters, broker outage) | **Built** as packages ([`internal/platform/outbox`](internal/platform/outbox), [`internal/platform/inbox`](internal/platform/inbox)); gate scenario `p4-6-publisher-kill` passes with a test aggregate |
-| 4 | Every service publishes through its outbox | **Partial**: publishers are wired into the ledger, cards, product, customers and payments binaries (#161, #167, #182), but compose turns none of them on. `make smoke` publishes `payment.settled` itself, as the payments certificate. Nothing consumes `cards.events.v1` |
-| 4 | Tracing across services | **Partial**: wired into the ledger, customers, payments, cards, product, AML, eod, statements and cardnet (#149, #170, #172, #176, #179); not into the staff API, recon or the rail. `make up` has no trace viewer; an opt-in Jaeger overlay is in [`deploy/obs`](deploy/obs) (#40) |
+| 4 | Every service publishes through its outbox | **Built** for every service that emits events (#161, #167, #182, #195): the ledger (with product's contract events), customers, payments and cards publish through their outboxes, and compose runs all four publishers. `make smoke` publishes nothing itself: AML alerts on the events payments' publisher sends. Nothing consumes `cards.events.v1`. `make kafka-ui` gives a read-only Kafka UI |
+| 4 | Tracing across services | **Partial**: wired into the ledger, customers, payments, cards, product, AML, eod, statements and cardnet (#149, #170, #172, #176, #179); not into the staff API, recon, the rail or the triage worker. `make up` has no trace viewer; an opt-in Jaeger overlay is in [`deploy/obs`](deploy/obs) (#40) |
 | 5 | AML service: rules on payment events, one alert per pattern, alert store, synthetic labelled data, rule evaluation | **Built** ([`internal/aml`](internal/aml), [`cmd/amleval`](cmd/amleval), [design](docs/design/aml.md)); runs in `make up`. Gate scenario `p5-aml-typologies` passes. No rule precision and recall table yet |
 | 5 | STR workflow and goAML-style export: draft, second-person approval, audited | **Built** (#127, #145); gate scenario `p5-str-four-eyes` passes. Not checked against the UAE FIU schema |
-| 5 | AI triage agent (DeepSeek) and its evaluation and prompt-injection suite | **Built** ([`cmd/amltriage`](cmd/amltriage), [`cmd/triageeval`](cmd/triageeval), [design](docs/design/aml-triage.md); #156, #163). One capped live run of 10 model calls (#190): it shows the live path works, not the model's accuracy. Data-residency sign-off recorded in the design. The worker is not in compose |
-| 6 | Kong (client auth, rate limits, validation) and Keycloak for staff | **Built**; runs in `make up`, checked by `make edge-check` (72 checks), which CI does not run ([runbook](docs/runbooks/edge.md)). The staff API puts the error reason in `grpc-message`, so Kong needs no Lua for it (#191). Customers and payments trust the identity headers Kong sets rather than verifying the customer token themselves |
+| 5 | AI triage agent (DeepSeek) and its evaluation and prompt-injection suite | **Built** ([`cmd/amltriage`](cmd/amltriage), [`cmd/triageeval`](cmd/triageeval), [design](docs/design/aml-triage.md); #156, #163). One capped live run of 10 model calls (#190): it shows the live path works, not the model's accuracy. Data-residency sign-off recorded in the design. `make up` runs the worker on the fake model (#201) and `make smoke` checks its draft; `make triage-live` switches it to DeepSeek with a key you create |
+| 6 | Kong (client auth, rate limits, validation) and Keycloak for staff | **Built**; runs in `make up`, checked by `make edge-check` (72 checks), which `.github/workflows/stack.yml` runs (#194) ([runbook](docs/runbooks/edge.md)). The staff API puts the error reason in `grpc-message`, so Kong needs no Lua for it (#191). Customers and payments verify the customer token themselves as well as Kong, audience required (#202); the ledger takes the actor payments sends |
 | 6 | Staff API: re-verifies the staff token, a per-RPC role table, audited; Kong's staff traffic goes through it | **Built** ([`internal/staffapi`](internal/staffapi); #137, #174, #175); runs in `make up`. Gate scenario `p6-staff-roles` passes |
-| 6 | Operations console: login, maker-checker, AML alert and STR screens, the triage agent's draft in the case view | **Built** ([`console`](console); #148, #151, #188); runs in `make up`. Browser tests run in CI against a mock server; `make console-e2e` runs the main path against the real stack, but not in CI (#185) |
+| 6 | Operations console: login, maker-checker, AML alert and STR screens, the triage agent's draft in the case view | **Built** ([`console`](console); #148, #151, #188); runs in `make up`. Browser tests run in CI against a mock server; `make console-e2e` runs the main path against the real stack (#185), in `.github/workflows/stack.yml` (#194). No real-stack browser test covers the STR screens |
 | 7 | Cards: ISO 8583-style messages, card network simulator, token vault, authorisations as ledger holds, captures, reversals, refunds, chargebacks | **Built** ([`internal/cards`](internal/cards), [`cmd/cardnet`](cmd/cardnet), [PCI scope note](docs/design/pci-scope.md)); the cards service and cardnet run in `make up`. Gate scenarios `p7-5-card-journey` and `p7-5-no-pan` pass. No card issuance API yet. No PCI DSS claim is made |
-| 8 | End-of-day orchestrator and monthly statements | **Partial**: built (#112, #125, #158) and runs as a job (`make eod-run`), reconciling the closed day (#189). Its close and product steps exist but are off in compose: the ledger closes the day itself at its cut-off, and the product step reports NOT BUILT. Gate scenario `p8-4-eod-crash-rerun` passes with both turned on |
+| 8 | End-of-day orchestrator and monthly statements | **Partial**: built (#112, #125, #158) and runs as a job (`make eod-run`). In compose it runs the product engine for the open day, closes the day itself (the local ledger has no cut-off of its own) and reconciles it (#189); `make smoke` checks a Wakala accrual it posts. Gate scenario `p8-4-eod-crash-rerun` passes |
 | 8 | Reconciliation breaks to suspense, by maker-checker | **Built** (#146; `cmd/recon suspense`) |
-| 9 | Product engine: Wakala savings with daily profit accrual, Murabaha financing, day-count and rounding rules | **Built** (#99, #111, #131) as a one-shot job (`make product-run`); end of day does not run it in compose. `make demo-full` (#184) walks the whole platform; the phase 9 gate has not been reviewed |
+| 9 | Product engine: Wakala savings with daily profit accrual, Murabaha financing, day-count and rounding rules | **Built** (#99, #111, #131) as a one-shot job (`make product-run`) and as end of day's product step, which compose runs; the default book has no contracts, and `make smoke` sets up one Wakala contract and checks one day's accrual. `make demo-full` (#184) walks the whole platform; the phase 9 gate has not been reviewed |
 
 **Phases**, each to be finished and shown working before the next. In practice
 work on phases 2 to 9 started before phase 1's gate closed; the tables above say
@@ -204,7 +207,8 @@ the one-shot jobs. The smoke then drives it end to end in about half a
 minute: customers through KYC, internal transfers and an outbound payment
 settled by the rail, a card authorised and captured through the card
 network, payment events over Kafka raising an AML structuring alert, the
-ledger balances, then end of day, reconciliation and a statement as
+ledger balances, then end of day (which accrues a day's profit on a Wakala
+savings contract and closes the day), reconciliation and a statement as
 one-shot jobs for the business day it paid in. `make up-core` starts only
 the core. The runbook is [`docs/runbooks/services.md`](docs/runbooks/services.md).
 
@@ -259,13 +263,22 @@ What runs where:
 |---|---|
 | ledger, customers, payments, rail simulator | `make up` (or `make up-core`) |
 | cards service, card network simulator | `make up` (`make cards-up` on a running core) |
-| Kafka, AML service | `make up` (`make kafka-up`); no service's outbox publisher is turned on |
+| Kafka, AML service | `make up` (`make kafka-up`), with the ledger, customers, payments and cards outbox publishers (#195); `make kafka-ui` for a read-only view |
 | Kong, Keycloak, staff API, console | `make up` (`make edge-up`) |
 | statements, product engine, end of day, reconciliation | one-shot jobs: `make statements`, `make product-run`, `make eod-run`, `make recon-run` |
-| edge checks (72) | `make edge-check` against the running stack; not in CI |
-| console main path in Chromium (Keycloak login, customer lookup, maker-checker, an analyst refused) | `make console-e2e`: its own stack (project `mizane2e`), removed afterwards; not in CI |
-| AI triage worker | built ([`cmd/amltriage`](cmd/amltriage)), not in compose; the capped live evaluation is in [`docs/design/aml-triage.md`](docs/design/aml-triage.md) |
+| edge checks (72) | `make edge-check` against the running stack; in CI by `.github/workflows/stack.yml` |
+| console main path in Chromium (Keycloak login, customer lookup, maker-checker, an analyst refused) | `make console-e2e`: its own stack (project `mizane2e`), removed afterwards; in CI by `.github/workflows/stack.yml` |
+| AI triage worker | built ([`cmd/amltriage`](cmd/amltriage)); `make up` runs it on the fake model (no network) and `make smoke` checks its draft; `make triage-live` switches it to DeepSeek with a key you provide; the capped live evaluation is in [`docs/design/aml-triage.md`](docs/design/aml-triage.md) |
 | trace viewer (Jaeger) | opt-in overlay, [`deploy/obs/compose.obs.yaml`](deploy/obs/compose.obs.yaml); not started by `make up` |
+
+CI: every pull request and every push to main and develop runs `.github/workflows/ci.yml` (lint,
+govulncheck, the race-detector tests in three shards, the secret scan, the
+contracts, the ledger schema tests, the image scan and SBOM, the proof
+harness, and the console's own tests against its mock server). The real stack
+is too slow for every pull request, so `.github/workflows/stack.yml` runs
+`make smoke`, `make demo-full`, `make edge-check` and `make console-e2e`, each
+on a fresh `make up`, nightly on develop and by hand
+([`docs/runbooks/services.md`](docs/runbooks/services.md), "In CI").
 
 ## Licence
 

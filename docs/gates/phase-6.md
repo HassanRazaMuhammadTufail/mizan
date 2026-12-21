@@ -1,22 +1,27 @@
 # Phase 6 gate: Console and Kong
 
-**Gate verdict: NOT PASSED.** Kong, Keycloak, the staff API, the console with
-its AML screens and the agent's draft, the routing of Kong's staff traffic
-through the staff API, a browser test against the real stack and the
-`p6-staff-roles` harness scenario are all merged, and `make up` starts the
-edge with the staff API and the console. What keeps the gate open: customers
-and payments still trust the identity headers Kong sets instead of verifying
-the forwarded token themselves (PARTIAL), and the README is in review (PR
-#115, open). Kong and Keycloak are checked by `make edge-check` and the
-console's real-stack path by `make console-e2e`; CI runs neither. Issue #54
-(P6.6) is still open.
+**Gate verdict: NOT PASSED.** Kong, Keycloak, the staff API, the console
+with its AML screens and the agent's draft, the routing of Kong's staff
+traffic through the staff API, a browser test against the real stack and the
+`p6-staff-roles` harness scenario are merged, and `make up` starts the edge
+with the staff API and the console. Two former gaps are closed: customers
+and payments now verify the forwarded customer token themselves (PR #202),
+and `make edge-check`, `make console-e2e` and `make demo-full` run in CI on
+the real stack (`.github/workflows/stack.yml`, PR #194). The README status
+is merged (PR #115); its phase 6 rows were stale on `23d48ae` and this
+change corrects them. What keeps the gate open: the first half of the plan's
+demo, a compliance officer approving a report, runs only in the browser
+against the console's mock backend; no test approves an STR on the real
+stack. Issue #54 (P6.6) is still open.
 
-Last verified: 2026-12-21, against `develop` at `4f8592f`. Code, test names
-and the runbook were read on that commit. `make prove` was run on it:
-`VERDICT: PASS` ([output](README.md#make-prove-on-develop-at-4f8592f)). `make up && make smoke` was run on the same tree and printed
-`smoke run: OK` and `smoke verify: OK`. `make edge-check`, `make console-e2e`
-and `make demo-full` were not re-run for this document. Results for open pull
-requests are as their descriptions report them.
+Last verified: 2026-12-22, against `develop` at `23d48ae`. Code, test names,
+`deploy/kong/kong.yml` and the runbook were read on that commit. `make prove`
+on it: [output](README.md#make-prove-on-develop-at-23d48ae). CI's proof
+harness job passed on the same tree (PR #194's final run), with
+`p6-staff-roles` PASS. `make edge-check` (`72 passed, 0 failed`),
+`make console-e2e` and `make demo-full` passed on GitHub's Linux runners on
+the same tree (`stack.yml`, PR #194), and run nightly on develop once
+stack.yml is on `main` ([how these were checked](README.md#how-these-were-checked)).
 
 Tasks: P6.1 to P6.6 (issues #49 to #54). Runbook:
 [edge.md](../runbooks/edge.md). Design: [staff-api.md](../design/staff-api.md).
@@ -30,10 +35,11 @@ On `develop` the first half runs in the browser only against a mock backend:
 `console/test/e2e/console.spec.ts`, "compliance: the drafter is never offered
 approve; another officer approves and exports the XML as a file", run in CI by
 `make console-test`. The real-stack browser test (`make console-e2e`) covers
-the customer maker-checker path, not the AML or STR screens. The second half
+the customer maker-checker path, not the AML or STR screens, so no
+compliance officer has approved a report on the real stack. The second half
 runs against the real customers and payments services in `make demo-full`
 (`deploy/smoke/demo.go`, section 6), and against an echo server in
-`make edge-check`.
+`make edge-check`; both run in `stack.yml` (PR #194).
 
 ## Gate criteria
 
@@ -42,17 +48,19 @@ no stack trace); maker-checker in the browser.
 
 | Criterion | Status | Evidence |
 |---|---|---|
-| Kong DB-less: routes, client keys, customer JWT, rate limits, request limits, no internal errors leaked (P6.1) | MET on develop (PR #124), checked by script | `deploy/kong/kong.yml`; `make edge-check` (`deploy/kong/check.sh`, 72 checks per the runbook) covers no credentials, wrong key, forged and expired tokens, `alg: none`, header forgery, 413 on a 100 KB body, per-consumer rate limit, no `Server` or `X-Kong-*` header. Its backends are the echo server, not customers and payments. CI (`.github/workflows/ci.yml`) does not run `make edge-check` |
-| Keycloak for staff, roles for analyst, compliance officer, operations, supervisor (P6.2) | MET on develop (PR #124) | `deploy/keycloak/mizan-staff-realm.json`; `make edge-check` staff-plane checks (password without TOTP refused, token lifetime, analyst refused a customer-change approval, wrong audience and issuer refused) |
+| Kong DB-less: routes, client keys, customer JWT, rate limits, request limits, no internal errors leaked (P6.1) | MET on develop (PR #124), checked by script | `deploy/kong/kong.yml`; `make edge-check` (`deploy/kong/check.sh`, 72 checks per the runbook) covers no credentials, wrong key, forged and expired tokens, `alg: none`, header forgery, 413 on a 100 KB body, per-consumer rate limit, no `Server` or `X-Kong-*` header. Its backends are the echo server, not customers and payments. `ci.yml` does not run it; `stack.yml` does (PR #194), after a fresh `make up` with customers and payments stopped: `72 passed, 0 failed` on GitHub's Linux runners on `23d48ae`'s tree, nightly on develop once stack.yml is on `main` |
+| Keycloak for staff, roles for analyst, compliance officer, operations, supervisor (P6.2) | MET on develop (PR #124) | `deploy/keycloak/mizan-staff-realm.json`; `make edge-check` staff-plane checks (in `stack.yml`) (password without TOTP refused, token lifetime, analyst refused a customer-change approval, wrong audience and issuer refused) |
 | Staff API: re-verifies the staff token, role table, audited (P6.3) | MET on develop (PRs #137, #151, #174, #175, #183) | `internal/staffapi`: `TestVerifyRefuses`, `TestRefusedTokensAndSpoofing`, `TestPolicyCoversEveryRPC`, `TestRoleMatrix`, `TestOnlyKongsIdentityMayCall`, `TestAuditLineHasNoPII`, `TestStrReadsAreOwnUnlessCompliance`, `TestStrAuditHasNoNarrativeOrReport`, `TestDialReconnectsAfterRestart`. It fronts 27 RPCs (`internal/staffapi/policy.go`): 10 customers staff RPCs, two payments reads, two ledger reads, six AML alert RPCs (including `GetTriageDraft`) and seven STR RPCs. The backends accept `staffapi` on those rows (`mtlsmatrix` `TestStaffAPIRows`). `cmd/staffapi` is in compose (profile `edge`), started by `make up`. Operational freezes and manual postings are not fronted because no backend offers them ([staff-api.md](../design/staff-api.md), "Fronted and not built") |
-| Harness scenario for phase 6: the staff API's role table | MET on develop (PR #181) | `p6-staff-roles` (`internal/prove/gate_p6.go`), run by `make prove` and by CI's proof harness job: the staff API as `cmd/staffapi` wires it, in front of the real customers, payments and ledger services. It covers the 14 customers, payments and ledger RPCs (70 role and RPC calls), judged from each call's audit line; the PR description reports 33/33 checks and the control caught (a policy letting analysts approve customer changes). The 13 AML and STR rows are not in the scenario; `TestRoleMatrix` covers them against stub backends. Kong, Keycloak and the console are not in it, and the token key is one the harness makes, standing in for Keycloak's |
-| Console: login, alert queue, case view with the agent's draft, approvals queue (P6.4) | MET on develop (PRs #148, #151, #188) | `console/src` (`auth/oidc.ts`, `auth/pkce.ts`, `api/aml.ts`). Browser tests against a mock backend in `console/test/e2e/console.spec.ts`, run in CI by `make console-test`: "login redirects to Keycloak with PKCE S256, then tokens stay out of the URL and storage", "analyst: alert queue, evidence, no agent draft, assign, escalate, draft an STR, sees only own reports", "the agent's draft: shown as text, marked stale, and only read". Issue #52 closed. The AML triage worker is not in compose, so on `make up` the case view has no draft to show |
-| Staff traffic routed through the staff API in Kong, compose, Makefile | MET on develop (PR #174) | `deploy/kong/kong.yml`: the `staffapi` service (upstream `staffapi-as-console`) and the console's static files; the customers and payments staff RPCs have no route on the staff host. Checked by `make edge-check` and `make console-e2e`, neither in CI. Issue #136 closed; the gRPC-Web `body_filter` is kept pending the architect's decision (runbook) |
-| End-to-end smoke test: one browser test (P6.5) | MET on develop (PR #185), not in CI | `make console-e2e` (`console/test/stack/run.sh`, `main-path.spec.ts`): "main staff path: maker requests, analyst reads and is refused approval, supervisor approves", in Chromium against Kong, Keycloak's login pages, the staff API, customers, payments and the ledger. Issue #53 closed. CI's console job runs `make console-test` (mock backend), not `make console-e2e` |
-| Maker-checker in the browser | MET on develop (PRs #148, #185) | Against the mock in CI: "maker-checker: operations requests, a supervisor approves; nobody approves their own request" (`console/test/e2e/console.spec.ts`). Against the real stack, not in CI: the `make console-e2e` test above |
-| A customer cannot read another customer's record through Kong | MET on develop (PRs #160, #184) | Customers scopes every customer-actor RPC to the caller's own record (phase 2; issue #123 closed). Through Kong against the real services: `make demo-full` (`deploy/smoke/demo.go`) fails unless Beta's token is refused Alpha's record and payments. Not run for this document and not in CI; `make edge-check` uses an echo backend |
-| Backends verify the forwarded token themselves | PARTIAL | The staff API verifies the staff token itself. Customers and payments trust the identity headers Kong sets, behind mTLS; the runbook lists this under "Demo-grade, on purpose" |
-| README and pages say what is true | MET in PR #115 (open) | The README on `develop` still introduces its phase list with "Everything below is planned" |
+| Harness scenario for phase 6: the staff API's role table | MET on develop (PR #181) | `p6-staff-roles` (`internal/prove/gate_p6.go`), run by `make prove` and by CI's proof harness job (PASS, 33/33 checks, control caught, on `23d48ae`'s tree, PR #194): the staff API as `cmd/staffapi` wires it, in front of the real customers, payments and ledger services. It covers the 14 customers, payments and ledger RPCs (70 role and RPC calls), judged from each call's audit line; its control is a policy letting analysts approve customer changes. The 13 AML and STR rows are not in the scenario; `TestRoleMatrix` covers them against stub backends. Kong, Keycloak and the console are not in it, and the token key is one the harness makes, standing in for Keycloak's |
+| Console: login, alert queue, case view with the agent's draft, approvals queue (P6.4) | MET on develop (PRs #148, #151, #188) | `console/src` (`auth/oidc.ts`, `auth/pkce.ts`, `api/aml.ts`). Browser tests against a mock backend in `console/test/e2e/console.spec.ts`, run in CI by `make console-test`: "login redirects to Keycloak with PKCE S256, then tokens stay out of the URL and storage", "analyst: alert queue, evidence, no agent draft, assign, escalate, draft an STR, sees only own reports", "the agent's draft: shown as text, marked stale, and only read". Issue #52 closed. Since PR #201 compose runs the AML triage worker on the fake model, so on `make up` the case view has a fake-model draft to show; no real-stack browser test opens it |
+| Staff traffic routed through the staff API in Kong, compose, Makefile | MET on develop (PR #174) | `deploy/kong/kong.yml`: the `staffapi` service (upstream `staffapi-as-console`) and the console's static files; the customers and payments staff RPCs have no route on the staff host. Checked by `make edge-check` and `make console-e2e`, both in `stack.yml` since PR #194 (passed on `23d48ae`'s tree). Issue #136 closed; the gRPC-Web `body_filter` is kept pending the architect's decision (runbook) |
+| End-to-end smoke test: one browser test (P6.5) | MET on develop (PRs #185, #194) | `make console-e2e` (`console/test/stack/run.sh`, `main-path.spec.ts`): "main staff path: maker requests, analyst reads and is refused approval, supervisor approves", in Chromium against Kong, Keycloak's login pages, the staff API, customers, payments and the ledger. Issue #53 closed. `ci.yml`'s console job runs `make console-test` (mock backend); `stack.yml` runs `make console-e2e`, which passed on GitHub's Linux runners on `23d48ae`'s tree (PR #194; nightly once stack.yml is on `main`) |
+| Maker-checker in the browser | MET on develop (PRs #148, #185) | Against the mock in CI: "maker-checker: operations requests, a supervisor approves; nobody approves their own request" (`console/test/e2e/console.spec.ts`). Against the real stack: the `make console-e2e` test above, in `stack.yml` |
+| A customer cannot read another customer's record through Kong | MET on develop (PRs #160, #184) | Customers scopes every customer-actor RPC to the caller's own record (phase 2; issue #123 closed). Through Kong against the real services: `make demo-full` (`deploy/smoke/demo.go`) fails unless Beta's token is refused Alpha's record and payments; in `stack.yml` it passed on `23d48ae`'s tree with `NotFound CUSTOMER_NOT_FOUND` and `PermissionDenied CUSTOMER_MISMATCH`. `make edge-check` uses an echo backend |
+| Backends verify the forwarded token themselves | MET on develop (PR #202) | Every backend Kong routes to verifies the token: the staff API the staff token; customers and payments the customer token (`internal/platform/usertoken`: RS256, pinned key, issuer, audience required, expiry, lifetime at most 15 minutes). An `onboarding` or `api` caller must send a valid token and an actor of exactly `customer:<its sub>`; no certificate asserts a customer actor without a matching token. Payments forwards the token to customers (`internal/payments/customersclient`). Tests: `internal/platform/usertoken` `TestVerifyRefuses`, `TestVerifyAudience`, `TestCheckActor`; `internal/customers/service` and `internal/payments/service` `TestCertIdentityVerifiesTheCustomerToken`; `internal/payments/customersclient` `TestCustomerTokenForwarded`; `cmd/customers` and `cmd/payments` `TestConfigCustomerToken`. The prove harness mints tokens (`internal/prove/services.go`). Residual: the ledger, which Kong does not route to, takes the actor payments sends on the `payments` certificate's authority ([edge.md](../runbooks/edge.md), "The customer token, checked twice") |
+| Demo: a compliance officer approves a report | PARTIAL | In the browser against the mock backend only (`console.spec.ts`, in CI). `make console-e2e` on the real stack covers the customer maker-checker path, not the STR screens |
+| README says what is true | MET on this branch (PR #115 and this change) | PR #115 put the status table on `develop`, but on `23d48ae` its phase 6 rows still said customers and payments trust Kong's headers and that CI runs neither `make edge-check` nor `make console-e2e`. This change corrects those rows |
+| "Both pages" say what is true (the plan's gate) | NOT CHECKED | The plan does not say which pages, and none is in this repository |
 
 ## Reproduce
 
@@ -65,9 +73,16 @@ make edge-check      # stop customers and payments first (see the runbook)
 make down
 make console-test    # console unit and browser tests against the mock
 make console-e2e     # the main staff path against the real stack
-go test -race ./internal/staffapi/... ./internal/mtlsmatrix/...
+go test -race ./internal/staffapi/... ./internal/mtlsmatrix/... ./internal/platform/usertoken/...
+go test -race -run 'TestCertIdentityVerifiesTheCustomerToken|TestMetadataIdentityCustomerToken|TestCustomerTokenForwarded' \
+  ./internal/customers/service/ ./internal/payments/service/ ./internal/payments/customersclient/
 make prove           # p6-staff-roles
+make up && make demo-full   # section 6: Beta's token refused Alpha's data through Kong
 ```
+
+In CI, `.github/workflows/stack.yml` runs `make edge-check`, `make console-e2e`
+and `make demo-full`, each on its own runner (Actions, stack, Run workflow, once stack.yml is on
+`main`).
 
 `make edge-check` talks to a small echo server, not to the real customers and
 payments services (see the runbook).
@@ -79,7 +94,8 @@ payments services (see the runbook).
 - The console's CI browser tests run against `console/test/e2e/mock-server.ts`,
   not the staff API.
 - The customer token issuer is a key in `.secrets/` and a script
-  (`deploy/kong/customer-token.sh`). A bank would have a customer identity
+  (`deploy/kong/customer-token.sh`); Kong, customers and payments pin its
+  public key. A bank would have a customer identity
   service with device binding and step-up.
 - Keycloak runs on an H2 file database in a tmpfs, re-imported at every start,
   with TLS from the local development CA.
@@ -88,14 +104,17 @@ payments services (see the runbook).
 
 ## Known gaps and open decisions
 
-- Customers and payments do not verify the forwarded token themselves.
-- CI runs neither `make edge-check` nor `make console-e2e`.
 - No browser test approves an STR against the real stack; `make console-e2e`
   does not cover the AML and STR screens.
+- The ledger takes the customer actor on the `payments` certificate's word;
+  it does not see the token.
+- `stack.yml` runs nightly and by hand only once it is on `main`; until
+  then it has run only on PR #194.
 - Kong's grpc-web plugin drops `grpc-status-details-bin`. The Lua
   `body_filter` that put it back is gone (PR #191): the staff API also puts
   the reason in `grpc-message`, and `make edge-check` checks it over native
-  gRPC and over gRPC-Web on HTTP/1.1 and HTTP/2 (72 passed; not in CI).
+  gRPC and over gRPC-Web on HTTP/1.1 and HTTP/2 (72 passed in `stack.yml` on
+  `23d48ae`'s tree).
 - Kong pins Keycloak's public key and does not fetch a JWKS (OSS Kong has no
   OIDC plugin).
 - Issue #54 (P6.6) is still open.

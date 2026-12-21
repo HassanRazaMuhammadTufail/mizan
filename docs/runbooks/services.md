@@ -68,6 +68,7 @@ target, `make smoke` included, follows them.
 | cards | cards | ISO 8583 cards:8583, chargebacks cards:8443 | 127.0.0.1:8187 | 128m | 8 MiB |
 | cardnet | simulators | the rail's namespace; control API on its loopback (8082) | 127.0.0.1:8184 (published by rail) | 64m | 4 MiB |
 | aml | aml | aml:9090; Kafka group aml.alerts | 127.0.0.1:8186 | 128m | 11 MiB |
+| aml-triage | — (database only; DeepSeek over HTTPS with `make triage-live`) | none | 127.0.0.1:8189 | 128m | 4 MiB |
 | staffapi | staffapi | staffapi:9090 | 127.0.0.1:8185 | 64m | 3 MiB |
 | console | — (Kong presents "console") | console:8080 | — | 32m | 4 MiB |
 | kong | kong (server) | 127.0.0.1:8443 | — | 384m | 104 MiB |
@@ -118,10 +119,16 @@ make recon-run ARGS='show -date 2026-12-21'
 ```
 
 - statements refuses a month that is not over yet (wall clock, Asia/Dubai).
-- product runs over `deploy/product/book.json`, which is empty.
-- eod reads the ledger's day and holds as `mizan_eod_ledger_reader`. It waits
-  for the ledger to close the day and for the seal. Its product step reports
-  NOT BUILT (#158). Its reconcile step runs (#141): with the `recon`
+- product runs over the book `PRODUCT_BOOK` names, by default
+  `deploy/product/book.json`, which holds no contracts. make smoke points it
+  at the book it writes, `bin/smoke/book.json`.
+- eod reads the ledger's day and holds as `mizan_eod_ledger_reader`. Its
+  product step runs the product engine for the day while it is open (the
+  `product` certificate, over the same `PRODUCT_BOOK` as the product job;
+  with the default book it runs and posts nothing). Its close step then
+  closes the day itself (#158) with the `eod` certificate, the only one the
+  ledger lets call CloseBusinessDay; the ledger signs the day's seal as it
+  closes it. Its reconcile step runs (#141): with the `recon`
   certificate and recon's database, it reads the rail's participant-wide
   camt.053 (no `RAIL_STATEMENT_ACCOUNTS`, so every customer IBAN is covered),
   payments over gRPC and the ledger, then moves the breaks to suspense. The
@@ -132,15 +139,23 @@ make recon-run ARGS='show -date 2026-12-21'
 - recon reads payments over gRPC (`ListPaymentsForReconciliation`, the only
   payments RPC the `recon` caller may use; it holds no payments database
   login), and the ledger and the rail, all with the `recon` certificate.
-- The ledger closes a business day once it has been open
-  `LEDGER_DAY_CLOSE_EVERY` (default 30s; the worker checks every 30s, so a
-  day lasts 30 to 60s). Business dates therefore run ahead of the calendar
-  while the stack is up. `LEDGER_DAY_CLOSE_EVERY= make up` gives the real
-  24:00 Asia/Dubai cut-off (make smoke then refuses to start, as it could not
-  run end of day). Note: when the open day is the last of a month, eod also
+- The ledger closes a business day only when end of day closes it
+  (`LEDGER_DAY_CLOSE_MANUAL=true`, the default: the ledger's
+  `DAY_CLOSE_MANUAL`). There is no cut-off and no timer, so nothing races
+  eod: the product engine runs for a day that is still open, and eod's close
+  is the only one. A fresh stack opens today's date; each end of day opens
+  the next date, so business dates run ahead of the calendar as eod closes
+  days, which the ledger allows without a cut-off (with a cut-off,
+  CloseBusinessDay refuses a date after today in Asia/Dubai). Until you run
+  `make eod-run` (or make smoke does), the open day stays open.
+  `LEDGER_DAY_CLOSE_MANUAL=false make up` gives the real 24:00 Asia/Dubai
+  cut-off, and `LEDGER_DAY_CLOSE_MANUAL=false LEDGER_DAY_CLOSE_EVERY=30s make
+  up` a day that closes itself after 30 to 60s (the worker checks every 30s);
+  make smoke and make demo-full refuse both, as the ledger would then close
+  days under them. Note: when the open day is the last of a month, eod also
   writes that month's statements, which the statements code refuses until
   the month is over by the wall clock, so `make eod-run` fails on such a
-  date; make smoke skips month-end days for that reason.
+  date; make smoke closes month-end days without end of day for that reason.
 
 ## The smoke test
 
@@ -155,25 +170,41 @@ call presents the certificate of the service that would make it:
    AddPayee RPC, but compose loads no sanctions list into payments
    (`SCREENING_UN_LIST` is unset), so it would answer
    `SCREENING_NOT_CONFIGURED`.
-3. A business day D with at least 15s left (never a month end); the rail's
-   business date is set to D. payments -> ledger: one `payment_in` of
-   71,000.00 from the rail settlement account (stand-in for inbound
-   payments, which payments cannot credit yet); api -> payments: 100.00
-   outbound to the payee, settled by the rail. Both must be dated D.
-4. api -> payments: 250.00 Alpha -> Beta, and five transfers of 9,000.00
+3. D0, the ledger's open day: the smoke writes a product book
+   (`bin/smoke/book.json`) with one Wakala savings contract for Beta and the
+   expected rate for the month (0.0325 a year, published five days before
+   the month); the product engine's set-up for D0, as `product` (the smoke
+   runs the engine's code itself with the product job's certificate, said
+   so in the output), opens the contract's savings and profit payable;
+   payments -> ledger: `payment_in` of 10,000.00 from the rail settlement
+   account into the savings, dated D0; then D0 is closed as `eod` (the smoke
+   runs end of day for D only). Neither D0 nor D is ever a month end: such a
+   day is closed first, without end of day.
+4. D, the next day; the rail's business date is set to D. payments ->
+   ledger: one `payment_in` of 71,000.00 from the rail settlement account
+   (stand-in for inbound payments, which payments cannot credit yet); api ->
+   payments: 100.00 outbound to the payee, settled by the rail. Both must be
+   dated D.
+5. api -> payments: 250.00 Alpha -> Beta, and five transfers of 9,000.00
    into Beta (three from Gamma, two from Delta).
-5. A card for Alpha, issued as `processing.Engine.Issue` does (vault through
+6. A card for Alpha, issued as `processing.Engine.Issue` does (vault through
    OpenBao with the cards token, then the card row); cardnet -> cards ->
    ledger: authorise 75.00 (a 75.00 hold), capture it (posted).
-6. The `payment.settled` events of those payments, published to
+7. The `payment.settled` events of those payments, published to
    `payments.events.v1` as the `payments` certificate exactly as the outbox
    publisher would (payments has one since #182, but compose does not turn
    it on yet: see below); AML must raise a structuring
    alert on Beta with all five transfers in its evidence (read as staffapi).
-7. Balances: Alpha 575.00, Beta 45,250.00, Gamma 13,000.00, Delta 12,000.00,
+8. Balances: Alpha 575.00, Beta 45,250.00, Gamma 13,000.00, Delta 12,000.00,
    nothing pending.
-8. The ledger closes D and signs the seal; then the jobs: `eod run -date D`
-   (must be complete), `recon run -date D` (the outbound must be matched; the
+9. D must still be open. Then the jobs: `eod run -date D` with
+   `PRODUCT_BOOK=./bin/smoke/book.json` (must be complete, with the product
+   and reconcile steps run, not NOT BUILT): its product step accrues D's
+   Wakala profit, its close step closes D and the ledger signs the seal;
+   `smoke verify` then reads the contract's profit payable through
+   ListEntries as `statements` (read-only) and requires exactly one
+   `profit_accrual` dated D, a credit of 0.89 AED (10,000.00 x 0.0325 / 365,
+   half-even). `recon run -date D` (the outbound must be matched; the
    only break touching the smoke's money must be its funding posting,
    `ledger_without_payment`, which is expected), and the statements job for
    Alpha's account and last month, checked with `statements verify`.
@@ -210,10 +241,11 @@ demo (`scripts/ledger-demo.sh`, docs/runbooks/ledger.md).
    by the demo itself as the `payments` certificate (payments has no outbox
    publisher until PR #182: said so), and analyst1 reading the AML alert
    through Kong and the staff API.
-5. The ledger closes D (on the short demo day; eod cannot close it itself,
-   #158), then the eod and recon jobs: eod's report (it reconciles the day
-   and moves breaks to suspense; its product step says NOT BUILT) and
-   recon's (a re-run of the same day), where the outbound payment is
+5. D is still open; the eod and recon jobs run: eod runs the product engine
+   for D (the demo's book is the default, with no contracts, so it posts
+   nothing; make smoke shows an accrual), closes D itself, reconciles the
+   day and moves breaks to suspense; its report is shown, then recon's
+   (a re-run of the same day), where the outbound payment is
    matched against the rail's camt.053 and the funding posting is the one
    expected break.
 6. Through Kong on the customer plane, with customer tokens signed by the
@@ -232,25 +264,37 @@ per run and two runs in the same 30 seconds would fail; a run takes longer
 than that. Reports are in `bin/smoke/` (the smoke's directory: a demo run
 replaces a smoke run's files).
 
+## In CI
+
+`.github/workflows/stack.yml` runs the real stack nightly (01:23 UTC, on
+develop), by hand (Actions, stack, Run workflow, any branch), and on a pull
+request only when it changes the workflow, `scripts/ci-stack.sh` or the edge
+check: each check builds every image and starts the whole platform, about
+6-8 minutes a job on GitHub's runners (PR #194) against about 3.5 for
+`ci.yml`. The schedule and the Run button use main's copy of the workflow.
+Four jobs, one stack
+per runner, side by side: `make up` then `make smoke`; `make up` then
+`make demo-full`; `make up`, customers and payments stopped, `make edge-up`,
+`make edge-check` (edge.md); and `make console-e2e`, which brings up and
+removes its own stack. On a failure the job uploads an artifact
+`stack-<check>` with `bin/smoke/`, every service's log and `docker stats`
+(`bin/stack-logs/`) and the browser's screenshots
+(`console/test-results/stack/`).
+
+The runner is Linux, where a container running as another uid cannot read
+the 0600 files `make secrets certs` writes (the note in ledger.md).
+`scripts/ci-stack.sh prepare` generates them on the runner, makes them
+world-readable, and sets a default ACL on `.secrets/` and `.certs/` so the
+files `make edge-up` renders later are readable too; it refuses to run
+outside CI. The secrets live and die with the runner.
+
 ## When something lands
 
 Not wired here, because the code is not on develop yet:
 
-- #161 (outbox in ledger, cards, product) and #167 (customers): add the
-  publishers to compose, their topics' ACLs are already in
-  `deploy/kafka/init.sh` for ledger and customers; add `cards.events.v1` and
-  `product.events.v1` with their producers' Write ACLs.
-- payments' outbox publisher (#182): compose does not set payments'
-  `OUTBOX_DATABASE_URL` / `KAFKA_BROKERS` yet, so its events stay in
-  `payments.outbox` and make smoke publishes `payment.settled` itself.
-  Turning it on means the publisher login's DSN, the brokers, a Write ACL on
-  `payments.events.v1` for `payments`, and make smoke no longer publishing,
-  or AML would see each payment twice.
-- #156 (AML triage worker): a service in profile `ai`, with its model API
-  key as a secret file.
-- #158 (eod closes the day and runs the product engine): eod then needs the
-  `eod` certificate for CloseBusinessDay and the product certificate or a
-  product job; make smoke can then close D itself instead of waiting.
+- The product engine's outbox publisher: the engine runs in the product
+  job and in eod's product step, neither has one, so nothing publishes
+  `product.events.v1`.
 - #170, #172, #176 (tracing): an `obs` profile with the collector, and
   `OTEL_EXPORTER_OTLP_ENDPOINT` on each service.
 
@@ -335,3 +379,19 @@ payments mean something other than the payment flow is reading. The
 - OpenBao is in memory: after its restart, customers created before it can
   no longer be decrypted and cards issued before it no longer tokenise to
   the same token. Restart the stack (`make down V=1 up`).
+
+## The AML triage worker
+
+`make up` starts `aml-triage` (profile `ai`) on the fake model: it drafts an
+advisory triage of each new alert within seconds, with no network and no
+key, and `make smoke` waits for the draft of its structuring alert and
+checks the alert is unchanged. Health: http://127.0.0.1:8189/readyz.
+
+`make triage-live` switches it to DeepSeek (`deploy/ai/compose.deepseek.yaml`):
+it needs `.secrets/deepseek_api_key`, a file you create yourself (one line,
+mode 600; nothing generates, prints or commits it), and caps the spend at
+`TRIAGE_DAILY_CALLS` (default 50 a day) and `TRIAGE_DAILY_TOKENS`. Alert
+content leaves the stack for DeepSeek's API (amounts, timings, patterns;
+no names or IBANs): the residency sign-off is in
+`docs/design/aml-triage.md`. `make triage-fake` goes back.
+

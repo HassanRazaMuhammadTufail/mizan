@@ -18,6 +18,14 @@
 //	TLS_CA_FILE          the CA every peer's certificate must chain to
 //	GRPC_INSECURE_FOR_TESTS  "true" serves and dials plaintext and takes the caller's
 //	                     service from the x-mizan-service header. Tests only; default false.
+//	CUSTOMER_TOKEN_ISSUER, CUSTOMER_TOKEN_AUDIENCE, CUSTOMER_TOKEN_KEY_FILE  required
+//	                     under mutual TLS: calls
+//	                     from the api certificate (Kong's customer plane) must carry
+//	                     the customer's token, verified against this pinned key, and
+//	                     x-mizan-actor must be customer:<its subject>.
+//	                     Any caller that sends a customer actor must send its token.
+//	                     CUSTOMER_TOKEN_MAX_LIFETIME is optional; see
+//	                     internal/platform/usertoken
 //	GRPC_REFLECTION      "true" to expose gRPC reflection, default false
 //	LEDGER_ADDR          the ledger's gRPC address, host:port (required)
 //	LEDGER_SERVER_NAME   the name the ledger's certificate must carry, default "ledger"
@@ -120,6 +128,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/screening"
 )
 
@@ -159,6 +168,10 @@ type paymentsConfig struct {
 
 	// Tracing is off unless TRACING_ENDPOINT is set (docs/design/tracing.md).
 	Tracing otel.Config
+
+	// CustomerTokens verifies the customer's token on the customer plane
+	// (defence in depth behind Kong). Required under mutual TLS.
+	CustomerTokens *usertoken.Verifier
 }
 
 type fraudConfig struct {
@@ -202,6 +215,11 @@ func loadPaymentsConfig(lookup func(string) (string, bool), readFile func(string
 	c.Insecure = boolean("GRPC_INSECURE_FOR_TESTS")
 	if !c.Insecure {
 		c.TLS = mtls.LoadFiles(l)
+		v, err := usertoken.LoadCustomerVerifier(l, readFile)
+		if err != nil {
+			problems = append(problems, err)
+		}
+		c.CustomerTokens = v
 	}
 	if err := c.LogLevel.UnmarshalText([]byte(l.Optional("LOG_LEVEL", "info"))); err != nil {
 		problems = append(problems, errors.New("LOG_LEVEL (want debug, info, warn or error)"))
@@ -538,5 +556,10 @@ func transport(pc paymentsConfig, log *slog.Logger) (service.ServerOptions, serv
 	log.Info("mutual TLS", "cert", pc.TLS.Cert, "ca", pc.TLS.CA)
 	opts.Credentials = credentials.NewTLS(tcfg)
 	opts.Caller = service.CertService
-	return opts, service.CertIdentity{}, nil
+	if v := pc.CustomerTokens; v != nil {
+		log.Info("customer plane: the customer token is verified again", "issuer", v.Issuer, "audience", v.Audience, "max_lifetime", v.MaxLifetime)
+	} else {
+		log.Error("customer plane: no customer token verifier; every customer-plane call will be refused")
+	}
+	return opts, service.CertIdentity{CustomerTokens: pc.CustomerTokens}, nil
 }

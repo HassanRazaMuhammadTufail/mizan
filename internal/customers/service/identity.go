@@ -13,6 +13,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken"
 )
 
 // Metadata keys a caller sets. The same as the ledger's.
@@ -39,10 +40,22 @@ type IdentityFromContext interface {
 // the name in the caller's verified mTLS client certificate, the actor comes
 // from x-mizan-actor. An x-mizan-service header, if present, must name the
 // certificate's service.
-type CertIdentity struct{}
+//
+// A customer actor is never taken on a certificate's word: whoever sends
+// customer:<sub> must also send that customer's token (Kong forwards the
+// one it checked; payments forwards the one of the request it serves), and
+// the token's subject must be sub. On the customer plane (the onboarding
+// certificate, which Kong presents) the actor must be such a customer actor.
+// Staff and job actors of other services need no token (docs/design/
+// customers.md "Customer actors").
+type CertIdentity struct {
+	// CustomerTokens verifies customer tokens. Nil refuses every customer
+	// actor and every onboarding call.
+	CustomerTokens *usertoken.Verifier
+}
 
 // Identity implements IdentityFromContext.
-func (CertIdentity) Identity(ctx context.Context) (db.Identity, error) {
+func (c CertIdentity) Identity(ctx context.Context) (db.Identity, error) {
 	svc, err := CertService(ctx)
 	if err != nil {
 		return db.Identity{}, err
@@ -57,7 +70,21 @@ func (CertIdentity) Identity(ctx context.Context) (db.Identity, error) {
 	if err != nil {
 		return db.Identity{}, err
 	}
+	if err := customerActorRule(c.CustomerTokens, svc, md, actor); err != nil {
+		return db.Identity{}, err
+	}
 	return db.Identity{Service: svc, Actor: actor}, nil
+}
+
+// customerActorRule refuses a customer actor without a valid token naming
+// it, and an onboarding call that is not such a customer actor
+// (usertoken.Verifier.CheckActor). The refusal says why in a few words
+// (expired, signature...), never a claim value.
+func customerActorRule(v *usertoken.Verifier, svc string, md metadata.MD, actor string) error {
+	if err := v.CheckActor(md, actor, svc == Onboarding); err != nil {
+		return identityError("customer token refused: " + usertoken.RefusalReason(err))
+	}
+	return nil
 }
 
 // CertService returns the calling service's name from its verified client
@@ -80,10 +107,14 @@ func CertService(ctx context.Context) (string, error) {
 
 // MetadataIdentity reads the service from x-mizan-service. Anyone can write
 // any header: tests and GRPC_INSECURE_FOR_TESTS only.
-type MetadataIdentity struct{}
+type MetadataIdentity struct {
+	// CustomerTokens, if set, applies CertIdentity's customer-actor rule,
+	// so tests can run it end to end. Nil checks no token.
+	CustomerTokens *usertoken.Verifier
+}
 
 // Identity implements IdentityFromContext.
-func (MetadataIdentity) Identity(ctx context.Context) (db.Identity, error) {
+func (m MetadataIdentity) Identity(ctx context.Context) (db.Identity, error) {
 	svc, err := MetadataService(ctx)
 	if err != nil {
 		return db.Identity{}, err
@@ -92,6 +123,11 @@ func (MetadataIdentity) Identity(ctx context.Context) (db.Identity, error) {
 	actor, err := actorFrom(md)
 	if err != nil {
 		return db.Identity{}, err
+	}
+	if m.CustomerTokens != nil {
+		if err := customerActorRule(m.CustomerTokens, svc, md, actor); err != nil {
+			return db.Identity{}, err
+		}
 	}
 	return db.Identity{Service: svc, Actor: actor}, nil
 }

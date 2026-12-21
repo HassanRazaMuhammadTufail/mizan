@@ -5,12 +5,15 @@
 // compose network's names resolve. Every call presents the certificate of
 // the service that would make it in production.
 //
-//	smoke run     the money: customers, payments, the rail, cards, AML over
-//	              Kafka, ledger balances, then waits for the ledger to close
-//	              the business day it paid in; writes /state/state.json and
-//	              /state/state.env for the jobs
+//	smoke run     the money: customers, a Wakala savings contract,
+//	              payments, the rail, cards, AML over Kafka, ledger
+//	              balances, leaving open the business day it paid in for
+//	              end of day to close; writes /state/state.json,
+//	              /state/state.env, /state/wakala.json and the product book
+//	              /state/book.json for the jobs
 //	smoke verify  after make smoke has run eod, recon and statements as
-//	              docker compose jobs: checks their output against the run
+//	              docker compose jobs: checks their output against the run,
+//	              and the Wakala profit eod accrued in the ledger
 //	smoke demo    the narrated demo's first part (make demo-full, demo.go):
 //	              the same journeys, plus screening, a maker-checker change
 //	              and AML alerts read by staff through Kong and the staff API
@@ -26,30 +29,36 @@
 //     as AddPayee and its screening would (payments has the AddPayee RPC,
 //     but the local stack loads no sanctions list into payments, so it would
 //     answer SCREENING_NOT_CONFIGURED).
-//  3. In one business day D with time left before the ledger closes it
-//     (D is never the last day of a month: eod would then need December's
-//     statements before December is over): the rail's business date is set
+//  3. On D0, the ledger's open day: a book with one Wakala savings contract
+//     for Beta (expected rate 0.0325, published before the month); the
+//     product engine's set-up for D0 as "product" (it opens the contract's
+//     accounts); payments -> ledger funds the savings with 10,000.00 AED
+//     (payment_in from the rail settlement account); D0 is closed as eod.
+//     The ledger closes a day only when asked (LEDGER_DAY_CLOSE_MANUAL), and
+//     neither D0 nor D is ever the last day of a month (eod would then need
+//     December's statements before December is over).
+//  4. In D, the next day: the rail's business date is set
 //     to D; payments -> ledger funds Alpha, Gamma and Delta with one
 //     payment_in from the rail settlement account (standing in for inbound
 //     payments, which payments cannot credit yet); api -> payments sends
 //     100.00 AED from Alpha to the payee over the rail and waits for the
 //     rail's pacs.002.
-//  4. api -> payments: internal transfers, 250.00 Alpha -> Beta, and five of
+//  5. api -> payments: internal transfers, 250.00 Alpha -> Beta, and five of
 //     9,000.00 into Beta (three from Gamma, two from Delta): a structuring
 //     pattern (five inbound transfers just under 10,000.00 within a week).
-//  5. Cards: a card for Alpha's account is issued the way the cards service
+//  6. Cards: a card for Alpha's account is issued the way the cards service
 //     does it (processing.Engine.Issue: the card vault through OpenBao, then
 //     the card row; there is no issuance API yet), loaded into the card
 //     network, then authorised (75.00, a ledger hold) and captured through
 //     cardnet -> cards -> ledger.
-//  6. AML: the payment.settled events of those payments go to
-//     payments.events.v1 as the "payments" certificate, exactly as the
-//     outbox would publish them (payments has no outbox publisher yet); the
-//     AML service's consumer stores them and its rules raise a structuring
+//  7. AML: payments' outbox publisher sends the payment.settled events of
+//     those payments to payments.events.v1; the AML service's consumer
+//     stores them and its rules raise a structuring
 //     alert on Beta, read back as the staff API would.
-//  7. The ledger's balances: Alpha 575.00, Beta 45,250.00, Gamma 13,000.00,
+//  8. The ledger's balances: Alpha 575.00, Beta 45,250.00, Gamma 13,000.00,
 //     Delta 12,000.00.
-//  8. The ledger closes D (LEDGER_DAY_CLOSE_EVERY) and signs its seal.
+//  9. D is still open. make smoke then runs end of day for D, which runs
+//     the product engine (Beta's contract accrues D's profit) and closes D.
 //
 // Every run uses new customers, keys and a new business day, so it can be
 // repeated. Synthetic data only.
@@ -127,7 +136,30 @@ func dial(as, addr, server string) (*grpc.ClientConn, error) {
 	if err != nil {
 		return nil, err
 	}
-	return grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
+	opts := []grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(cfg))}
+	if as == "onboarding" || as == "api" {
+		// Kong's customer-plane identities: customers and payments verify the
+		// customer's token themselves, so the smoke sends one, as Kong would.
+		opts = append(opts, grpc.WithUnaryInterceptor(withCustomerToken))
+	}
+	return grpc.NewClient(addr, opts...)
+}
+
+// withCustomerToken gives a call whose actor is customer:<sub>, and that
+// carries no authorization, a fresh token for sub (customerToken, the demo
+// identity provider's key): what Kong forwards after checking it.
+func withCustomerToken(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
+	md, _ := metadata.FromOutgoingContext(ctx)
+	if a := md.Get("x-mizan-actor"); len(a) == 1 && len(md.Get("authorization")) == 0 {
+		if sub, ok := strings.CutPrefix(a[0], "customer:"); ok {
+			tok, err := customerToken(sub)
+			if err != nil {
+				return err
+			}
+			ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+tok)
+		}
+	}
+	return invoker(ctx, method, req, reply, cc, opts...)
 }
 
 func certs(as string) mtls.Files {
@@ -201,16 +233,20 @@ func poll(ctx context.Context, timeout, interval time.Duration, f func() (bool, 
 	}
 }
 
+// writeState writes the run's business date, statement month and account
+// for the jobs that follow: ids and dates, no secret, so 0644 (the smoke
+// runs as root in its container; the make targets read the files as the
+// host user, which on Linux is another uid).
 func writeState(st *State) error {
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(stateDir+"/state.json", append(b, '\n'), 0o600); err != nil {
+	if err := os.WriteFile(stateDir+"/state.json", append(b, '\n'), 0o644); err != nil { // #nosec G306 -- dates and ids, no secret; read by make as the host user
 		return err
 	}
 	env := fmt.Sprintf("SMOKE_DATE=%s\nSMOKE_MONTH=%s\nSMOKE_ACCOUNT=%s\n", st.BusinessDate, st.StatementMonth, st.StatementAccount)
-	return os.WriteFile(stateDir+"/state.env", []byte(env), 0o600)
+	return os.WriteFile(stateDir+"/state.env", []byte(env), 0o644) // #nosec G306 -- as state.json
 }
 
 func readState() (*State, error) {

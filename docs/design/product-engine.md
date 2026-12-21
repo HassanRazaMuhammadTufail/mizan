@@ -44,6 +44,13 @@ type Product interface {
 - The engine runs every contract in the **book** for the date
   (`Engine.RunDay`). v1 reads the book from a JSON file
   (`PRODUCT_BOOK_FILE`) or memory; see "Decisions for review".
+- It runs as the one-shot `cmd/product` job, and as end of day's `product`
+  step (`cmd/eod`, end-of-day.md), before eod closes the day. In compose,
+  eod runs it for every day it closes, over the book `PRODUCT_BOOK` names:
+  by default `deploy/product/book.json`, which holds no contracts, so it
+  runs and posts nothing. `make smoke` writes a book with one Wakala
+  savings contract and checks the profit eod accrues for one day
+  (docs/runbooks/services.md, "The smoke test").
 
 ## Accounts and posting patterns
 

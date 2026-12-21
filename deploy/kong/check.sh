@@ -63,9 +63,10 @@ jwt() {
   printf '%s.%s.%s' "$h" "$p" "$s"
 }
 now=$(date +%s)
+# The services also require aud mizan-customer-api, which Kong cannot check.
 customer_token() { # SUB [EXP_OFFSET] [KEYFILE] [ISS]
   jwt "${3:-.secrets/customer_idp_rsa.key}" \
-    "$(printf '{"iss":"%s","sub":"%s","iat":%d,"exp":%d}' "${4:-$ISS_CUSTOMER}" "$1" "$now" $((now + ${2:-300})))"
+    "$(printf '{"iss":"%s","aud":"mizan-customer-api","sub":"%s","iat":%d,"exp":%d}' "${4:-$ISS_CUSTOMER}" "$1" "$now" $((now + ${2:-300})))"
 }
 openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$work/forger.key" 2>/dev/null
 
@@ -114,13 +115,30 @@ KEY_PARTNER=$(cat .secrets/kong_key_partner_demo)
 CTOK=$(customer_token login-0001)
 api() { call api.localhost "$@"; }
 
+# The echo runs as 65532 and gets only the files it reads, as compose's
+# services do: .certs itself is 0700 (scripts/certs.sh), which another uid
+# cannot enter on Linux.
 start_echo() { # NAMES ANY_SNI [REFUSE]
   docker rm -f "$ECHO" >/dev/null 2>&1
   docker run -d --name "$ECHO" --network "$NET" --network-alias customers --network-alias payments \
     --user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges \
     -e ECHO_NAMES="$1" -e ECHO_ANY_SNI="$2" -e ECHO_REFUSE="${3:-}" \
-    -v "$PWD/bin/edge-echo:/edge-echo:ro" -v "$PWD/.certs:/certs:ro" \
+    -v "$PWD/bin/edge-echo:/edge-echo:ro" \
+    -v "$PWD/.certs/ca.crt:/certs/ca.crt:ro" \
+    -v "$PWD/.certs/customers.crt:/certs/customers.crt:ro" -v "$PWD/.certs/customers.key:/certs/customers.key:ro" \
+    -v "$PWD/.certs/payments.crt:/certs/payments.crt:ro" -v "$PWD/.certs/payments.key:/certs/payments.key:ro" \
     --entrypoint /edge-echo "$GO_IMAGE" >/dev/null
+}
+# echo_diag: what to look at when Kong cannot reach the echo (CI keeps
+# only compose's logs, and the echo is not a compose service).
+echo_diag() {
+  echo "---- echo container: state and log"
+  docker inspect -f '{{.State.Status}} exit={{.State.ExitCode}} ip={{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' "$ECHO" 2>&1
+  docker logs --tail 20 "$ECHO" 2>&1
+  echo "---- names on $NET"
+  docker run --rm --network "$NET" --entrypoint getent "$GO_IMAGE" hosts customers payments 2>&1
+  echo "---- kong error log (last 20)"
+  docker compose --profile edge logs --no-color --tail 20 kong 2>&1
 }
 # until_reachable: retry a good call on each backend until Kong has resolved
 # it (Kong re-queries a name that failed to resolve about every 30 s).
@@ -141,7 +159,7 @@ if [ ! -x bin/edge-echo ] || [ deploy/kong/echo/main.go -nt bin/edge-echo ]; the
   mkdir -p bin
   docker run --rm -v "$PWD:/src:ro" -v "$PWD/bin:/out" -w /src -e CGO_ENABLED=0 \
     -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build "$GO_IMAGE" \
-    go build -trimpath -o /out/edge-echo ./deploy/kong/echo || { echo "edge-check: build failed"; exit 1; }
+    go build -trimpath -buildvcs=false -o /out/edge-echo ./deploy/kong/echo || { echo "edge-check: build failed"; exit 1; }
 fi
 
 echo "== upstream: Kong's errors leak nothing; Kong verifies the backend's certificate"
@@ -167,7 +185,7 @@ check "impostor backend (CA-signed cert for payments answering as customers): Ko
 # service refuses a maker approving their own change: PERMISSION_DENIED with
 # an ErrorInfo reason, which the staff and gRPC-Web checks follow to the client.
 start_echo customers,payments "" "$SVC_CUSTOMERS/ApproveCustomerChange=SAME_MAKER_AND_CHECKER"
-until_reachable || bad "echo backend never became reachable through Kong"
+until_reachable || { bad "echo backend never became reachable through Kong"; echo_diag; }
 
 echo "== customers (api.localhost): client key AND customer token"
 st=$(api "$SVC_CUSTOMERS/GetKycStatus");                                                     check "no credentials: UNAUTHENTICATED (16), got $st" [ "$st" = 16 ]

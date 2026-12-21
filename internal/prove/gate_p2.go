@@ -529,6 +529,34 @@ func scenarioIsolation(ctx context.Context, sv *Services, s *sc) (*GateControl, 
 	s.check("customer A reading customer B: NOT_FOUND on GetCustomer, GetKycStatus, GetCustomerLimits", "", len(leaks) == 0,
 		"%s", strings.Join(leaks, "; "))
 
+	// Defence in depth behind Kong: customers and payments check the
+	// customer's token themselves. A's actor with B's token, or with no
+	// valid token, is refused before anything is read.
+	tokB, err := sv.idp.Mint(strings.TrimPrefix(sv.customerActor(b), "customer:"), customerIssuer, 5*time.Minute)
+	if err != nil {
+		return nil, "", err
+	}
+	withB := metadata.AppendToOutgoingContext(ctx, actorHeader, actorA, "authorization", "Bearer "+tokB)
+	_, errC := c.GetCustomer(withB, &customersv1.GetCustomerRequest{CustomerId: a.String()})
+	forged := metadata.AppendToOutgoingContext(ctx, actorHeader, actorA, "authorization", "Bearer not-a-token", "x-mizan-client-id", "prove-app")
+	_, errP := sv.pay["api"].ListPayments(forged, &paymentsv1.ListPaymentsRequest{CustomerId: a.String()})
+	s.check("customer plane: an actor the customer's token does not name is refused by customers and payments (UNAUTHENTICATED)", "",
+		status.Code(errC) == codes.Unauthenticated && status.Code(errP) == codes.Unauthenticated, "%v; %v", errC, errP)
+	// No certificate asserts a customer actor on its word: the harness's own
+	// and payments' certificates without a valid token are refused too.
+	var asserted []string
+	for _, caller := range []string{"prove", "payments"} {
+		rc, _ := sv.cctx(ctx, caller, actorA)
+		if _, err := rc.ResolveCustomerActor(forged, &customersv1.ResolveCustomerActorRequest{}); status.Code(err) != codes.Unauthenticated {
+			asserted = append(asserted, fmt.Sprintf("customers took it from %s: %v", caller, err))
+		}
+	}
+	if _, err := sv.pay["prove"].ListPayments(forged, &paymentsv1.ListPaymentsRequest{CustomerId: a.String()}); status.Code(err) != codes.Unauthenticated {
+		asserted = append(asserted, fmt.Sprintf("payments took it from prove: %v", err))
+	}
+	s.check("no certificate (prove, payments) asserts a customer actor without its token (UNAUTHENTICATED)", "", len(asserted) == 0,
+		"%s", strings.Join(asserted, "; "))
+
 	// The resolution payments relies on.
 	resolveViaCustomers := func(actor string) (uuid.UUID, error) {
 		rc, rx := sv.cctx(ctx, "payments", actor)
