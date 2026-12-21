@@ -254,6 +254,74 @@ Not wired here, because the code is not on develop yet:
 - #170, #172, #176 (tracing): an `obs` profile with the collector, and
   `OTEL_EXPORTER_OTLP_ENDPOINT` on each service.
 
+## Originator reads (issue #169)
+
+Payments may read any customer's name and IBAN through customers
+`GetPaymentOriginator`, one payment at a time, with no cap (customers.md,
+"Payment originator", decision 56). Nothing blocks a bulk read; this is how
+one is noticed.
+
+**Counters.** customers serves them at `/debug/vars` on its HTTP port
+(127.0.0.1:8181 in compose), as the expvar `customers_originator_reads`:
+
+```bash
+curl -s http://127.0.0.1:8181/debug/vars | grep -o '"customers_originator_reads": {[^}]*}'
+```
+
+`disclosed` counts answers that returned a name and IBAN; `refused` counts
+refusals of every cause (frozen, suspended, account not the customer's, a
+customer actor naming someone else, …). Both count from the process start,
+so take differences. There is no metrics pipeline yet (expvar is the only
+metrics surface, tracing.md), so the rule below is run by whatever polls the
+endpoint; nothing evaluates it automatically today.
+
+**Alert rule.** Sample `disclosed` every 5 minutes and page compliance and
+the on-call engineer when, over the last 60 minutes:
+
+    increase(customers_originator_reads.disclosed) > ORIGINATOR_READS_PER_HOUR_MAX
+
+with `ORIGINATOR_READS_PER_HOUR_MAX` = 3 × the busiest hour of outbound
+payments seen in the last 30 days, and at least 100 (the local stack: 100).
+One outbound payment costs one disclosed read, plus one per resubmission
+while it is `unknown`, so a healthy hour stays well under it. A drop of the
+counter to a lower value is a restart, not an alert. Also look, without
+paging, when `refused` rises by more than 50 in an hour: a caller probing
+ids gets refusals.
+
+**Investigating.** The audit log has one `pii.payment_originator` row per
+answer (ids and outcome only). Reads per hour, last 24 hours:
+
+```bash
+docker compose --profile core exec -T postgres psql -U postgres -d customers -X -c "
+SET ROLE mizan_customers_auditor;
+SELECT date_trunc('hour', at) AS hour,
+       count(*) FILTER (WHERE details->>'outcome' = 'disclosed') AS disclosed,
+       count(*) FILTER (WHERE details->>'outcome' <> 'disclosed') AS refused,
+       count(DISTINCT details->>'payment_id') AS payments_named,
+       count(DISTINCT subject) AS customers_named
+FROM customers.audit_log
+WHERE action = 'pii.payment_originator' AND at > now() - interval '24 hours'
+GROUP BY 1 ORDER BY 1;"
+```
+
+Compare `disclosed` with the outbound payments payments actually sent in
+the same hours (a different database, so by eye):
+
+```bash
+docker compose --profile core exec -T postgres psql -U postgres -d payments -X -c "
+SET ROLE mizan_payments_auditor;
+SELECT date_trunc('hour', created_at) AS hour, count(*) AS outbound_sent
+FROM payments.payments
+WHERE kind = 'outbound' AND state NOT IN ('created', 'rejected')
+  AND created_at > now() - interval '24 hours'
+GROUP BY 1 ORDER BY 1;"
+```
+
+`disclosed` well above `outbound_sent`, many `customers_named` per
+`payments_named`, or `payment_id`s that payments does not have as outbound
+payments mean something other than the payment flow is reading. The
+`service` and `actor` columns of those rows name the caller.
+
 ## When something fails
 
 - A service exits at start: `docker compose logs <service>`. A failed

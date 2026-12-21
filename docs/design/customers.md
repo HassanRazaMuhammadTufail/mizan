@@ -822,6 +822,19 @@ gives payments exactly that for one payment, and nothing else:
   or a log line (the handler logs ids and the cause);
   `TestNoPersonalDataInLogs` runs the RPC on its success and refusal paths.
 - **Payments stores nothing of it** (payments.md, "The originator").
+- **Bulk reads are detected, not prevented** (issue #169, residual risk;
+  decision 56). customers cannot tell a real payment from a made-up payment
+  id, so payments (or anyone holding its certificate) can read any
+  customer's name and IBAN, one call at a time, with no cap. What is
+  detected: every answer counts in the expvar `customers_originator_reads`
+  (`disclosed`, `refused`) at `/debug/vars`, and the runbook
+  (docs/runbooks/services.md, "Originator reads") gives the alert rule
+  (disclosed reads per hour above 3 × the busiest outbound hour, at least
+  100) and the SQL over `customers.audit_log` that shows reads per hour,
+  payments and customers named, for comparison with the outbound payments
+  payments really sent. What is not prevented: the reads themselves. The
+  alert fires after the data has left, and nothing evaluates the rule
+  automatically until a metrics pipeline exists.
 
 #### Rail-safe name (issue #168)
 
@@ -939,3 +952,12 @@ transliteration of names remain open.
     oracle fully needs either a back-office case (accept, then hold the record
     for review, the same answer either way) or a per-subject cap on refused
     attempts; neither is built. Kong's per-app rate limit still applies.
+56. **Originator reads are counted and alerted on, not capped** (issue #169,
+    residual risk, option A). A cap would stop payments on a busy day, and
+    customers cannot check a payment id against payments without coupling
+    the two services. So customers counts each GetPaymentOriginator answer,
+    `disclosed` or `refused`, in the expvar `customers_originator_reads`
+    (`OriginatorMetrics`; calls refused by validation or policy and store
+    failures are not counted), and the runbook holds the alert rule and the
+    audit-log query ("Originator reads"). The audit row stays the record of
+    each read. Tested in `TestOriginatorReadMetrics`.

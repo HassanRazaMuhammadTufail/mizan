@@ -19,6 +19,7 @@ import (
 // anything is returned, refusals included; the name and IBAN are never
 // logged. A customer actor may only name their own customer, decided
 // before anything about the named customer is read, and audited as a refusal.
+// Each answer counts in OriginatorMetrics, disclosed or refused (issue #169).
 func (s *Service) GetPaymentOriginator(ctx context.Context, req *customersv1.GetPaymentOriginatorRequest) (*customersv1.GetPaymentOriginatorResponse, error) {
 	id, err := s.identity.Identity(ctx)
 	if err != nil {
@@ -48,6 +49,7 @@ func (s *Service) GetPaymentOriginator(ctx context.Context, req *customersv1.Get
 		}
 		s.log.WarnContext(ctx, "payment originator refused", "customer_id", cid.String(), "ledger_account_id", aid.String(),
 			"payment_id", pid.String(), "cause", store.OriginatorActorMismatch)
+		s.originatorMetrics.add(OriginatorReadRefused)
 		return nil, customerNotFound()
 	}
 	o, err := s.pii.PaymentOriginator(ctx, id, store.OriginatorRead{CustomerID: cid, AccountID: aid, PaymentID: pid, Now: s.now()})
@@ -57,10 +59,12 @@ func (s *Service) GetPaymentOriginator(ctx context.Context, req *customersv1.Get
 	if o.Outcome != store.OriginatorDisclosed {
 		s.log.WarnContext(ctx, "payment originator refused", "customer_id", cid.String(), "ledger_account_id", aid.String(),
 			"payment_id", pid.String(), "cause", o.Outcome)
+		s.originatorMetrics.add(OriginatorReadRefused)
 		return nil, originatorRefusal(o.Outcome)
 	}
 	s.log.InfoContext(ctx, "payment originator disclosed", "customer_id", cid.String(), "ledger_account_id", aid.String(),
 		"payment_id", pid.String())
+	s.originatorMetrics.add(OriginatorReadDisclosed)
 	return &customersv1.GetPaymentOriginatorResponse{
 		FullName:          o.FullName,
 		Iban:              o.IBAN,

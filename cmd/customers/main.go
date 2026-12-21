@@ -1,5 +1,5 @@
 // Command customers runs the customers service: the gRPC API on GRPC_ADDR
-// and the health endpoints on HTTP_ADDR. It holds Mizan's personal data
+// and the health endpoints and /debug/vars on HTTP_ADDR. It holds Mizan's personal data
 // (ADR-007); Emirates ID numbers are encrypted through OpenBao transit.
 //
 // Configuration (environment):
@@ -7,7 +7,8 @@
 //	MIZAN_SERVICE        this service's name, normally "customers" (required)
 //	DATABASE_URL(_FILE)  Postgres DSN of a mizan_customers_app login, sslmode=verify-full (secret)
 //	GRPC_ADDR            gRPC listen address, default :9090
-//	HTTP_ADDR            health endpoints, default :8080
+//	HTTP_ADDR            health endpoints and /debug/vars (the expvar
+//	                     "customers_originator_reads"), default :8080
 //	TLS_CERT_FILE        the service's certificate (PEM), required for mutual TLS
 //	TLS_KEY_FILE         its private key (PEM)
 //	TLS_CA_FILE          the CA that every caller's client certificate must chain to
@@ -51,9 +52,11 @@ package main
 import (
 	"context"
 	"errors"
+	"expvar"
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
@@ -232,7 +235,9 @@ func run(ctx context.Context) error {
 		return fmt.Errorf("sanctions and PEP lists: %w", err)
 	}
 	log.Info("screening lists loaded", "version", lists.Version(), "entries", lists.Entries())
-	svc, err := service.New(service.Deps{Store: st, Kyc: st, Screening: st, Changes: st, Pii: st, RevealDailyCap: cc.RevealDailyCap, ChangeTTL: cc.ChangeTTL, Lists: lists, Ledger: ledger,
+	originatorMetrics := service.NewOriginatorMetrics()
+	originatorMetrics.Publish(service.OriginatorMetricsName)
+	svc, err := service.New(service.Deps{OriginatorMetrics: originatorMetrics, Store: st, Kyc: st, Screening: st, Changes: st, Pii: st, RevealDailyCap: cc.RevealDailyCap, ChangeTTL: cc.ChangeTTL, Lists: lists, Ledger: ledger,
 		Verifier: service.MockIDVerifier{}, Sealer: cipher, Hasher: transit, Identity: identity, Logger: log})
 	if err != nil {
 		pool.Close()
@@ -277,6 +282,7 @@ func run(ctx context.Context) error {
 		ShutdownTimeout: cfg.ShutdownTimeout,
 		Logger:          log,
 		Checks:          []lifecycle.Check{{Name: "postgres", Fn: pool.Ping}},
+		Handlers:        map[string]http.Handler{"/debug/vars": expvar.Handler()},
 		Serve: func(ctx context.Context) error {
 			ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cc.GRPCAddr)
 			if err != nil {
