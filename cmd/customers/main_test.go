@@ -144,10 +144,33 @@ func merge(a, b map[string]string) map[string]string {
 }
 
 func TestPublisherOffKeepsEvents(t *testing.T) {
-	done, err := startPublisher(t.Context(), "customers", publisherConfig{}, mtlstest.NewCA(t, "ca").Issue("customers"), false,
+	done, err := startPublisher(t.Context(), "customers", publisherConfig{}, mtlstest.NewCA(t, "ca").Issue("customers"), false, nil,
 		slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-done // returns at once: nothing to run, nothing dropped
+}
+
+// Tracing is off unless TRACING_ENDPOINT is set, and a bad endpoint stops the start.
+func TestConfigTracing(t *testing.T) {
+	with := func(k, v string) map[string]string {
+		m := map[string]string{k: v}
+		for bk, bv := range base {
+			m[bk] = bv
+		}
+		return m
+	}
+	c, err := loadCustomersConfig(env(base), files(secretFiles))
+	if err != nil || c.Tracing.Endpoint != "" {
+		t.Fatalf("default: %+v, %v", c.Tracing, err)
+	}
+	c, err = loadCustomersConfig(env(with("TRACING_ENDPOINT", "otel:4317")), files(secretFiles))
+	if err != nil || c.Tracing.Endpoint != "otel:4317" {
+		t.Errorf("set: %+v, %v", c.Tracing, err)
+	}
+	if _, err = loadCustomersConfig(env(with("TRACING_ENDPOINT", "http://otel")), files(secretFiles)); err == nil ||
+		!strings.Contains(err.Error(), "TRACING_ENDPOINT") {
+		t.Errorf("bad endpoint: %v", err)
+	}
 }

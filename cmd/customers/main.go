@@ -42,6 +42,8 @@
 //	                     wait in customers.outbox (docs/design/events.md)
 //	KAFKA_BROKERS        comma-separated seed brokers, host:port
 //	KAFKA_SERVER_NAME    the name the broker's certificate must carry, default "kafka"
+//	TRACING_ENDPOINT     OTLP/gRPC collector host:port; empty (default) = tracing off, see
+//	                     docs/design/tracing.md for TRACING_SAMPLE_RATIO and the rest
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s
 package main
@@ -69,6 +71,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/screening"
 )
 
@@ -95,6 +98,9 @@ type customersConfig struct {
 	ScreeningRescreenOnLoad bool
 
 	Publisher publisherConfig
+
+	// Tracing is off unless TRACING_ENDPOINT is set (docs/design/tracing.md).
+	Tracing otel.Config
 }
 
 func loadCustomersConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (customersConfig, error) {
@@ -146,6 +152,12 @@ func loadCustomersConfig(lookup func(string) (string, bool), readFile func(strin
 		problems = append(problems, err)
 	}
 
+	tc, terr := otel.LoadConfig(l)
+	if terr != nil {
+		problems = append(problems, terr)
+	}
+	c.Tracing = tc
+
 	var errs []error
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
@@ -172,7 +184,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	log := logging.New(os.Stdout, cfg.Name, cc.LogLevel)
+	tracing, err := otel.Setup(ctx, cfg.Name, cc.Tracing, cc.TLS)
+	if err != nil {
+		return err
+	}
+	log := logging.WithTrace(logging.New(os.Stdout, cfg.Name, cc.LogLevel))
 	slog.SetDefault(log)
 
 	opts, identity, err := transport(cc, log)
@@ -203,7 +219,7 @@ func run(ctx context.Context) error {
 		pool.Close()
 		return err
 	}
-	ledger, ledgerConn, err := ledgerclient.Dial(cc.LedgerAddr, ledgerCreds)
+	ledger, ledgerConn, err := ledgerclient.Dial(cc.LedgerAddr, ledgerCreds, tracing.DialOptions()...)
 	if err != nil {
 		pool.Close()
 		return err
@@ -226,7 +242,7 @@ func run(ctx context.Context) error {
 	// lifecycle.Run cancels its own context on SIGTERM, not this one, so the
 	// publisher is stopped in OnShutdown.
 	pubCtx, stopPublisher := context.WithCancel(ctx)
-	publisherDone, err := startPublisher(pubCtx, store.Schema, cc.Publisher, cc.TLS, cc.Insecure, log)
+	publisherDone, err := startPublisher(pubCtx, store.Schema, cc.Publisher, cc.TLS, cc.Insecure, tracing.TracerProvider(), log)
 	if err != nil {
 		stopPublisher()
 		pool.Close()
@@ -253,6 +269,7 @@ func run(ctx context.Context) error {
 	}
 	go lists.RunReload(ctx, cc.ScreeningReloadEvery, reloaded, log, onChange)
 	opts.Reflection, opts.Logger = cc.Reflection, log
+	opts.Extra = tracing.ServerOptions()
 	srv := service.NewGRPCServer(svc, opts)
 
 	return lifecycle.Run(ctx, lifecycle.Options{
@@ -284,6 +301,7 @@ func run(ctx context.Context) error {
 		OnShutdown: []func(context.Context) error{
 			func(context.Context) error { stopPublisher(); <-publisherDone; return nil },
 			func(context.Context) error { pool.Close(); return nil },
+			tracing.Shutdown,
 		},
 	})
 }

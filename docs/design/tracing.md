@@ -1,9 +1,9 @@
 # Tracing: OpenTelemetry across gRPC and Kafka
 
 **Status:** accepted · task P4.5 (#40). The platform (#149), the wiring of
-ledger, cards, product, AML, statements and cardnet, and the `obs` compose
-overlay with a trace viewer are built. customers and payments are wired
-by their own changes: their exact steps are under "Still to wire".
+ledger, cards, product, AML, statements, cardnet, eod and customers, and the
+`obs` compose overlay with a trace viewer are built. payments is wired by
+its own change: its exact steps are under "Still to wire".
 
 One trace follows a change from the API call that makes it, through the
 services it calls, into the outbox, across Kafka and into every consumer that
@@ -170,7 +170,7 @@ a `defer` that runs after the span ends; every ledger call is then a child in on
 | product | n/a | ledger (`DialOptions()`) | n/a | n/a | wired, root span |
 | statements | n/a | ledger (`DialOptions()`) | n/a | n/a | wired, root span |
 | cardnet | none | none | none | none | config, logs with `trace_id`, shutdown only: nothing to span yet |
-| customers | `ServerOptions()` | ledger | as ledger | none | to wire |
+| customers | `ServerOptions()` | ledger (`DialOptions()`) | as ledger | none | wired |
 | payments | `ServerOptions(otel.PublicEndpoint())` | ledger, customers, rail | `TracerProvider: tracing.TracerProvider()` | none | to wire |
 | eod | n/a | ledger (`statements.Dial`, close-day, product, recon: all `DialOptions()`) | n/a | n/a | wired, root span |
 
@@ -181,17 +181,8 @@ Services that write events from a gRPC handler need nothing more:
 
 Each is the pattern above; `ledgerclient.Dial`, `statements.Dial`,
 `ServerOptions.Extra` and `startPublisher`'s provider argument already exist
-for the services listed here.
+for the services listed here, and customers is done (its pattern is the model).
 
-- **customers** (`cmd/customers/main.go`, `internal/customers/service/server.go`,
-  `internal/customers/ledgerclient`): add `Tracing otel.Config` to its config
-  with `otel.LoadConfig(l)`; `otel.Setup(ctx, cfg.Name, cc.Tracing, cc.TLS)`
-  before the ledger is dialled; `logging.WithTrace` around the logger; add
-  `Extra []grpc.ServerOption` to `ServerOptions` and
-  `opts.Extra = tracing.ServerOptions()`; make `ledgerclient.Dial` take
-  `opts ...grpc.DialOption` and pass `tracing.DialOptions()...`; if it
-  publishes, give the outbox publisher `TracerProvider`; append
-  `tracing.Shutdown` to `OnShutdown`.
 - **payments** (`cmd/payments/main.go`, `internal/payments/service/server.go`,
   `internal/payments/ledgerclient`, `internal/payments/customersclient`, the
   rail client): as customers, but `opts.Extra =
@@ -200,7 +191,7 @@ for the services listed here.
   Its outbox publisher gets `TracerProvider: tracing.TracerProvider()`: this
   is what carries a payment's trace through Kafka into AML. Trace context is
   never identity: leave the `x-mizan-*` metadata alone.
-- Then add `customers` and `payments` to `deploy/obs/compose.obs.yaml`
+- Then add `payments` to `deploy/obs/compose.obs.yaml`
   (`environment: *tracing`).
 
 ## Trying it
@@ -222,9 +213,10 @@ the overlay out and tracing is off.
 
 | Test | Shows |
 |---|---|
-| `ledger/service.TestServerOptionsExtraTraces`, `aml/service.TestServerOptionsExtraTraces` | a call to the server with `ServerOptions.Extra` makes a server span, the remote child of the caller's client span, with allow-listed attributes only (helper: `otel/oteltest`) |
-| `cards/ledgerclient`, `product/ledgerclient`, `statements`: `TestDialTraces` | the service's `Dial` with `DialOptions()` makes client spans the server continues |
-| `cmd/ledger`, `cmd/aml`: `TestConfigTracing` | `TRACING_ENDPOINT` unset: tracing config empty; malformed endpoint refuses to start |
+| `ledger/service`, `aml/service`, `customers/service`: `TestServerOptionsExtraTraces` | a call to the server with `ServerOptions.Extra` makes a server span, the remote child of the caller's client span, with allow-listed attributes only (helper: `otel/oteltest`) |
+| `cards/ledgerclient`, `product/ledgerclient`, `customers/ledgerclient`, `statements`: `TestDialTraces` | the service's `Dial` with `DialOptions()` makes client spans the server continues |
+| `cmd/ledger`, `cmd/aml`, `cmd/customers`: `TestConfigTracing` | `TRACING_ENDPOINT` unset: tracing config empty; malformed endpoint refuses to start |
+| `customers/service.TestNoPersonalDataInCustomersSpans` | traced CreateCustomer (create, replay, duplicate) and GetCustomer through the real service export no span with the test customer's name, Emirates ID, phone, email or IBAN |
 | every existing test | `Extra`/`opts` are optional: nothing changed with tracing off |
 
 Ledger to AML in one trace is not tested end to end: AML consumes
