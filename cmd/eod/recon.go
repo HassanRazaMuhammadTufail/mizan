@@ -34,7 +34,9 @@ type reconConfig struct {
 	LedgerTLS           mtls.Files
 	RailURL, RailServer string
 	RailTLS             mtls.Files
+	// Accounts empty: the participant-wide camt.053 (StatementCurrency).
 	Accounts            []string
+	StatementCurrency   string
 	SettlementAccountID string
 	SuspenseAccountID   string
 	Currency            string
@@ -75,7 +77,10 @@ func loadReconConfig(lookup lookupFunc, readFile func(string) ([]byte, error)) (
 		SuspenseAccountID:   l.Required("SUSPENSE_ACCOUNT_ID"),
 		Currency:            l.Optional("SUSPENSE_CURRENCY", "AED"),
 	}
-	accts := l.Required("RAIL_STATEMENT_ACCOUNTS")
+	// No list: the rail's participant-wide statement, which covers every
+	// customer IBAN; a list reads those accounts' statements one at a time.
+	accts := l.Optional("RAIL_STATEMENT_ACCOUNTS", "")
+	c.StatementCurrency = l.Optional("RAIL_STATEMENT_CURRENCY", "AED")
 	var errs []error
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
@@ -109,6 +114,9 @@ func loadReconConfig(lookup lookupFunc, readFile func(string) ([]byte, error)) (
 	}
 	if !currencyRE.MatchString(c.Currency) {
 		errs = append(errs, errors.New("SUSPENSE_CURRENCY: want an ISO 4217 code"))
+	}
+	if !currencyRE.MatchString(c.StatementCurrency) {
+		errs = append(errs, errors.New("RAIL_STATEMENT_CURRENCY: want an ISO 4217 code"))
 	}
 	return c, errors.Join(errs...)
 }
@@ -182,7 +190,7 @@ func openReconciler(ctx context.Context, c *reconConfig, ledgerAddr, ledgerServe
 	}
 	rc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: rtc}}
 	r := newReconciler(reconParts{
-		Rail:     recon.RailStatements{BaseURL: c.RailURL, Client: rc, Accounts: c.Accounts},
+		Rail:     recon.RailStatements{BaseURL: c.RailURL, Client: rc, Accounts: c.Accounts, Currency: c.StatementCurrency},
 		Payments: recon.GRPCPayments{Client: paymentsv1.NewPaymentServiceClient(payConn)},
 		Ledger:   ledgerv1.NewLedgerServiceClient(conn), Pool: reconPool,
 		SettlementAccountID: c.SettlementAccountID, SuspenseAccountID: c.SuspenseAccountID, Currency: c.Currency, Logger: logger,
