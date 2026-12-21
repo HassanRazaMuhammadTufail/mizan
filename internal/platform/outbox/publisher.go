@@ -231,6 +231,14 @@ func (p *Publisher) term(ctx context.Context) (err error) {
 		kgo.RequiredAcks(kgo.AllISRAcks()),
 		kgo.RecordPartitioner(kgo.StickyKeyPartitioner(nil)), // murmur2 of the key, as Kafka's Java client
 		kgo.RecordDeliveryTimeout(p.cfg.DeliveryTimeout),
+		// Without this, a batch whose request is in flight when the broker
+		// stops answering can never be failed (the client must not give up
+		// on a request that may have been written), so ProduceSync, the
+		// delivery timeout and shutdown all wait for the broker to return.
+		// With it the timeout fails the batch and the client re-creates its
+		// producer id; the cost is a possible duplicate, which the
+		// at-least-once contract already allows.
+		kgo.AllowIdempotentProduceCancellation(),
 	)
 	client, err := kgo.NewClient(opts...)
 	if err != nil {

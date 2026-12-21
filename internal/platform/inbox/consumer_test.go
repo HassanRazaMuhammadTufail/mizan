@@ -47,6 +47,7 @@ var (
 		super   *pgxpool.Pool
 		pgAddr  string
 		brokers []string
+		kafka   testcontainers.Container // the one broker, for the broker-down tests
 		err     error
 	}
 	cleanups []func()
@@ -133,6 +134,7 @@ func startInfra() error {
 		return err
 	}
 	infra.brokers = []string{ep}
+	infra.kafka = kc
 	return nil
 }
 

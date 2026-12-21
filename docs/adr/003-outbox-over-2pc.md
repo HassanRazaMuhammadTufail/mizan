@@ -139,3 +139,9 @@ ran several replicas with `SKIP LOCKED`; that was wrong, because two replicas
 can send one aggregate's events in either order. If one publisher ever becomes
 the bottleneck, the fix is to split the outbox by aggregate hash, one lease
 per slice, not to let replicas race.
+
+## Broker outage (tested)
+
+`internal/platform/inbox/brokerdown_test.go` freezes the Kafka container (`docker pause`, so the port stays mapped and clients see timeouts, not refusals) for longer than every producer timeout while writers keep committing. Writes are unaffected; the publisher keeps its lease, fails a round at the delivery timeout, backs off by `LeaseRetry`, marks nothing that was not acknowledged, and its lag gauge grows. On resume everything is delivered, applied once and in order per aggregate, and lag returns to 0. A publisher started while the broker is down logs and retries instead of exiting.
+
+The test found one defect: with idempotent writes and no `AllowIdempotentProduceCancellation`, a batch whose request was in flight when the broker froze could not be failed, so the delivery timeout never fired and shutdown also hung until the broker returned. The publisher now sets that option; the price is a possible duplicate, which the at-least-once contract and the inbox already absorb.
