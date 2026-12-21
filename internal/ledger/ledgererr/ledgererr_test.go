@@ -2,6 +2,7 @@ package ledgererr
 
 import (
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"testing"
@@ -13,18 +14,24 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
 
-const schemaPath = "../../../migrations/ledger/00001_ledger_schema_v2.sql"
+const schemaGlob = "../../../migrations/ledger/*.sql"
 
-// schemaCodes lists every ML error code the schema raises.
+// schemaCodes lists every ML error code the ledger migrations raise.
 func schemaCodes(t *testing.T) []string {
 	t.Helper()
-	sql, err := os.ReadFile(schemaPath)
-	if err != nil {
-		t.Fatal(err)
+	files, err := filepath.Glob(schemaGlob)
+	if err != nil || len(files) < 3 {
+		t.Fatalf("migrations %v: %v", files, err)
 	}
 	seen := map[string]bool{}
-	for _, m := range regexp.MustCompile(`ERRCODE = '(ML\d{3})'`).FindAllStringSubmatch(string(sql), -1) {
-		seen[m[1]] = true
+	for _, f := range files {
+		sql, err := os.ReadFile(f) //nolint:gosec // a fixed glob in the repository
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range regexp.MustCompile(`ERRCODE = '(ML\d{3})'`).FindAllStringSubmatch(string(sql), -1) {
+			seen[m[1]] = true
+		}
 	}
 	var out []string
 	for c := range seen {
@@ -36,8 +43,8 @@ func schemaCodes(t *testing.T) []string {
 
 func TestEveryMLCodeInSchemaIsMapped(t *testing.T) {
 	found := schemaCodes(t)
-	if len(found) != 17 {
-		t.Fatalf("schema raises %d ML codes %v, want ML001 to ML017", len(found), found)
+	if len(found) != 23 {
+		t.Fatalf("migrations raise %d ML codes %v, want ML001 to ML023", len(found), found)
 	}
 	for _, c := range found {
 		m, ok := byErrcode[c]
@@ -93,6 +100,9 @@ func TestFromPg(t *testing.T) {
 		{"entry currency", db.PgError{Code: "23503", Constraint: "entries_account_id_currency_fkey"}, codes.InvalidArgument, "CURRENCY_MISMATCH"},
 		{"missing account", db.PgError{Code: "ML015", Message: "no account abc"}, codes.NotFound, "ACCOUNT_NOT_FOUND"},
 		{"missing change", db.PgError{Code: "ML015", Message: "request abc does not exist or needs no approval"}, codes.NotFound, "CHANGE_NOT_FOUND"},
+		{"cancel of an approved change", db.PgError{Code: "ML023", Message: "request abc was already approved"}, codes.FailedPrecondition, "CHANGE_ALREADY_APPROVED"},
+		{"cancel of a change needing no approval", db.PgError{Code: "ML015", Message: "request abc does not exist or needs no approval"}, codes.NotFound, "CHANGE_NOT_FOUND"},
+		{"close of a later day", db.PgError{Code: "ML018"}, codes.FailedPrecondition, "DAY_NOT_OPEN"},
 		{"privilege", db.PgError{Code: "42501"}, codes.Internal, "INTERNAL"},
 		{"unknown", db.PgError{Code: "XX000", Message: "boom"}, codes.Internal, "INTERNAL"},
 	}

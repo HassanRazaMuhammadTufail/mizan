@@ -7,9 +7,12 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 	"google.golang.org/genproto/googleapis/rpc/errdetails"
+	"google.golang.org/genproto/googleapis/type/date"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
@@ -19,6 +22,7 @@ import (
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/ledgererr"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/store/sqlcgen"
 )
 
@@ -394,5 +398,118 @@ func TestLoggingInterceptorLogsCaller(t *testing.T) {
 	}
 	if out := run(nil, ctx); strings.Contains(out, `"caller"`) {
 		t.Errorf("nil CallerFunc:\n%s", out)
+	}
+}
+
+func TestParseDate(t *testing.T) {
+	got, err := parseDate("d", &date.Date{Year: 2028, Month: 2, Day: 29})
+	if err != nil || got != time.Date(2028, 2, 29, 0, 0, 0, 0, time.UTC) {
+		t.Fatalf("leap day = %v, %v", got, err)
+	}
+	for name, d := range map[string]*date.Date{
+		"no day":       {Year: 2026, Month: 2},
+		"no year":      {Month: 2, Day: 1},
+		"not leap":     {Year: 2026, Month: 2, Day: 29},
+		"month 13":     {Year: 2026, Month: 13, Day: 1},
+		"negative day": {Year: 2026, Month: 1, Day: -1},
+		"empty":        {},
+	} {
+		if _, err := parseDate("d", d); field(t, err) != "d" {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestAccountsPageTokens(t *testing.T) {
+	cust := store.AccountFilter{Class: sqlcgen.NullLedgerAccountClass{LedgerAccountClass: sqlcgen.LedgerAccountClassCustomer, Valid: true}}
+	through := store.AccountFilter{ActiveThrough: pgtype.Date{Time: time.Date(2026, 1, 31, 0, 0, 0, 0, time.UTC), Valid: true}}
+	id := uuid.New()
+	for _, f := range []store.AccountFilter{{}, cust, through} {
+		got, err := decodeAccountsToken(encodeAccountsToken(f, id), f)
+		if err != nil || got != id {
+			t.Fatalf("round trip %+v = %v, %v", f, got, err)
+		}
+	}
+	tok := encodeAccountsToken(cust, id)
+	for name, c := range map[string]struct {
+		tok string
+		f   store.AccountFilter
+	}{
+		"other class":   {tok, store.AccountFilter{}},
+		"other date":    {encodeAccountsToken(through, id), store.AccountFilter{ActiveThrough: pgtype.Date{Time: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), Valid: true}}},
+		"garbage":       {"not-a-token!", cust},
+		"truncated":     {tok[:10], cust},
+		"entries token": {encodePageToken(id, 5), store.AccountFilter{}},
+	} {
+		if _, err := decodeAccountsToken(c.tok, c.f); field(t, err) != "page_token" {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+}
+
+func TestAccountChangeState(t *testing.T) {
+	base := func() store.AccountChange {
+		return store.AccountChange{ExpiresAt: time.Now().Add(time.Hour)}
+	}
+	pending := base()
+	applied := base()
+	applied.AppliedAtRequest = true
+	approved := base()
+	approved.ApprovedAt = pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	approved.Expired = true // approved before it expired: still applied
+	cancelled := base()
+	cancelled.CancelledAt = pgtype.Timestamptz{Time: time.Now(), Valid: true}
+	cancelled.CancelledService = pgtype.Text{String: "customers", Valid: true}
+	cancelled.CancelledBy = pgtype.Text{String: "system:screening", Valid: true}
+	cancelled.CancelReason = pgtype.Text{String: "rejected", Valid: true}
+	cancelled.Expired = true // cancelled wins over expired
+	expired := base()
+	expired.Expired = true
+	for name, c := range map[string]struct {
+		in   store.AccountChange
+		want ledgerv1.AccountChangeState
+	}{
+		"pending":   {pending, ledgerv1.AccountChangeState_ACCOUNT_CHANGE_STATE_PENDING},
+		"applied":   {applied, ledgerv1.AccountChangeState_ACCOUNT_CHANGE_STATE_APPLIED},
+		"approved":  {approved, ledgerv1.AccountChangeState_ACCOUNT_CHANGE_STATE_APPLIED},
+		"cancelled": {cancelled, ledgerv1.AccountChangeState_ACCOUNT_CHANGE_STATE_CANCELLED},
+		"expired":   {expired, ledgerv1.AccountChangeState_ACCOUNT_CHANGE_STATE_EXPIRED},
+	} {
+		got := toAccountChange(c.in)
+		if got.GetState() != c.want || got.GetExpiresAt() == nil {
+			t.Errorf("%s: state %v", name, got.GetState())
+		}
+	}
+	if got := toAccountChange(cancelled); got.GetCancelledBy() != "customers/system:screening" || got.GetCancelReason() != "rejected" {
+		t.Errorf("cancelled = %v", got)
+	}
+}
+
+func TestCloseBusinessDayRefusesWithoutTheStore(t *testing.T) {
+	// Validation happens before identity and the store: a nil store is never
+	// reached.
+	s := New(nil, MetadataIdentity{}, nil)
+	s.now = func() time.Time { return time.Date(2026, 3, 10, 21, 30, 0, 0, time.UTC) } // 11 March 01:30 in Dubai
+	ctx := context.Background()
+	for name, req := range map[string]*ledgerv1.CloseBusinessDayRequest{
+		"no date":      {},
+		"invalid date": {BusinessDate: &date.Date{Year: 2026, Month: 3}},
+		"after today":  {BusinessDate: &date.Date{Year: 2026, Month: 3, Day: 12}},
+	} {
+		if _, err := s.CloseBusinessDay(ctx, req); field(t, err) != "business_date" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	// 11 March is today in Dubai although it is still 10 March in UTC: it gets
+	// past validation and asks for an identity, which this context lacks.
+	_, err := s.CloseBusinessDay(ctx, &ledgerv1.CloseBusinessDayRequest{BusinessDate: &date.Date{Year: 2026, Month: 3, Day: 11}})
+	if status.Code(err) != codes.Unauthenticated {
+		t.Errorf("today in Dubai: %v", err)
+	}
+	if _, err := s.CancelAccountChange(ctx, &ledgerv1.CancelAccountChangeRequest{ChangeId: uuid.NewString()}); field(t, err) != "reason" {
+		t.Errorf("cancel without reason: %v", err)
+	}
+	if _, err := s.CancelAccountChange(ctx, &ledgerv1.CancelAccountChangeRequest{ChangeId: "nope", Reason: "x"}); field(t, err) != "change_id" {
+		t.Errorf("cancel with bad id: %v", err)
 	}
 }

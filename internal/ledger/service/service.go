@@ -31,7 +31,11 @@ type Store interface {
 	GetHold(ctx context.Context, id db.Identity, txnID uuid.UUID) (store.Hold, error)
 	RequestAccountChange(ctx context.Context, id db.Identity, p store.ChangeParams) (uuid.UUID, error)
 	ApproveAccountChange(ctx context.Context, id db.Identity, requestID uuid.UUID) error
-	GetAccountChange(ctx context.Context, id db.Identity, requestID uuid.UUID) (sqlcgen.GetAccountChangeRow, error)
+	GetAccountChange(ctx context.Context, id db.Identity, requestID uuid.UUID) (store.AccountChange, error)
+	CancelAccountChange(ctx context.Context, id db.Identity, requestID uuid.UUID, reason string) (bool, error)
+	GetBusinessDay(ctx context.Context, id db.Identity, date *time.Time) (store.BusinessDay, error)
+	CloseBusinessDay(ctx context.Context, id db.Identity, day time.Time) (bool, error)
+	ListAccounts(ctx context.Context, id db.Identity, f store.AccountFilter, after uuid.UUID, limit int32) (store.AccountsPage, error)
 }
 
 var _ Store = (*store.Store)(nil)
@@ -45,6 +49,7 @@ type Service struct {
 	log      *slog.Logger
 	now      func() time.Time
 	newID    func() (uuid.UUID, error)
+	seal     SealFunc
 }
 
 // New returns the ledger service over st, taking callers' identities from

@@ -286,14 +286,4 @@ func (s *Store) ApproveAccountChange(ctx context.Context, id db.Identity, reques
 	})
 }
 
-// GetAccountChange returns a change request with its approval, or ErrNotFound.
-func (s *Store) GetAccountChange(ctx context.Context, id db.Identity, requestID uuid.UUID) (sqlcgen.GetAccountChangeRow, error) {
-	var out sqlcgen.GetAccountChangeRow
-	err := s.run(ctx, id, func(q *sqlcgen.Queries) (err error) {
-		out, err = q.GetAccountChange(ctx, requestID)
-		return err
-	})
-	return out, err
-}
-
 func pgUUID(u uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: u, Valid: true} }

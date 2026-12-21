@@ -12,11 +12,9 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
-)
 
-// businessDayLock is the schema's advisory lock key for the business day:
-// postings take it shared, ledger.close_business_day() exclusive (R15).
-const businessDayLock = 7243001
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/store"
+)
 
 // Schedule decides when the open business day is due to close.
 type Schedule interface {
@@ -90,11 +88,12 @@ type SealSigner interface {
 //
 // Concurrency: close_business_day() closes whatever day is open, so two
 // processes that both decided "due" would close two days. The job therefore
-// decides again inside the closing transaction: it takes the business-day
-// advisory lock exclusively first (the lock the function takes anyway; it is
-// re-entrant), re-reads the open day, and closes only if it is still the day
-// it decided to close. Closers are serialised by that lock, so the second
-// sees the next day and leaves it. The exclusive lock waits for postings in
+// closes through ledger.close_business_date(want), which decides again
+// inside the closing transaction: it takes the business-day advisory lock
+// exclusively, re-reads the open day, and closes only if it is still the day
+// the job decided to close. Closers (this job in every process, and the
+// CloseBusinessDay RPC) are serialised by that lock, so the second sees the
+// next day open and leaves it. The exclusive lock waits for postings in
 // flight and holds new ones back only for the close itself; the cheap "is it
 // due?" check runs first without it.
 type CloseBusinessDay struct {
@@ -197,29 +196,14 @@ func (j *CloseBusinessDay) Tick(ctx context.Context, env Env) error {
 }
 
 // closeIfStillOpen closes want if, under the exclusive business-day lock, it
-// is still the open day. It reports whether this call closed it.
+// is still the open day, through store.CloseBusinessDate (the same call the
+// CloseBusinessDay RPC makes). It reports whether this call closed it; false
+// means another process closed it first.
 func (j *CloseBusinessDay) closeIfStillOpen(ctx context.Context, env Env, want time.Time) (bool, error) {
 	closed := false
-	err := env.InTx(ctx, func(tx pgx.Tx) error {
-		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, int64(businessDayLock)); err != nil {
-			return err
-		}
-		day, err := readOpenDay(ctx, tx)
-		if err != nil {
-			return err
-		}
-		if !sameDate(day.date, want) {
-			return nil // another process closed it first
-		}
-		var got time.Time
-		if err := tx.QueryRow(ctx, `SELECT ledger.close_business_day()`).Scan(&got); err != nil {
-			return err
-		}
-		if !sameDate(got, want) {
-			return fmt.Errorf("closed %s, expected %s", got.Format(time.DateOnly), want.Format(time.DateOnly))
-		}
-		closed = true
-		return nil
+	err := env.InTx(ctx, func(tx pgx.Tx) (err error) {
+		closed, err = store.CloseBusinessDate(ctx, tx, want)
+		return err
 	})
 	return closed, err
 }

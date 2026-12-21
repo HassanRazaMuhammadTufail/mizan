@@ -36,6 +36,7 @@ type env struct {
 	client ledgerv1.LedgerServiceClient
 	health healthpb.HealthClient
 	db     ledgertest.DB
+	svc    *service.Service
 	aani   string // a settlement account opened for the tests
 	cards  string
 }
@@ -73,7 +74,7 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = conn.Close() })
-	e := &env{t: t, client: ledgerv1.NewLedgerServiceClient(conn), health: healthpb.NewHealthClient(conn), db: ldb}
+	e := &env{t: t, client: ledgerv1.NewLedgerServiceClient(conn), health: healthpb.NewHealthClient(conn), db: ldb, svc: svc}
 	e.aani = e.open(&ledgerv1.OpenAccountRequest{Code: "settlement:test-aani:AED", Type: ledgerv1.AccountType_ACCOUNT_TYPE_ASSET,
 		AccountClass: ledgerv1.AccountClass_ACCOUNT_CLASS_SETTLEMENT, Currency: "AED"}).GetId()
 	e.cards = e.open(&ledgerv1.OpenAccountRequest{Code: "settlement:test-cards:AED", Type: ledgerv1.AccountType_ACCOUNT_TYPE_ASSET,

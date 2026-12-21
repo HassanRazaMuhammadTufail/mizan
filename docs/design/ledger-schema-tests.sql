@@ -387,6 +387,94 @@ SELECT harness.check('R20 reap it', $q$
   DELETE FROM ledger.outbox WHERE event_id = '00000000-0000-4000-8000-000000000001' $q$);
 
 -- ---------------------------------------------------------------------------
+-- 00003: closing a named day (R15), cancelling and expiring account-change
+-- requests (R13, R14)
+-- ---------------------------------------------------------------------------
+SELECT harness.as_identity('eod', 'system:eod');
+SELECT harness.check('R15 close a day after the open one', $q$
+  SELECT ledger.close_business_date((SELECT business_date FROM ledger.business_days WHERE status = 'open') + 1) $q$,
+  'ML018', 'is not open');
+SELECT harness.check('R15 close a day never opened', $q$
+  SELECT ledger.close_business_date('2000-01-01') $q$, 'ML019', 'never opened');
+SELECT harness.check('R15 close without a date', $q$ SELECT ledger.close_business_date(NULL) $q$, 'ML019');
+SELECT harness.check('R15 close a closed day: nothing happens', $q$
+  SELECT harness.must(NOT ledger.close_business_date((SELECT max(business_date) FROM ledger.day_seals))
+                  AND (SELECT count(*) FROM ledger.business_days WHERE status = 'closed') = 1, 'idempotent') $q$);
+SELECT harness.check('R15 close the open day by its date', $q$
+  SELECT harness.must(ledger.close_business_date((SELECT business_date FROM ledger.business_days WHERE status = 'open')),
+                      'closed by this call') $q$);
+SELECT harness.check('R15 it closed that day and opened the next', $q$
+  SELECT harness.must((SELECT count(*) FROM ledger.day_seals) = 2
+                  AND (SELECT count(*) FROM ledger.business_days WHERE status = 'open'
+                       AND business_date = (SELECT max(business_date) FROM ledger.day_seals) + 1) = 1, 'closed one') $q$);
+SELECT harness.as_identity('', 'system:eod');
+SELECT harness.check('R15 close by date without identity', $q$
+  SELECT ledger.close_business_date((SELECT business_date FROM ledger.business_days WHERE status = 'open')) $q$, 'ML017');
+
+SELECT harness.as_identity('customers', 'system:sanctions-screening');
+INSERT INTO ledger.accounts (id, code, type, account_class, currency, customer_id, balance_limit) VALUES
+  (gen_random_uuid(), 'cust:X:AED', 'liability', 'customer', 'AED', gen_random_uuid(), 'debits_within_credits');
+SELECT harness.keep('FRZ_X', ledger.request_account_change(harness.acc('cust:X:AED'), 'frozen', 'sanctions'));
+SELECT harness.as_identity('customers', 'user:analyst1');
+SELECT harness.keep('LIFT_X1', ledger.request_account_change(harness.acc('cust:X:AED'), 'active', 'none'));
+SELECT harness.keep('LIFT_X2', ledger.request_account_change(harness.acc('cust:X:AED'), 'active', 'none'));
+SELECT harness.keep('LIFT_X3', ledger.request_account_change(harness.acc('cust:X:AED'), 'active', 'none'));
+SELECT harness.check('R14 a request expires in seven days by default', $q$
+  SELECT harness.must(expires_at BETWEEN ledger.clock_now() + interval '7 days' - interval '1 minute'
+                                     AND ledger.clock_now() + interval '7 days', 'expires_at')
+  FROM ledger.account_change_requests WHERE id = harness.v('LIFT_X1') $q$);
+SELECT harness.as_identity('payments', 'user:ops1');
+SELECT harness.check('R14 another service cancels a request', $q$
+  SELECT ledger.cancel_account_change(harness.v('LIFT_X1'), 'not mine') $q$, 'ML022', 'may cancel');
+SELECT harness.as_identity('customers', 'system:screening');
+SELECT harness.check('R14 the requesting service cancels', $q$
+  SELECT harness.must(ledger.cancel_account_change(harness.v('LIFT_X1'), 'lift rejected'), 'cancelled') $q$);
+SELECT harness.check('R14 cancelling again writes nothing', $q$
+  SELECT harness.must(NOT ledger.cancel_account_change(harness.v('LIFT_X1'), 'again')
+                  AND (SELECT reason FROM ledger.account_change_cancellations
+                       WHERE request_id = harness.v('LIFT_X1')) = 'lift rejected', 'idempotent') $q$);
+SELECT harness.check('R14 cancel a change that needed no approval', $q$
+  SELECT ledger.cancel_account_change(harness.v('FRZ_X'), 'x') $q$, 'ML015', 'needs no approval');
+SELECT harness.check('R14 cancel without a reason', $q$
+  SELECT ledger.cancel_account_change(harness.v('LIFT_X2'), '') $q$, '23514', 'account_change_cancellations_reason_check');
+SELECT harness.check('R14 the app role inserts a cancellation itself', $q$
+  INSERT INTO ledger.account_change_cancellations (request_id, cancelled_service, cancelled_by, reason)
+  VALUES (harness.v('LIFT_X2'), 'customers', 'user:x', 'x') $q$, '42501');
+SELECT harness.as_identity('customers', 'user:checker1');
+SELECT harness.check('R14 approve a cancelled request', $q$
+  SELECT ledger.approve_account_change(harness.v('LIFT_X1')) $q$, 'ML020', 'cancelled');
+SELECT harness.check('R14 a second person approves a live request', $q$
+  SELECT ledger.approve_account_change(harness.v('LIFT_X3')) $q$);
+SELECT harness.as_identity('customers', 'user:analyst1');
+SELECT harness.check('R14 cancel an approved request', $q$
+  SELECT ledger.cancel_account_change(harness.v('LIFT_X3'), 'too late') $q$, 'ML023', 'already approved');
+-- Re-freeze, then let LIFT_X2 expire.
+SELECT harness.as_identity('customers', 'system:sanctions-screening');
+SELECT ledger.request_account_change(harness.acc('cust:X:AED'), 'frozen', 'sanctions');
+RESET ROLE; SET ROLE mizan_ledger_owner;
+INSERT INTO ledger.test_clock (at) VALUES (now() + interval '7 days 1 minute');
+SET ROLE mizan_ledger_app;
+SELECT harness.as_identity('customers', 'user:checker1');
+SELECT harness.check('R14 approve an expired request', $q$
+  SELECT ledger.approve_account_change(harness.v('LIFT_X2')) $q$, 'ML021', 'expired');
+SELECT harness.check('R14 a second approval after expiry is still a duplicate', $q$
+  SELECT ledger.approve_account_change(harness.v('LIFT_X3')) $q$, '23505', 'account_change_approvals_pkey');
+SELECT harness.check('R14 the account stays frozen', $q$
+  SELECT harness.must(status = 'frozen', 'X frozen') FROM ledger.accounts WHERE code = 'cust:X:AED' $q$);
+RESET ROLE; SET ROLE mizan_ledger_owner;
+DELETE FROM ledger.test_clock;
+SELECT harness.as_identity('customers', 'user:owner');
+SELECT harness.check('R14 owner inserts an approval of a cancelled request', $q$
+  INSERT INTO ledger.account_change_approvals (request_id, approved_service, approved_by)
+  VALUES (harness.v('LIFT_X1'), 'customers', 'user:x') $q$, 'ML020');
+SELECT harness.check('R2 owner deletes a cancellation', $q$ DELETE FROM ledger.account_change_cancellations $q$, 'ML014');
+SELECT harness.check('R2 owner truncates cancellations', $q$ TRUNCATE ledger.account_change_cancellations $q$, 'ML014');
+SELECT harness.check('R17 cancellations are audited', $q$
+  SELECT harness.must(count(*) = 1, 'one cancel row') FROM ledger.audit_log WHERE action = 'account.change_cancelled' $q$);
+RESET ROLE; SET ROLE mizan_ledger_app;
+SELECT harness.as_identity('payments', 'user:ops1');
+
+-- ---------------------------------------------------------------------------
 -- R21 other roles
 -- ---------------------------------------------------------------------------
 RESET ROLE; SET ROLE mizan_ledger_reader;
