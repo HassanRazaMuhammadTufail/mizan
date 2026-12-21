@@ -1,0 +1,54 @@
+-- Card token vault table for schema {{.Schema}}, rendered by tokens.SQL
+-- (internal/cards/tokens). The cards migration (P7.4) pastes or renders this
+-- fragment; docs/design/card-tokens.md explains it.
+--
+-- Expects the schema to exist, owned by the role running this migration, and
+-- the roles mizan_{{.Schema}}_app, mizan_{{.Schema}}_tokenizer and
+-- mizan_{{.Schema}}_detokenizer to exist.
+--
+-- One row per card number. The number itself is only in pan_envelope,
+-- encrypted under a per-row data key wrapped by OpenBao transit key
+-- cards-pan and bound to the token (AAD). index_mac is HMAC-SHA256 of the
+-- number under transit key cards-index, so the same number finds the same
+-- row without decrypting anything.
+
+CREATE TABLE {{.Schema}}.card_tokens (
+  token             text        PRIMARY KEY CHECK (token ~ '^ctk_[0-9a-f]{32}$'),
+  index_key_version integer     NOT NULL CHECK (index_key_version > 0),
+  index_mac         bytea       NOT NULL CHECK (octet_length(index_mac) = 32),
+  pan_envelope      bytea       NOT NULL CHECK (octet_length(pan_envelope) BETWEEN 32 AND 2048),
+  kek_version       integer     NOT NULL CHECK (kek_version > 0),
+  -- Truncated forms for display: the first six and last four digits only.
+  pan_first6        text        NOT NULL CHECK (pan_first6 ~ '^[0-9]{6}$'),
+  pan_last4         text        NOT NULL CHECK (pan_last4 ~ '^[0-9]{4}$'),
+  pan_length        smallint    NOT NULL CHECK (pan_length BETWEEN 12 AND 19),
+  created_at        timestamptz NOT NULL DEFAULT now(),
+  updated_at        timestamptz NOT NULL DEFAULT now(),
+  -- One number, one row, per index key version. Refuses a duplicate even
+  -- when two tokenisations of the same number race.
+  CONSTRAINT card_tokens_index_unique UNIQUE (index_key_version, index_mac)
+);
+
+-- Rewrap and reindex jobs walk the oldest key versions first.
+CREATE INDEX card_tokens_kek_version ON {{.Schema}}.card_tokens (kek_version);
+CREATE INDEX card_tokens_index_version ON {{.Schema}}.card_tokens (index_key_version);
+
+-- Grants: column level, nothing by default, no DELETE for anyone but the
+-- owner.
+--   app          the rest of the cards service: masked forms only
+--   tokenizer    the network edge: look up by blind index and insert; it can
+--                write an envelope but never read one back
+--   detokenizer  reads envelopes (detokenise), and updates them for rewrap
+--                and the index for reindex
+REVOKE ALL ON {{.Schema}}.card_tokens FROM PUBLIC;
+GRANT USAGE ON SCHEMA {{.Schema}} TO mizan_{{.Schema}}_app, mizan_{{.Schema}}_tokenizer,
+  mizan_{{.Schema}}_detokenizer;
+GRANT SELECT (token, pan_first6, pan_last4, pan_length, created_at)
+  ON {{.Schema}}.card_tokens TO mizan_{{.Schema}}_app;
+GRANT SELECT (token, index_key_version, index_mac, pan_first6, pan_last4, pan_length, created_at)
+  ON {{.Schema}}.card_tokens TO mizan_{{.Schema}}_tokenizer;
+GRANT INSERT (token, index_key_version, index_mac, pan_envelope, kek_version, pan_first6, pan_last4,
+  pan_length) ON {{.Schema}}.card_tokens TO mizan_{{.Schema}}_tokenizer;
+GRANT SELECT ON {{.Schema}}.card_tokens TO mizan_{{.Schema}}_detokenizer;
+GRANT UPDATE (pan_envelope, kek_version, index_key_version, index_mac, updated_at)
+  ON {{.Schema}}.card_tokens TO mizan_{{.Schema}}_detokenizer;
