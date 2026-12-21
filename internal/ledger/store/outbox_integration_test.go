@@ -229,7 +229,7 @@ func TestOutbox(t *testing.T) {
 		err = db.WithIdentity(ctx, app, eod, func(tx pgx.Tx) error {
 			closed, err := store.CloseBusinessDate(ctx, tx, day.BusinessDate)
 			if err != nil || !closed {
-				return fmt.Errorf("close: %v %v", closed, err)
+				return fmt.Errorf("close (closed=%v): %w", closed, err)
 			}
 			return errRollback
 		})

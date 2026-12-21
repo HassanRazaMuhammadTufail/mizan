@@ -15,7 +15,7 @@ CFG=/tmp/tls/admin.properties
 BIN=/opt/kafka/bin
 RETENTION_MS=604800000 # 7 days
 
-topics="ledger.events.v1 customers.events.v1 payments.events.v1"
+topics="ledger.events.v1 customers.events.v1 payments.events.v1 cards.events.v1"
 
 for t in $topics; do
   "$BIN/kafka-topics.sh" --bootstrap-server "$BOOTSTRAP" --command-config "$CFG" \
@@ -31,7 +31,7 @@ done
 acl() { "$BIN/kafka-acls.sh" --bootstrap-server "$BOOTSTRAP" --command-config "$CFG" --force --add "$@" >/dev/null; }
 
 # producers: each service writes its own topic
-for s in ledger customers payments; do
+for s in ledger customers payments cards; do
   acl --allow-principal "User:$s" --operation Write --operation Describe --topic "$s.events.v1"
   # Kafka 4 producers are idempotent by default (no duplicates on retry, which
   # the outbox publisher relies on); that needs this one cluster operation.

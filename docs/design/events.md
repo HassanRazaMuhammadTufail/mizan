@@ -26,8 +26,10 @@ payments come next (see the end of this page).
 | `payments.events.v1` | `payments` | not yet | `payment.settled` (contract in `payment_events.proto`) |
 | `customers.events.v1` | `customers` | not yet | none yet |
 
-`cards.events.v1` is new: `deploy/kafka/init.sh` must create it and grant
-`User:cards` Write and IdempotentWrite before the cards publisher can send.
+`cards.events.v1` is new: `deploy/kafka/init.sh` creates it and grants
+`User:cards` Write and IdempotentWrite. No consumer reads it yet, and the
+compose stack does not yet issue `cards` a Kafka client certificate or run
+the publishers (`OUTBOX_DATABASE_URL` unset: publishing off).
 
 ## Ledger (`proto/mizan/events/v1/ledger_events.proto`)
 
