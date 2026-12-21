@@ -1,17 +1,19 @@
 # Phase 4 gate: Outbox and Kafka
 
-**Gate verdict: NOT PASSED.** The broker, the outbox publisher and the
-consumer helper are merged and tested, including broker outages, and the
-publisher-kill scenario passes in `make prove` on `develop`. But no service on
-`develop` publishes an event: wiring the outbox into services (P4.3) is in open
-pull requests for ledger, cards, product (#161), customers (#167) and
-payments (#182, stacked on #179). Tracing is merged as a platform package only; wiring
-it into services is in open pull requests.
+**Gate verdict: NOT PASSED.** The broker, the outbox publisher, the consumer
+helper and the outbox wiring in ledger (with product's contract events),
+cards, customers and payments are merged and tested, and the publisher-kill
+scenario is in `make prove`. Three things stand in the way: compose starts no
+outbox publisher, so in the local stack every service's events stay in its
+outbox and `make smoke` publishes `payment.settled` itself; tracing has no
+`obs` profile or trace viewer, and the staff API and recon are not traced;
+and the README update is in PR #115 (open).
 
-Last verified: 2026-12-21, against `develop` at `46225da`. Code and test names
-were read on that commit, and `make prove` was run on it: `VERDICT: PASS`
-(output in [README.md](README.md#make-prove-on-develop-at-46225da)). Results
-for open pull requests are as their descriptions report them.
+Last verified: 2026-12-21, against `develop` at `4f8592f`. Code and test names
+were read on that commit, and `make prove` was run on it: `VERDICT: PASS` ([output](README.md#make-prove-on-develop-at-4f8592f))
+(output in [README.md](README.md)). `make up && make smoke` was run on the
+same tree and printed `smoke run: OK` and `smoke verify: OK`. The Go test
+suites were not re-run here; CI runs them on every pull request.
 
 Tasks: P4.1 to P4.6 (issues #36 to #41). Runbook:
 [kafka.md](../runbooks/kafka.md). Decision:
@@ -27,8 +29,10 @@ every committed event is consumed (missing = 0), duplicates allowed. The
 consumer helper's inbox makes the effect apply once.
 
 On `develop` the demo runs only with a test aggregate, in `make prove`
-(`p4-6-publisher-kill`) and in the package tests. It cannot run on a real
-service yet.
+(`p4-6-publisher-kill`) and in the package tests. The services now write
+outbox events and their binaries can run a publisher, but the scenario still
+uses a test aggregate as its producer, and compose runs no publisher, so the
+demo has not been run on a real service.
 
 ## Gate criteria
 
@@ -42,11 +46,11 @@ ADR-008 phase 4 evidence: publisher killed, broker down: missing events = 0.
 | Consumer helper with dedupe, inbox table (P4.4) | MET on develop (PR #118) | `internal/platform/inbox`: `TestDuplicatesAndRedeliveriesApplyOnce`, `TestKilledAfterDBCommitBeforeOffsetCommit`, `TestPoisonIsDeadLetteredAndTheStreamContinues`, `TestGapIsHeldReportedAndFilled`, `TestRebalanceAppliesEverythingOnce`, `TestEndToEndWithOutboxPublisher` |
 | Broker down (ADR-008) | MET on develop (PR #164), package level | `internal/platform/inbox/brokerdown_test.go`: `TestBrokerDownOutageKeepsWritingThenDeliversAll`, `TestBrokerDownAtPublisherStartup`. PR #164 also fixed the publisher hanging when the broker froze mid-send. Not a harness scenario |
 | Poison messages (ADR-008) | MET on develop, package level | `TestPoisonIsDeadLetteredAndTheStreamContinues`. Not a harness scenario |
-| Wire every service's outbox (P4.3) | PARTIAL | Issue #38 (open). On `develop` the ledger has an outbox table and an insert query (`InsertOutboxEvent`), but no `cmd/` starts a publisher and no service writes events. PR #161 (open) wires ledger, cards and product; PR #167 (open) wires customers; PR #182 (open, stacked on #179) wires payments: `payment.settled` written in the transaction that settles the payment, published to `payments.events.v1`, no IBAN or name in the payload |
-| OpenTelemetry tracing across gRPC and Kafka (P4.5) | PARTIAL | Platform package merged (PR #149): `internal/platform/otel` `TestGRPCSpansParentChildOverMTLS`, `TestNoPersonalDataInSpans`; `internal/platform/inbox` `TestTraceFollowsEventThroughKafka`. No service or `cmd` on `develop` uses it. Wiring is in PRs #170 (ledger, cards, product, AML, statements, cardnet), #172 (eod), #176 (customers) and #179 (payments), all open. Issue #40 is open |
-| Harness scenario: publisher killed under load, every event arrives, applied once and in order (P4.6) | MET on develop (PR #157) | `make prove` on `46225da`: `p4-6-publisher-kill` 19/19 checks, invariants I1, I2, I5, I6, I8, control caught (a consumer without dedupe applies every record) |
-| Events from real services reach Kafka | NOT BUILT on develop; PR #182 (open) for payments | Depends on #38. On `develop` the AML end-to-end test publishes synthetic payment events itself. PR #182's `TestPaymentsToAMLEndToEnd` reports five transfers through the payments gRPC API, the outbox, Kafka and the real AML consumer and engine raising one structuring alert, one trace id per payment, and a redelivery adding nothing. PR #183 (open) runs Kafka and AML in `make up`, but its smoke publishes `payment.settled` itself until #182 merges |
-| README and pages say what is true | MET in PR #115 (open) | The README on `develop` still lists phase 4 as planned |
+| Wire every service's outbox (P4.3) | MET on develop (PRs #161, #167, #182) | Issue #38 closed. Events are written in the business transaction and each binary can run a publisher (`cmd/{ledger,cards,customers,payments}/publisher.go`, on when `OUTBOX_DATABASE_URL` and `KAFKA_BROKERS` are both set; `TestConfigPublisher`, `TestPublisherOffKeepsEvents`). Product's contract events go through the ledger's outbox (`internal/product/contractevents`; `internal/product` `TestContractEventsKeepInStep`). Tests: ledger `internal/ledger/store` `TestOutbox`; cards `internal/cards/processing` `TestCardProcessing`; customers `internal/customers/store` `TestEmitCommitsAndRollsBackWithTheChange`, `internal/customers/service` `TestCustomerEvents`; payments `internal/payments/store` `TestOutbox` (`payment.settled` to `payments.events.v1`, no IBAN or name in the payload). Compose sets neither variable for any service: see the row on real services below |
+| OpenTelemetry tracing across gRPC and Kafka (P4.5) | PARTIAL | Platform package (PR #149): `internal/platform/otel` `TestGRPCSpansParentChildOverMTLS`, `TestNoPersonalDataInSpans`; `internal/platform/inbox` `TestTraceFollowsEventThroughKafka`. Wired into ledger, cards, customers, payments, AML, product, statements and eod by PRs #170, #172, #176 and #179 (table in [tracing.md](../design/tracing.md); e.g. `internal/payments/service` `TestNoPersonalDataInPaymentsSpans`, `cmd/eod` `TestRunIsOneTrace`). Issue #40 is closed, but its `obs` profile with a trace viewer is not built: compose sets no `TRACING_ENDPOINT`, so the local stack exports no spans. The staff API, recon and the triage worker are not traced; cardnet loads the configuration only |
+| Harness scenario: publisher killed under load, every event arrives, applied once and in order (P4.6) | MET on develop (PR #157) | `p4-6-publisher-kill` in `make prove`. On `4f8592f` it reported 19/19 checks, invariants I1, I2, I5, I6, I8, control caught (a consumer without dedupe applies every record); `internal/prove/gate_p4.go` is unchanged since. Its producer is a test aggregate. Issue #41 is open |
+| Events from real services reach Kafka | PARTIAL | In tests: the ledger, cards, customers and payments tests above each publish their events to a Kafka started for the test, and `internal/payments/service` `TestPaymentsToAMLEndToEnd` sends five transfers through the payments gRPC API, the outbox, Kafka and the real AML consumer and engine, raising one structuring alert, one trace id per payment, a redelivery adding nothing. In the local stack: no. `compose.yaml` sets `OUTBOX_DATABASE_URL` and `KAFKA_BROKERS` for no service, so events stay in each outbox, and `make smoke` publishes `payment.settled` to `payments.events.v1` itself as the `payments` certificate ([services.md](../runbooks/services.md), "When something lands") |
+| README and pages say what is true | MET in PR #115 (open) | The README on `develop` still lists every phase as planned |
 
 ## Reproduce
 
@@ -54,6 +58,7 @@ On `develop` (Docker needed; the tests start their own Postgres and Kafka):
 
 ```bash
 go test -race ./internal/platform/outbox/... ./internal/platform/inbox/... ./internal/platform/otel/...
+go test -race ./internal/ledger/store/... ./internal/cards/processing/... ./internal/customers/... ./internal/payments/...
 make prove        # p4-6-publisher-kill
 make kafka-up kafka-init kafka-check
 ```
@@ -63,15 +68,19 @@ make kafka-up kafka-init kafka-check
 - The package tests and the harness scenario use a single-node Kafka started
   for the test. The package tests use a plaintext listener; the compose broker
   uses mutual TLS. The TLS path is checked separately by `make kafka-check`.
-- In the harness scenario the producer is a test aggregate, not a service,
-  because no service writes an outbox on `develop`.
+- In the harness scenario the producer is a test aggregate, not a service.
 - "Kill the publisher" means terminating the leader's Postgres session, which
   releases its lease. It does not kill an operating system process.
+- In the local stack `make smoke` publishes the `payment.settled` events that
+  payments' publisher would, because compose does not turn the publisher on.
 
 ## Known gaps and open decisions
 
-- #38 (P4.3): no service publishes on `develop`. Until PRs #161, #167 and
-  #182 merge, the demo cannot run on real services.
+- Compose runs no outbox publisher. Turning payments' on needs the publisher
+  login's DSN, the brokers, and `make smoke` no longer publishing, or AML
+  would see each payment twice ([services.md](../runbooks/services.md)). The
+  producers' Write ACLs on their own topics are already in
+  `deploy/kafka/init.sh`.
+- No `obs` profile, collector or trace viewer.
 - Single broker, no replication, laptop only (the runbook says so).
-- No trace viewer is configured on `develop`.
 - Issue #41 (P4.6) is open.

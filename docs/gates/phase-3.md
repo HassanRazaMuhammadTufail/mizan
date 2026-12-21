@@ -3,17 +3,19 @@
 **Gate verdict: NOT PASSED.** Internal transfers, the outbound saga, inbound
 payments and returns, payees, fraud rules, the originator check, the mTLS
 matrix and the reconciler are merged and tested, and the four phase 3 harness
-scenarios pass in `make prove` on `develop`. What keeps the gate open:
-reconciliation is not run by end of day or in compose (PR #153 open, issue
-#141), the ISO 20022 files have been checked against the official XSDs only
-on a local machine, the camt.053 files failed that check and their fix is in
-PR #180 (open), CI has no schemas (#92), step-up is a mock, there is no
-model-based saga test, and the README is in review (#115).
+scenarios passed in `make prove` on `4f8592f`. End of day now reconciles the
+closed day in compose (PRs #153, #177, #183, #189; issue #141 closed). What
+keeps the gate open: the ISO 20022 golden files are checked against the
+official XSDs only on a local machine, because CI has no schemas (#92); the
+only second factor for step-up is a mock; there is no model-based saga test;
+there is no harness scenario for the daily-limit race or for KYC expiring
+while a payment waits; and the README is in review (PR #115).
 
-Last verified: 2026-12-21, against `develop` at `46225da`. Code and test names
-were read on that commit, and `make prove` was run on it: `VERDICT: PASS`
-(output in [README.md](README.md#make-prove-on-develop-at-46225da)). Results
-for open pull requests are as their descriptions report them.
+Last verified: 2026-12-21, against `develop` at `4f8592f`. Code and test names
+were read on that commit, and `make prove` was run on it: `VERDICT: PASS` ([output](README.md#make-prove-on-develop-at-4f8592f)).
+`make up && make smoke` was run on `4f8592f`'s code (PR #189's branch, the
+same tree) and printed `smoke run: OK` and `smoke verify: OK`. Results for open pull
+requests are as their descriptions report them.
 
 Tasks: P3.1 to P3.11 (issues #25 to #35). Design:
 [payments.md](../design/payments.md),
@@ -25,14 +27,16 @@ Tasks: P3.1 to P3.11 (issues #25 to #35). Design:
 An internal transfer and an outbound payment through the simulated rail that
 times out, answers twice and returns money, with reconciliation clean.
 
-On `develop`, `make up && make smoke` runs an internal transfer and an outbound
-payment settled by the rail (`smoke: OK` on `46225da`). The timeout, the
-double answer and the return are shown by `make prove` (p3-7, p3-8) and by
-`TestOutboundPayments` and `TestReturnsOfOutboundPayments`. A clean
-reconciliation is shown by `TestIntegrationReconciliation`, not by the running
-stack, because nothing runs the reconciler there. PR #183 (open) runs `recon`
-as a compose job after end of day; its description reports one break, the
-expected `ledger_without_payment` from the smoke's direct funding posting.
+On `develop`, `make up && make smoke` runs internal transfers and an outbound
+payment settled by the rail, then runs the `eod` and `recon` jobs for that
+business day; `smoke verify` checks that eod's reconcile step ran and that
+recon matched the outbound payment. The timeout, the double answer and the
+return are shown by `make prove` (p3-7, p3-8) and by `TestOutboundPayments`
+and `TestReturnsOfOutboundPayments`, not by the running stack. Reconciliation
+in the running stack is not clean: `smoke verify` expects one break, a
+`ledger_without_payment` from the smoke's direct funding posting, which
+stands in for inbound payments (`deploy/smoke/verify.go`). A clean day is
+shown by `TestIntegrationReconciliation`.
 
 ## Gate criteria
 
@@ -44,7 +48,7 @@ finding planted breaks.
 |---|---|---|
 | Payments migration and idempotency table (P3.1) | MET on develop (PR #102) | `migrations/payments/00001_payments_schema.sql` |
 | ISO 20022 package: pacs.008, pacs.002, pacs.004, camt.053, golden files (P3.2) | MET on develop (PR #93) | `internal/iso20022`: `TestGolden`, `TestRoundTripStructs`, `testdata/*.golden.xml` |
-| Golden files validated against the official XSDs | PARTIAL, local run only; camt.053 fix in PR #180 (open) | Issue #92 (open). `TestXSDValidation` (PR #139) runs `xmllint` only when the XSDs are in `internal/iso20022/testdata/xsd/`; they are not committed, so on `develop` and in CI it skips with "golden file NOT XSD-validated". PR #180 reports a local run with the schemas downloaded from iso20022.org (kept gitignored): the pacs.008.001.08, pacs.002.001.10 and pacs.004.001.09 goldens valid; both camt.053.001.08 goldens invalid on `develop`, because `Ntry` lacks the `BkTxCd` that `ReportEntry10` requires. PR #180 writes `BkTxCd` on every entry and regenerates the goldens; after it all five pass locally. CI still skips |
+| Golden files validated against the official XSDs | PARTIAL, local run only (PR #180) | Issue #92 (open). `TestXSDValidation` (PR #139) runs `xmllint` only when the XSDs are in `internal/iso20022/testdata/xsd/`; they are gitignored and not committed (only a README is), so in CI it skips with "golden file NOT XSD-validated". PR #180 (merged) writes `BkTxCd` on every camt.053 entry and regenerates both camt.053 goldens; it reports a local run with the schemas from iso20022.org in which all five goldens (pacs.008.001.08, pacs.002.001.10, pacs.004.001.09, both camt.053.001.08) are valid. CI still skips |
 | Simulated rail: instant settlement, delay, fail, duplicate, drop, camt.053 (P3.3) | MET on develop (PRs #96, #166) | `internal/rail`: `TestFaultModes`, `TestSettlementDeliveryAndStatements`, `TestDuplicateUETRIsIdempotent`, `TestReturns`. PR #166 adds the participant-wide camt.053 and a read-only statement identity. The rail runs in `make up` |
 | Internal transfers: free, idempotent, KYC and limit checks (P3.4) | MET on develop (PR #114) | `TestInternalTransfers`: "8 concurrent identical requests: one ledger transaction", "KYC not verified, or suspended: refused...", "crash after the ledger posted: the retry finishes with one posting" |
 | Outbound saga: hold, send, settle or void; unknown keeps the hold; recovery after restart (P3.5) | MET on develop (PRs #129, #143) | `TestOutboundPayments`: "timeout: unknown, hold kept through hold expiry, a later ACSC settles", "duplicate pacs.002: applied once", "out of order...", "crash after the ledger hold, before recording it: one hold" |
@@ -54,10 +58,10 @@ finding planted breaks.
 | Fraud rules: 24h new-payee cap, velocity (P3.8) | MET on develop (PRs #147, #173) | `internal/fraud`: `TestRuleBoundaries`, `TestSyntheticScenarios`, `TestErrorsAreNotDecisions`. Wired into payments before any hold: `TestFraudRulesOnTransfers` ("velocity: the eighth payment in an hour is held for review, nothing posted, replayed", "fail closed: ..."), `TestFraudRulesOnOutboundPayments` ("new-payee 24h cap: past 10,000 AED to new payees is blocked, nothing held or sent") |
 | Fraud rules: step-up (P3.8) | PARTIAL | The rules decide when step-up is needed, and payments enforces it. The only second factor is `fraud.MockStepUp`, off by default and enabled with `FRAUD_MOCK_STEP_UP=true` for local runs (`cmd/payments/main.go`). `TestFraudRulesOnTransfers`: "step-up: required, then passed once with the mocked code, replayed, never reused". No real step-up channel exists |
 | Reconciliation against camt.053, breaks listed (P3.9) | MET on develop (PRs #142, #166) as a package and `cmd/recon` | `internal/recon` `TestIntegrationReconciliation`: "clean day has no breaks", "each break found exactly once", "re-runs give the same report and write nothing", "staff explain and resolve, audited"; `TestIntegrationParticipantWideStatement` |
-| Reconciliation run daily (wired into eod, compose and the ledger policy) | NOT BUILT on develop; PRs #153, #177, #183 (open) | Issue #141 (open). `cmd/eod` says its reconcile step reports NOT BUILT; `cmd/recon` is not in `compose.yaml`. PR #153 adds the ledger's `recon_suspense` code and account, the `recon` ledger policy, and the eod step. PR #177 (#141 item 3) adds `ListPaymentsForReconciliation`, allowed only for `recon`, and makes `cmd/recon` and eod's reconcile step read payments through it instead of payments' database (both refuse `PAYMENTS_DATABASE_URL`); `TestReconciliationFeedOnlyRecon` in the mTLS matrix. PR #183 adds `recon` to compose as a job; there it still reads payments' database, and eod's reconcile step stays off |
+| Reconciliation run daily (wired into eod, compose and the ledger policy) | MET on develop (PRs #153, #177, #183, #189) | Issue #141 closed. PR #153: the ledger's `recon_suspense` account (`migrations/ledger/00005_recon_suspense.sql`), the `recon` ledger policy, and eod's reconcile step; `TestIntegrationEODReconcilesToSuspense` (`cmd/eod`). PR #177: `ListPaymentsForReconciliation`, allowed only for `recon` (`TestReconciliationFeedOnlyRecon` in the mTLS matrix); `cmd/recon` and eod's reconcile step read payments through it and refuse `PAYMENTS_DATABASE_URL` (`TestReconConfigRefusesPaymentsDatabase`). PR #183: `recon` is a compose job and `make smoke` runs it. PR #189: compose configures eod's reconcile step, reading the rail's participant-wide camt.053; `smoke verify` fails if that step reports NOT BUILT. "Daily" means each time eod runs; nothing schedules eod in the local stack |
 | mTLS across payments, customers and ledger (P3.10) | MET on develop (PR #152) | `internal/mtlsmatrix`: `TestMatrix`, `TestTransportRefusals`, `TestDeniedCallWritesNothing`, `TestPolicyCoversEveryRPC`, `TestStaffAPIRows` |
-| Pacs.008 debtor is the customer (FATF R.16) | MET on develop (PR #162) | Issue #128 closed. Payments asks customers for the originator (`GetPaymentOriginator`) at the send; `TestOutboundPayments` checks the debtor on the rail's record and "originator refused at the send (customer suspended after the hold): voided, nothing sent" |
-| Harness scenarios (P3.11): p3-3 retries, p3-6 crash after hold, p3-7 rail timeout, p3-8 rail duplicate | MET on develop (PR #140) | `make prove` on `46225da`: p3-3 23/23, p3-7 19/19, p3-8 16/16, p3-6 17/17 checks, all PASS; controls caught for p3-3, p3-6 and p3-7. p3-8 has no negative control |
+| Pacs.008 debtor is the customer (FATF R.16) | MET on develop (PRs #162, #178) | Issue #128 closed. Payments asks customers for the originator (`GetPaymentOriginator`) at the send; `TestOutboundPayments` checks the debtor on the rail's record and "originator refused at the send (customer suspended after the hold): voided, nothing sent". PR #178 shortens only the pacs.008 name to 140 characters: "a 180-character legal name: sent shortened, settles", `TestTruncateName` |
+| Harness scenarios (P3.11): p3-3 retries, p3-6 crash after hold, p3-7 rail timeout, p3-8 rail duplicate | MET on develop (PR #140) | `make prove` on `4f8592f`: p3-3 23/23, p3-7 19/19, p3-8 16/16, p3-6 17/17 checks, all PASS; controls caught for p3-3, p3-6 and p3-7. p3-8 has no negative control |
 | Model-based saga test | NOT BUILT | No such test exists. The saga is covered by the example-based tests above and by the crash subtests |
 | Daily-limit race and KYC expiring while a payment waits (ADR-008) | NOT BUILT | No harness scenario. Limits are tested in "limits apply to outbound payments, and count them" |
 | README and pages say what is true | MET in PR #115 (open) | The README on `develop` still lists phase 3 as planned |
@@ -68,7 +72,7 @@ On `develop` (Docker needed):
 
 ```bash
 go test -race ./internal/iso20022/... ./internal/rail/... ./internal/payments/... \
-  ./internal/fraud/... ./internal/recon/... ./internal/mtlsmatrix/...
+  ./internal/fraud/... ./internal/recon/... ./internal/mtlsmatrix/... ./cmd/eod/...
 go test -race -run 'TestInternalTransfers|TestOutboundPayments|TestInboundPayments|TestPayees|TestFraudRules' \
   ./internal/payments/service/
 make prove        # p3-3-transfer-retries, p3-7-rail-timeout, p3-8-rail-duplicate, p3-6-crash-after-hold
@@ -89,16 +93,10 @@ make up && make smoke
 
 ## Known gaps and open decisions
 
-- #141: reconciliation wiring (PR #153, stacked on #146).
 - #92: the XSDs are not in CI, so CI never validates the golden files. The
-  only validation is PR #180's local run; camt.053 on `develop` fails it until
-  #180 merges.
+  only validation is PR #180's local run.
 - The local `PAYEE_COOLING_OFF=0s` in compose was flagged in PR #160 for the
   owner's decision.
-- Payments writes no event to an outbox on `develop` (phase 4, issue #38).
-  PR #182 (open, stacked on #179) publishes `payment.settled`. Until it merges
-  the AML service has nothing to read from payments in the local stack.
-- PR #177 has recon read payments over gRPC; PR #183's compose job still gives
-  recon a payments database login. Whichever merges second has to follow the
-  other.
+- Payments publishes `payment.settled` through its outbox (PR #182, phase 4;
+  issue #38 closed); this gate does not depend on it.
 - Issue #35 (P3.11) is open.
