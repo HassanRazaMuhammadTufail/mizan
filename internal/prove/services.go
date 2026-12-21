@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -89,7 +90,11 @@ type Services struct {
 	settlement, funding uuid.UUID // rail position and funding source in the ledger
 	seq                 atomic.Int64
 	prefix              string
-	holdBound           time.Duration
+	// subjects maps each customer the gate created to the login subject it
+	// was created (and bound) under: customer actors carry the subject, never
+	// the customer id (issue #123).
+	subjects  sync.Map // uuid.UUID -> string
+	holdBound time.Duration
 }
 
 // crashingLedger is the payments service's ledger client, which can lose
@@ -170,7 +175,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 		return nil, err
 	}
 	csvc, err := customerssvc.New(customerssvc.Deps{
-		Store: cst, Kyc: cst, Screening: cst, Changes: cst, Lists: s.lists,
+		Store: cst, Kyc: cst, Screening: cst, Changes: cst, Pii: cst, Lists: s.lists,
 		Ledger: custledger.New(ledgerv1.NewLedgerServiceClient(custLedgerConn)), Verifier: customerssvc.MockIDVerifier{Reject: s.rejectID},
 		Sealer: ciph, Hasher: keys, Identity: customerssvc.CertIdentity{}, Logger: log,
 	})

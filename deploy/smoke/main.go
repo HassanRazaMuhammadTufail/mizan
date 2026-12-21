@@ -33,8 +33,10 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/genproto/googleapis/type/date"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
@@ -106,13 +108,19 @@ func run(ctx context.Context) error {
 	names := []string{"Smoke Tester Alpha", "Smoke Tester Beta"}
 	cust := make([]string, 2)
 	acct := make([]string, 2)
+	// Each customer's login subject, as the customer token's sub. Kong
+	// forwards customer:<sub>; it is not the customer id. CreateCustomer as
+	// that actor binds it to the new customer, and every later customer
+	// call carries the same subject (issue #123).
+	subs := make([]string, 2)
 	for i, name := range names {
 		n, err := rand.Int(rand.Reader, big.NewInt(9_000_000))
 		if err != nil {
 			return err
 		}
-		step("customers.CreateCustomer (as onboarding): %s", name)
-		c, err := customers.CreateCustomer(sys, &customersv1.CreateCustomerRequest{
+		subs[i] = fmt.Sprintf("smoke-%s-login-%d", runID, i)
+		step("customers.CreateCustomer (as onboarding, customer:%s): %s", subs[i], name)
+		c, err := customers.CreateCustomer(actor(ctx, "x-mizan-actor", "customer:"+subs[i]), &customersv1.CreateCustomerRequest{
 			IdempotencyKey: fmt.Sprintf("smoke-%s-c%d", runID, i), FullName: name,
 			DateOfBirth: &date.Date{Year: 1991, Month: 3, Day: int32(10 + i)}, Nationality: "AE",
 			Mobile:     fmt.Sprintf("+97150%07d", n.Int64()+1_000_000),
@@ -166,8 +174,8 @@ func run(ctx context.Context) error {
 	fmt.Printf("ledger transaction %s\n", p.GetId())
 
 	// 3. Internal transfer, on the first customer's behalf.
-	asCustomer := actor(ctx, "x-mizan-actor", "customer:"+cust[0], "x-mizan-client-id", "smoke")
-	step("payments.CreateInternalTransfer (as api, customer:%s): 250.00 AED -> %s", cust[0], acct[1])
+	asCustomer := actor(ctx, "x-mizan-actor", "customer:"+subs[0], "x-mizan-client-id", "smoke")
+	step("payments.CreateInternalTransfer (as api, customer:%s for %s): 250.00 AED -> %s", subs[0], cust[0], acct[1])
 	tr, err := payments.CreateInternalTransfer(asCustomer, &paymentsv1.CreateInternalTransferRequest{
 		IdempotencyKey: "smoke-" + runID + "-xfer", CustomerId: cust[0], DebtorAccountId: acct[0],
 		Creditor:    &paymentsv1.CreateInternalTransferRequest_CreditorAccountId{CreditorAccountId: acct[1]},
@@ -177,12 +185,21 @@ func run(ctx context.Context) error {
 	}
 	fmt.Printf("payment %s state=%s ledger txn=%s\n", tr.GetPayment().GetId(), tr.GetPayment().GetState(), tr.GetPayment().GetLedgerTransactionId())
 
+	// The customer id is not a login subject: as an actor it is nobody.
+	step("payments.GetPayment (as api, customer:<customer id>): refused, the actor is not a login subject")
+	_, err = payments.GetPayment(actor(ctx, "x-mizan-actor", "customer:"+cust[0], "x-mizan-client-id", "smoke"),
+		&paymentsv1.GetPaymentRequest{PaymentId: tr.GetPayment().GetId()})
+	if status.Code(err) != codes.NotFound {
+		return fmt.Errorf("GetPayment with the customer id as actor: want NOT_FOUND, got %s", status.Code(err))
+	}
+	fmt.Printf("refused: %s\n", status.Code(err))
+
 	// 4. A screened payee at the other bank, then an outbound payment.
 	payee, err := addPayee(ctx, uuid.MustParse(cust[0]), runID)
 	if err != nil {
 		return err
 	}
-	step("payments.CreateOutboundPayment (as api, customer:%s): 100.00 AED -> payee %s over the rail", cust[0], payee)
+	step("payments.CreateOutboundPayment (as api, customer:%s): 100.00 AED -> payee %s over the rail", subs[0], payee)
 	out, err := payments.CreateOutboundPayment(asCustomer, &paymentsv1.CreateOutboundPaymentRequest{
 		IdempotencyKey: "smoke-" + runID + "-out", CustomerId: cust[0], DebtorAccountId: acct[0],
 		PayeeId: payee.String(), AmountMinor: 10_000, Currency: "AED", Reference: "smoke outbound"})

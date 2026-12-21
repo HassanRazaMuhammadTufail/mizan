@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -98,7 +99,7 @@ func gateScenarios() []gateScenario {
 		{"p2-onboarding", 2, "onboarding to a KYC-verified customer with an opened ledger account", scenarioOnboarding},
 		{"p2-screening", 2, "sanctions and PEP screening outcomes; a confirmed match freezes the ledger account", scenarioScreening},
 		{"p2-maker-checker", 2, "maker-checker on a staff limit change: four eyes enforced, self-approval refused", scenarioMakerChecker},
-		{"p2-customer-isolation", 2, "a customer actor cannot read another customer's record (NOT_FOUND)", scenarioIsolation},
+		{"p2-customer-isolation", 2, "a customer actor (login subject, resolved by customers) cannot read or pay for another customer", scenarioIsolation},
 		{"p3-3-transfer-retries", 3, "internal transfer under concurrent retries with one key: one posting", scenarioTransferRetries},
 		{"p3-7-rail-timeout", 3, "outbound payment: rail timeout, unknown with the hold kept, recovery settles once", scenarioRailTimeout},
 		{"p3-8-rail-duplicate", 3, "outbound payment: the rail confirms twice, applied once", scenarioRailDuplicate},
@@ -238,9 +239,10 @@ func withActor(ctx context.Context, actor string) context.Context {
 	return metadata.AppendToOutgoingContext(ctx, actorHeader, actor)
 }
 
-// asCustomerAPI is the api service calling on a customer's behalf.
-func asCustomerAPI(ctx context.Context, cid string) context.Context {
-	return metadata.AppendToOutgoingContext(ctx, actorHeader, "customer:"+cid, "x-mizan-client-id", "prove-app")
+// asCustomerAPI is the api service calling on a customer's behalf, with the
+// customer's login subject as Kong would forward it.
+func (sv *Services) asCustomerAPI(ctx context.Context, cid uuid.UUID) context.Context {
+	return metadata.AppendToOutgoingContext(ctx, actorHeader, sv.customerActor(cid), "x-mizan-client-id", "prove-app")
 }
 
 // SummariseGate writes the gate scenarios' lines.
