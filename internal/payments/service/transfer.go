@@ -290,16 +290,30 @@ func (s *Service) settle(ctx context.Context, id db.Identity, ref store.KeyRef, 
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.callTimeout)
 	defer cancel()
 
+	// creditorCustomer is who owns the creditor account, as the ledger
+	// says: the payment.settled event names them (store/events.go).
+	var creditorCustomer uuid.UUID
 	if _, err := s.store.GetApproval(ctx, id, p.ID); errors.Is(err, store.ErrNotFound) {
-		ref2, err := s.decide(ctx, id, p, su)
+		ref2, cust, err := s.decide(ctx, id, p, su)
 		if err != nil {
 			return nil, err
 		}
 		if ref2 != nil {
 			return nil, s.reject(ctx, id, ref, p, *ref2)
 		}
+		creditorCustomer = cust
 	} else if err != nil {
 		return nil, s.internal(ctx, "read approval", err)
+	} else {
+		// Decided by an earlier attempt: ask the ledger again. The account's
+		// customer never changes.
+		acc, err := s.ledger.GetAccount(ctx, id.Actor, p.CreditorAccountID.Bytes)
+		if err != nil {
+			return nil, s.dependencyError(ctx, p, "the ledger", err)
+		}
+		if creditorCustomer, err = uuid.Parse(acc.CustomerID); err != nil {
+			return nil, s.internal(ctx, "creditor customer", fmt.Errorf("creditor account has no customer: %w", err))
+		}
 	}
 
 	txnID, err := s.ledger.PostTransfer(ctx, id.Actor, ledgerclient.Transfer{
@@ -330,7 +344,8 @@ func (s *Service) settle(ctx context.Context, id db.Identity, ref store.KeyRef, 
 		return nil, s.internal(ctx, "encode response", err)
 	}
 	_, err = s.store.TransitionPayment(ctx, id,
-		store.Transition{ID: p.ID, FromState: store.StateCreated, ToState: store.StateSettled, LedgerTxnID: pgUUID(txnID)},
+		store.Transition{ID: p.ID, FromState: store.StateCreated, ToState: store.StateSettled, LedgerTxnID: pgUUID(txnID),
+			CreditorCustomerID: pgUUID(creditorCustomer)},
 		&store.Finish{KeyRef: ref, Response: store.Response{Code: 0, Body: body}})
 	if err != nil {
 		return s.finishError(ctx, id, p, err)
@@ -353,29 +368,36 @@ func (s *Service) finishError(ctx context.Context, id db.Identity, p store.Payme
 
 // decide checks the debtor and the accounts, runs the fraud rules and
 // records the approval. It returns a refusal, or an error if a dependency
-// failed (the payment stays created and undecided).
-func (s *Service) decide(ctx context.Context, id db.Identity, p store.Payment, su *stepUpIn) (*refusal, error) {
+// failed (the payment stays created and undecided); otherwise the customer
+// who owns the creditor account.
+func (s *Service) decide(ctx context.Context, id db.Identity, p store.Payment, su *stepUpIn) (*refusal, uuid.UUID, error) {
 	customerID := uuid.UUID(p.CustomerID.Bytes)
 	kyc, err := s.customers.KycStatus(ctx, id.Actor, customerID)
 	if err != nil {
-		return s.customersError(ctx, p, err)
+		r, err := s.customersError(ctx, p, err)
+		return r, uuid.Nil, err
 	}
 	if r := checkDebtor(kyc, p); r != nil {
-		return r, nil
+		return r, uuid.Nil, nil
 	}
 
 	acc, err := s.ledger.GetAccount(ctx, id.Actor, p.CreditorAccountID.Bytes)
 	if err != nil {
 		if ledgererr.Reason(err) == ledgererr.ReasonName(ledgerv1.ErrorReason_ERROR_REASON_ACCOUNT_NOT_FOUND) {
-			return accountNotFound("creditor"), nil
+			return accountNotFound("creditor"), uuid.Nil, nil
 		}
-		return nil, s.dependencyError(ctx, p, "the ledger", err)
+		return nil, uuid.Nil, s.dependencyError(ctx, p, "the ledger", err)
 	}
 	if r := checkCreditor(acc, p); r != nil {
-		return r, nil
+		return r, uuid.Nil, nil
+	}
+	creditorCustomer, err := uuid.Parse(acc.CustomerID)
+	if err != nil {
+		return accountNotFound("creditor"), uuid.Nil, nil
 	}
 
-	return s.approve(ctx, id, p, nil, su)
+	r, err := s.approve(ctx, id, p, nil, su)
+	return r, creditorCustomer, err
 }
 
 // approve reads the debtor's limits, runs the fraud rules (fraudCheck) and

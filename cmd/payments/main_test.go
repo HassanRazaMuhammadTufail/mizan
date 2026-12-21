@@ -10,6 +10,7 @@ import (
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/fraud"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/service"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
 )
 
 func env(kv map[string]string) func(string) (string, bool) {
@@ -98,27 +99,57 @@ func TestConfigRailOptional(t *testing.T) {
 		t.Fatalf("rail configured without RAIL_URL: %+v %v", c.Rail, err)
 	}
 	_, err = loadPaymentsConfig(env(with(map[string]string{"RAIL_URL": "https://rail:8443"})), noFiles)
-	for _, name := range []string{"RAIL_BIC", "RAIL_SETTLEMENT_ACCOUNT_ID"} {
+	for _, name := range []string{"RAIL_BIC", "RAIL_SETTLEMENT_ACCOUNT_ID", "COUNTERPARTY_REF_KEY"} {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("err = %v, want it to name %s", err, name)
 		}
 	}
 	c, err = loadPaymentsConfig(env(with(map[string]string{"RAIL_URL": "https://rail:8443", "RAIL_BIC": "MIZNAEA0XXX",
-		"RAIL_SETTLEMENT_ACCOUNT_ID": "01890a5d-ac96-774b-bcce-b302099a8057"})), noFiles)
+		"RAIL_SETTLEMENT_ACCOUNT_ID": "01890a5d-ac96-774b-bcce-b302099a8057", "COUNTERPARTY_REF_KEY": refKey})), noFiles)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if c.Rail.ServerName != "simulators" || c.Rail.PeerName != "simulators" || c.Rail.CallbackAddr != ":8443" ||
-		c.Rail.SubmitTimeout != 5*time.Second || c.Rail.TLS != c.TLS || c.Rail.Service.BIC != "MIZNAEA0XXX" {
+		c.Rail.SubmitTimeout != 5*time.Second || c.Rail.TLS != c.TLS || c.Rail.Service.BIC != "MIZNAEA0XXX" ||
+		c.CounterpartyRefKey != refKey {
 		t.Fatalf("rail config %+v", c.Rail)
 	}
 	_, err = loadPaymentsConfig(env(with(map[string]string{"RAIL_URL": "https://rail:8443", "RAIL_BIC": "MIZNAEA0XXX",
-		"RAIL_SETTLEMENT_ACCOUNT_ID": "nope", "RAIL_SUBMIT_TIMEOUT": "20s"})), noFiles)
-	for _, name := range []string{"RAIL_SETTLEMENT_ACCOUNT_ID", "RAIL_SUBMIT_TIMEOUT"} {
+		"RAIL_SETTLEMENT_ACCOUNT_ID": "nope", "RAIL_SUBMIT_TIMEOUT": "20s", "COUNTERPARTY_REF_KEY": "short"})), noFiles)
+	for _, name := range []string{"RAIL_SETTLEMENT_ACCOUNT_ID", "RAIL_SUBMIT_TIMEOUT", "COUNTERPARTY_REF_KEY"} {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("err = %v, want it to name %s", err, name)
 		}
 	}
+}
+
+// refKey is a test counterparty reference key, long enough.
+const refKey = "test-only-counterparty-reference-key-0123456789" //nolint:gosec // a test value
+
+func TestConfigPublisher(t *testing.T) {
+	c, err := loadPaymentsConfig(env(base), noFiles)
+	if err != nil || c.Publisher.enabled() {
+		t.Fatalf("default: publishing on (%+v) or %v", c.Publisher, err)
+	}
+	c, err = loadPaymentsConfig(env(with(map[string]string{"OUTBOX_DATABASE_URL": "postgres://p@db/payments",
+		"KAFKA_BROKERS": "k1:9093, k2:9093"})), noFiles)
+	if err != nil || !c.Publisher.enabled() || len(c.Publisher.Brokers) != 2 || c.Publisher.ServerName != "kafka" {
+		t.Fatalf("publisher = %+v, %v", c.Publisher, err)
+	}
+	for _, kv := range []map[string]string{{"OUTBOX_DATABASE_URL": "postgres://p@db/payments"}, {"KAFKA_BROKERS": "k1:9093"}} {
+		if _, err := loadPaymentsConfig(env(with(kv)), noFiles); err == nil || !strings.Contains(err.Error(), "go together") {
+			t.Errorf("%v alone: %v", kv, err)
+		}
+	}
+}
+
+func TestPublisherOffKeepsEvents(t *testing.T) {
+	done, err := startPublisher(t.Context(), "payments", publisherConfig{}, mtls.Files{}, true,
+		nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done // returns at once: nothing to run, nothing dropped
 }
 
 func TestConfigFraud(t *testing.T) {
@@ -163,7 +194,7 @@ func TestConfigPayeesAndInbound(t *testing.T) {
 	}
 	rail := map[string]string{"RAIL_URL": "https://rail:8443", "RAIL_BIC": "MIZNAEA0XXX",
 		"RAIL_SETTLEMENT_ACCOUNT_ID": "01890a5d-ac96-774b-bcce-b302099a8057",
-		"RAIL_SUSPENSE_ACCOUNT_ID":   "01890a5d-ac96-774b-bcce-b302099a8058"}
+		"RAIL_SUSPENSE_ACCOUNT_ID":   "01890a5d-ac96-774b-bcce-b302099a8058", "COUNTERPARTY_REF_KEY": refKey}
 	c, err = loadPaymentsConfig(env(with(rail)), noFiles)
 	if err != nil || c.Rail.Service.SuspenseAccountID.String() != "01890a5d-ac96-774b-bcce-b302099a8058" {
 		t.Fatalf("suspense %+v %v", c.Rail.Service, err)

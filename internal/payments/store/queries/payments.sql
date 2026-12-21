@@ -31,7 +31,8 @@ UPDATE payments.payments SET
   rail_status      = coalesce(sqlc.narg(rail_status), rail_status),
   rail_reason_code = coalesce(sqlc.narg(rail_reason_code), rail_reason_code),
   reason           = coalesce(sqlc.narg(reason), reason),
-  ledger_suspense_txn_id = coalesce(sqlc.narg(ledger_suspense_txn_id), ledger_suspense_txn_id)
+  ledger_suspense_txn_id = coalesce(sqlc.narg(ledger_suspense_txn_id), ledger_suspense_txn_id),
+  creditor_customer_id = coalesce(sqlc.narg(creditor_customer_id), creditor_customer_id)
 WHERE id = @id AND state = @from_state
 RETURNING *;
 

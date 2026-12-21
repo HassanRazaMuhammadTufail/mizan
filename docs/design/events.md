@@ -14,8 +14,8 @@ Payloads carry ids, codes, dates and amounts. They never carry personal data
 (ADR-007), card numbers (only vault tokens), or free text such as
 descriptions or counterparty references.
 
-Status (P4.3, #38): the ledger, cards, product and customers are wired.
-Payments comes next (see the end of this page).
+Status (P4.3, #38): the ledger, cards, product, customers and payments are
+wired.
 
 ## Topics
 
@@ -23,7 +23,7 @@ Payments comes next (see the end of this page).
 |---|---|---|---|
 | `ledger.events.v1` | `ledger` | `ledger.outbox` (migration ledger 00006) | ledger and product contract events |
 | `cards.events.v1` | `cards` | `cards.outbox` (migration cards 00002) | card events |
-| `payments.events.v1` | `payments` | not yet | `payment.settled` (contract in `payment_events.proto`) |
+| `payments.events.v1` | `payments` | `payments.outbox` (migration payments 00006) | `payment.settled` (contract in `payment_events.proto`) |
 | `customers.events.v1` | `customers` | `customers.outbox` (migration customers 00006) | customer, KYC, screening and change events |
 
 `cards.events.v1` is new: `deploy/kafka/init.sh` creates it and grants
@@ -125,14 +125,55 @@ submissions, screening runs and opened cases (the case's suspension is
 published as a status change), change requests, rejections and expiries of
 changes, PII reveals, and account links.
 
+## Payments (`proto/mizan/events/v1/payment_events.proto`)
+
+Written by `internal/payments/store` (`events.go`), in the transaction that
+moves a payment to `settled`: `TransitionPayment` and `SettleReturn`. The
+aggregate is `payment` / the payment id, so each payment is one stream;
+it has exactly one event, at sequence 1. A return is a payment of its own
+(kind `return`) and has its own event. This is what `internal/aml/consumer`
+reads.
+
+| event_type | Payload | When |
+|---|---|---|
+| `payment.settled` | `PaymentSettled` | an internal transfer settled; an outbound payment settled (ACSC and the hold settled); an inbound payment credited to a customer; a return settled (an outbound payment returned to the payer, or an inbound one sent back) |
+
+Fields, per kind (channel always `TRANSFER`, amount, currency, `settled_at`
+= the settling update's commit time, `updated_at`):
+
+| Kind | debtor | creditor | payee |
+|---|---|---|---|
+| internal | payer's customer, account | receiver's customer (`creditor_customer_id`, new in 00006), account | none |
+| outbound | payer's customer, account | `external_ref` of the payee IBAN | `payee_id`, `payee_created_at` |
+| inbound | `external_ref` of the sender IBAN | customer, account credited | none |
+| return of an outbound | `external_ref` of the original payee IBAN | payer's customer, account credited back | none |
+| return of an inbound | customer, account debited | `external_ref` of the original sender IBAN | none |
+
+`external_ref` is `HMAC-SHA256(COUNTERPARTY_REF_KEY, IBAN)` in hex
+(`store.CounterpartyRef`): one key for every replica and restart, so equal
+references mean the same account, as the proto requires. The IBAN, the
+masked IBAN, names, BICs, UETRs, end-to-end ids and remittance text never
+enter a payload. A store without the key (`store.WithCounterpartyKey`)
+refuses to settle a payment with an account at another bank
+(`ErrNoCounterpartyKey`), so an event is never written without its
+counterparty; `cmd/payments` requires the key whenever `RAIL_URL` is set.
+
+Not published, because the contract does not model them and AML has no use
+for them yet: created, approved, held, sent, unknown, rejected, voided and
+returned (the original payment's move to `returned`; the return's own
+settlement is published), and an inbound payment held in suspense (money
+not yet a customer's). They stay in `payments.payment_events`, the
+payment's history. Publishing them needs new payload messages in
+`payment_events.proto` first.
+
 ## Running the publisher
 
-`cmd/ledger`, `cmd/cards` and `cmd/customers` run the publisher next to the service, in every
-replica; one leads.
+`cmd/ledger`, `cmd/cards`, `cmd/customers` and `cmd/payments` run the
+publisher next to the service, in every replica; one leads.
 
 | Variable | |
 |---|---|
-| `OUTBOX_DATABASE_URL(_FILE)` | DSN of a login in `mizan_<schema>_publisher` (`mizan_ledger_publisher_login`, `mizan_cards_publisher_login`, `mizan_customers_publisher_login` locally), `sslmode=verify-full` |
+| `OUTBOX_DATABASE_URL(_FILE)` | DSN of a login in `mizan_<schema>_publisher` (`mizan_ledger_publisher_login`, `mizan_cards_publisher_login`, `mizan_customers_publisher_login`, `mizan_payments_publisher_login` locally), `sslmode=verify-full` |
 | `KAFKA_BROKERS` | seed brokers |
 | `KAFKA_SERVER_NAME` | the broker certificate's name, default `kafka` |
 
@@ -143,9 +184,9 @@ connects to Kafka with the service's own certificate (mutual TLS 1.3), the
 principal the topic ACLs name, and uses the idempotent producer with acks
 from all in-sync replicas (`outbox.Publisher`).
 
-## Payments (next)
+## Adding a producer
 
-The ledger, cards and customers followed these steps; payments is left.
+The ledger, cards, customers and payments followed these steps.
 
 1. Migration `migrations/<svc>/<next>`: paste `outbox.SQL("<svc>")` between
    the `-- BEGIN/END outbox.SQL(...)` markers; a test calls
@@ -153,10 +194,8 @@ The ledger, cards and customers followed these steps; payments is left.
 2. `deploy/postgres/init/0N-<svc>-roles.sql`: add `mizan_<svc>_publisher`
    (and `mizan_<svc>_auditor` if missing) and a `_publisher_login`.
 3. Store: write the event with `outbox.Write(ctx, tx, "<svc>", ev)` in the
-   transaction of the change (payments: `payment.settled` in the settle
-   transaction, `PaymentSettled` as `payment_events.proto` describes; it is
-   what `internal/aml/consumer` reads). The transaction must carry an
-   identity (`db.WithIdentity`).
+   transaction of the change. The transaction must carry an identity
+   (`db.WithIdentity`).
 4. `cmd/<svc>`: the same `OUTBOX_DATABASE_URL` / `KAFKA_BROKERS` wiring as
    `cmd/ledger/publisher.go`.
 5. Tests: committed change leaves one row, rolled back none; publish to

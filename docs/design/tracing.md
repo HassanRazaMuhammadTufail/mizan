@@ -171,7 +171,7 @@ a `defer` that runs after the span ends; every ledger call is then a child in on
 | statements | n/a | ledger (`DialOptions()`) | n/a | n/a | wired, root span |
 | cardnet | none | none | none | none | config, logs with `trace_id`, shutdown only: nothing to span yet |
 | customers | `ServerOptions()` | ledger (`DialOptions()`) | as ledger | none | wired |
-| payments | `ServerOptions(otel.PublicEndpoint())` | ledger, customers (`DialOptions()`), rail (`HTTPTransport`) | none yet: payments has no outbox (below) | none | wired |
+| payments | `ServerOptions(otel.PublicEndpoint())` | ledger, customers (`DialOptions()`), rail (`HTTPTransport`) | as ledger | none | wired |
 | eod | n/a | ledger (`statements.Dial`, close-day, product, recon: all `DialOptions()`) | n/a | n/a | wired, root span |
 
 Services that write events from a gRPC handler need nothing more:
@@ -190,12 +190,13 @@ with `http.request.method`, `http.response.status_code`, `server.address` and
 `server.port` (all allow-listed), and `traceparent`/`tracestate` headers; never
 the URL path or query, headers or bodies (pacs.008 carries names and IBANs).
 
-**The outbox publisher is not wired because payments has no outbox yet**
-(`docs/design/events.md`: `payments.events.v1` is "not yet"; phase 4). When
-`payments.outbox` lands, `outbox.Write` in the handler's transaction already
-stores the server span, and the publisher takes
-`TracerProvider: tracing.TracerProvider()` like `cmd/ledger`'s `startPublisher`:
-that is what carries a payment's trace through Kafka into AML.
+The outbox publisher (`cmd/payments/publisher.go`) takes
+`tracing.TracerProvider()` like `cmd/ledger`'s. `outbox.Write` in the
+settling transaction stores the server span (the handler's ctx; `settle`
+keeps its values through `context.WithoutCancel`), so a payment's trace runs
+from the payments server span through the outbox row and Kafka into the AML
+consumer span. A settlement finished by recovery has no request span: its
+event starts a new trace at the publisher.
 
 ## Trying it
 
@@ -226,15 +227,15 @@ the overlay out and tracing is off.
 | `cmd/ledger`, `cmd/aml`, `cmd/customers`, `cmd/payments`: `TestConfigTracing` | `TRACING_ENDPOINT` unset: tracing config empty; malformed endpoint refuses to start |
 | every existing test | `Extra`/`opts` are optional: nothing changed with tracing off |
 
-Payments to AML in one trace is not tested end to end. AML consumes
-`payments.events.v1`, which payments will write through its outbox, and that
-outbox does not exist yet, so a payment's gRPC call has no outbox row to
-carry its trace to Kafka. The parts are tested: gRPC propagation above and in
-`otel_test.go`, payments' own spans (`TestNoPersonalDataInPaymentsSpans`) and
-`inbox.TestTraceFollowsEventThroughKafka` for outbox, Kafka and the consumer
-span on the shared test Postgres and Kafka. The end-to-end test belongs with
-the payments outbox: a traced `CreateOutboundPayment` whose settlement event
-reaches the AML consumer with one trace id.
+Payments to AML in one trace is tested end to end by
+`payments/service.TestPaymentsToAMLEndToEnd`: traced
+`CreateInternalTransfer` calls, the payments publisher and the real AML inbox
+consumer share an in-memory exporter; each payment's outbox row carries its
+server span's `traceparent`, the producer span is the server span's child,
+and the AML consumer span is the producer span's remote child, under one
+trace id (and the AML engine raises the structuring alert those payments
+make). It uses internal transfers rather than outbound payments: they are
+the payments that name a Mizan customer on both sides.
 
 ## Not done here
 

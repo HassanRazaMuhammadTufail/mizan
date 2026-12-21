@@ -2,6 +2,7 @@ package prove
 
 import (
 	"context"
+	"crypto/rand"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -277,7 +278,13 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	}
 
 	// Payments.
-	pst, err := paymentsstore.New(pdb.app)
+	// Settled outbound and inbound payments name the other bank's account
+	// by a keyed reference in their payment.settled event.
+	refKey := make([]byte, paymentsstore.MinCounterpartyKeyLen)
+	if _, err := rand.Read(refKey); err != nil {
+		return nil, err
+	}
+	pst, err := paymentsstore.New(pdb.app, paymentsstore.WithCounterpartyKey(refKey))
 	if err != nil {
 		return nil, err
 	}

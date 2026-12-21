@@ -250,7 +250,7 @@ func newEnvTraced(t *testing.T, tp *otel.Provider, opts ...func(*env, *Deps)) *e
 	}
 	t.Cleanup(func() { _ = pcconn.Close() })
 	e.crash = &crashLedger{Ledger: pl}
-	pst, err := store.New(e.pdb.App)
+	pst, err := store.New(e.pdb.App, store.WithCounterpartyKey(paymentstest.RefKey))
 	if err != nil {
 		t.Fatal(err)
 	}
