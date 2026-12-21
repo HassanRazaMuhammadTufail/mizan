@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"math/big"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -42,6 +43,7 @@ import (
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store/sqlcgen"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
@@ -199,6 +201,26 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	// With a cooling-off set (PAYEE_COOLING_OFF, the same variable the
+	// payments service reads), the new payee must be refused first, then
+	// paid once the wait is over.
+	if coolOff, err := coolingOff(); err != nil {
+		return err
+	} else if coolOff > 0 {
+		step("payments.CreateOutboundPayment straight away: refused, payee cooling-off %s", coolOff)
+		_, err := payments.CreateOutboundPayment(asCustomer, &paymentsv1.CreateOutboundPaymentRequest{
+			IdempotencyKey: "smoke-" + runID + "-out-early", CustomerId: cust[0], DebtorAccountId: acct[0],
+			PayeeId: payee.String(), AmountMinor: 10_000, Currency: "AED", Reference: "smoke outbound early"})
+		info := paymentserr.Info(err)
+		want := strings.TrimPrefix(paymentsv1.ErrorReason_ERROR_REASON_PAYEE_COOLING_OFF.String(), "ERROR_REASON_")
+		if status.Code(err) != codes.FailedPrecondition || info.GetReason() != want {
+			return fmt.Errorf("payment to a new payee: want FAILED_PRECONDITION %s, got %s %s", want, status.Code(err), info.GetReason())
+		}
+		fmt.Printf("refused: %s %s, available_at=%s\n", status.Code(err), info.GetReason(), info.GetMetadata()["available_at"])
+		fmt.Printf("waiting %s for the cooling-off to end\n", coolOff+time.Second)
+		time.Sleep(coolOff + time.Second)
+	}
+
 	step("payments.CreateOutboundPayment (as api, customer:%s): 100.00 AED -> payee %s over the rail", subs[0], payee)
 	out, err := payments.CreateOutboundPayment(asCustomer, &paymentsv1.CreateOutboundPaymentRequest{
 		IdempotencyKey: "smoke-" + runID + "-out", CustomerId: cust[0], DebtorAccountId: acct[0],
@@ -295,4 +317,18 @@ func aed(minor int64) string {
 		sign, minor = "-", -minor
 	}
 	return fmt.Sprintf("%s%d.%02d", sign, minor/100, minor%100)
+}
+
+// coolingOff reads PAYEE_COOLING_OFF as the payments service does; unset
+// or 0 means the local stack runs without the wait.
+func coolingOff() (time.Duration, error) {
+	v := os.Getenv("PAYEE_COOLING_OFF")
+	if v == "" {
+		return 0, nil
+	}
+	d, err := time.ParseDuration(v)
+	if err != nil || d < 0 {
+		return 0, fmt.Errorf("PAYEE_COOLING_OFF %q: want a duration such as 10s", v)
+	}
+	return d, nil
 }
