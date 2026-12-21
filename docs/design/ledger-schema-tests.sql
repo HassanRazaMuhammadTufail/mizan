@@ -553,6 +553,29 @@ SELECT harness.check('R9 cards posting a payment code is refused', $q$
 SELECT harness.as_identity('payments', 'user:ops1');
 
 -- ---------------------------------------------------------------------------
+-- Reconciliation suspense (migration 00005)
+-- ---------------------------------------------------------------------------
+SELECT harness.check('code 00005 recon_suspense is recon''s only code', $q$
+  SELECT harness.must((SELECT count(*) FROM ledger.txn_codes WHERE code = 'recon_suspense' AND allowed_services = '{recon}'
+      AND allowed_kinds = '{posted}' AND allowed_classes = '{settlement,suspense}') = 1
+    AND (SELECT count(*) FROM ledger.txn_codes WHERE 'recon' = ANY (allowed_services)) = 1, 'recon_suspense') $q$);
+SELECT harness.check('00005 opens suspense:recon:AED, a liability suspense account', $q$
+  SELECT harness.must(EXISTS (SELECT 1 FROM ledger.accounts WHERE code = 'suspense:recon:AED' AND type = 'liability'
+      AND account_class = 'suspense' AND currency = 'AED' AND NOT is_hot AND balance_limit = 'none'), 'account') $q$);
+SELECT harness.as_identity('recon', 'user:ops1');
+SELECT harness.check('recon posts a break to suspense', $q$
+  SELECT harness.move('recon_suspense','posted','settlement:aani:AED','suspense:recon:AED',3300) $q$);
+SELECT harness.check('R12 recon_suspense may not touch a customer account', $q$
+  SELECT harness.move('recon_suspense','posted','settlement:aani:AED','cust:A:AED',100) $q$, 'ML011', 'may not touch');
+SELECT harness.check('R9 recon posting a payment code is refused', $q$
+  SELECT harness.move('payment_in','posted','settlement:aani:AED','suspense:recon:AED',100) $q$, 'ML010', 'may not post code');
+SELECT harness.check('recon_suspense is posted only, never a hold', $q$
+  SELECT harness.move('recon_suspense','pending','settlement:aani:AED','suspense:recon:AED',100) $q$, 'ML010', 'does not allow kind');
+SELECT harness.as_identity('payments', 'user:ops1');
+SELECT harness.check('R9 payments posting recon_suspense is refused', $q$
+  SELECT harness.move('recon_suspense','posted','settlement:aani:AED','suspense:recon:AED',100) $q$, 'ML010', 'may not post code');
+
+-- ---------------------------------------------------------------------------
 -- Report
 -- ---------------------------------------------------------------------------
 SELECT format('%s  %-52s %s', CASE WHEN pass THEN 'PASS' ELSE 'FAIL' END, name,
