@@ -8,6 +8,7 @@ import (
 	"math/big"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,10 +30,7 @@ import (
 
 const (
 	otherBankBIC = "FKRLAEA0XXX" // the payee's bank on the rail
-	// windowNeeded is how long the funding and the outbound payment need,
-	// with margin, to land in one business day.
-	windowNeeded = 15 * time.Second
-	structMinor  = 900_000 // 9,000.00 AED: just under the 10,000.00 reporting threshold
+	structMinor  = 900_000       // 9,000.00 AED: just under the 10,000.00 reporting threshold
 )
 
 // customer is one smoke customer: its login subject (the customer token's
@@ -81,24 +79,28 @@ func newClients() (clients, func(), error) {
 }
 
 // env is what a run needs from the environment (make smoke, make
-// demo-full): the rail settlement account and the ledger's demo day length.
-func env() (settlement string, every time.Duration, err error) {
+// demo-full): the rail settlement account, and a ledger that closes a day
+// only when end of day asks (LEDGER_DAY_CLOSE_MANUAL=true, the default), so
+// the day the run pays in stays open until the eod job closes it.
+func env() (settlement string, err error) {
 	settlement = os.Getenv("RAIL_SETTLEMENT_ACCOUNT_ID")
 	if settlement == "" {
-		return "", 0, errors.New("RAIL_SETTLEMENT_ACCOUNT_ID is not set (make service-env)")
+		return "", errors.New("RAIL_SETTLEMENT_ACCOUNT_ID is not set (make service-env)")
 	}
-	every, err = time.ParseDuration(os.Getenv("LEDGER_DAY_CLOSE_EVERY"))
-	if err != nil || every <= 0 {
-		return "", 0, errors.New("this needs the ledger's demo business day: LEDGER_DAY_CLOSE_EVERY (default 30s) " +
-			"is empty, so the ledger closes at the real 24:00 Asia/Dubai cut-off and end of day cannot run in a test")
+	manual, _ := strconv.ParseBool(os.Getenv("LEDGER_DAY_CLOSE_MANUAL"))
+	if every := os.Getenv("LEDGER_DAY_CLOSE_EVERY"); !manual || every != "" {
+		return "", fmt.Errorf("this needs a ledger that leaves closing the day to end of day (LEDGER_DAY_CLOSE_MANUAL=true "+
+			"and no LEDGER_DAY_CLOSE_EVERY, the defaults); with LEDGER_DAY_CLOSE_MANUAL=%q LEDGER_DAY_CLOSE_EVERY=%q the "+
+			"ledger closes days on its own clock, under the run. make up again with the defaults",
+			os.Getenv("LEDGER_DAY_CLOSE_MANUAL"), every)
 	}
-	return settlement, every, nil
+	return settlement, nil
 }
 
 func run(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 4*time.Minute)
 	defer cancel()
-	settlement, every, err := env()
+	settlement, err := env()
 	if err != nil {
 		return err
 	}
@@ -133,12 +135,23 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	// 3. One business day for everything that touches the rail settlement
-	// account, so recon sees it all on D.
-	day, err := pickDay(ctx, c, every)
+	// 3. D0: the product engine sets up a Wakala savings contract for Beta,
+	// payments funds it, and D0 closes, so the deposit is D's opening
+	// balance and end of day accrues profit on D.
+	d0, err := pickDay(ctx, c, 2)
 	if err != nil {
 		return err
 	}
+	wakala, day, err := setUpWakala(ctx, c, settlement, beta, d0)
+	if err != nil {
+		return err
+	}
+	if err := writeWakala(wakala); err != nil {
+		return err
+	}
+
+	// 4. One business day D for everything that touches the rail settlement
+	// account, so recon sees it all on D.
 	st.BusinessDate = day
 	if err := setRailDate(ctx, day); err != nil {
 		return err
@@ -154,7 +167,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	// 4. Internal transfers: one ordinary, five structuring into Beta.
+	// 5. Internal transfers: one ordinary, five structuring into Beta.
 	var transfers []*paymentsv1.Payment
 	xfer := func(from, to *customer, minor int64, n int) error {
 		pm, err := transfer(ctx, c, st, "smoke", from, to, minor, n)
@@ -179,12 +192,12 @@ func run(ctx context.Context) error {
 	}
 	outf("refused: %s\n", status.Code(err))
 
-	// 5. A card journey through the card network.
+	// 6. A card journey through the card network.
 	if err := cardJourney(ctx, c, alpha, runID); err != nil {
 		return err
 	}
 
-	// 6. AML over Kafka: payments' outbox publisher sends each
+	// 7. AML over Kafka: payments' outbox publisher sends each
 	// payment.settled to Kafka and AML consumes them; nothing here publishes
 	// on its behalf.
 	pays := append(transfers, outbound)
@@ -196,7 +209,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	// 7. Balances.
+	// 8. Balances.
 	step("ledger.GetAccount (as payments): balances")
 	want := map[*customer]int64{alpha: 57_500, beta: 4_525_000, gamma: 1_300_000, delta: 1_200_000}
 	for _, cu := range cs {
@@ -208,8 +221,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 
-	// 8. The ledger closes D and signs its seal.
-	if err := waitClosed(ctx, c, day, every); err != nil {
+	// 9. D is still open: end of day (make smoke's next step) runs the
+	// product engine for D and then closes it.
+	if err := stillOpen(ctx, c, day); err != nil {
 		return err
 	}
 	st.StatementAccount = alpha.account
@@ -506,14 +520,42 @@ func toDate(s string) *date.Date {
 	return &date.Date{Year: int32(t.Year()), Month: int32(t.Month()), Day: int32(t.Day())} // #nosec G115 -- calendar fields
 }
 
-// pickDay returns the ledger's open business day once it has windowNeeded
-// left before the ledger may close it, and is not the last day of a month.
-// A day lasts at least every (the ledger checks every 30s whether it is due).
-func pickDay(ctx context.Context, c clients, every time.Duration) (string, error) {
-	step("ledger.GetBusinessDay (as eod): a business day with %s left before its close (days last %s)", windowNeeded, every)
+// pickDay returns the ledger's open business day D0 such that none of the
+// days from D0 that a run uses (days of them) is the last of a month: end of
+// day would then need that month's statements before the month is over by
+// the wall clock. The ledger closes a day only when asked
+// (LEDGER_DAY_CLOSE_MANUAL), so the day stays open for the run; a day that
+// does not fit is closed here, as eod, without end of day (a stand-in).
+func pickDay(ctx context.Context, c clients, days int) (string, error) {
+	step("ledger.GetBusinessDay (as eod): the open business day, %d day(s) clear of a month end", days)
+	for range 3 {
+		day, err := openDay(ctx, c)
+		if err != nil {
+			return "", err
+		}
+		t, _ := time.Parse(time.DateOnly, day)
+		monthEnd := ""
+		for i := range days {
+			if d := t.AddDate(0, 0, i); d.AddDate(0, 0, 1).Day() == 1 {
+				monthEnd = d.Format(time.DateOnly)
+			}
+		}
+		if monthEnd == "" {
+			outf("business day %s is open\n", day)
+			return day, nil
+		}
+		if err := closeDay(ctx, c, day, monthEnd+" is the last day of a month; end of day is not run for "+day); err != nil {
+			return "", err
+		}
+	}
+	return "", errors.New("no business day clear of a month end after closing three")
+}
+
+// openDay is the ledger's open business day, as eod reads it.
+func openDay(ctx context.Context, c clients) (string, error) {
 	sys := actor(ctx, "x-mizan-actor", "system:smoke")
 	var day string
-	err := poll(ctx, every+windowNeeded+45*time.Second, 500*time.Millisecond, func() (bool, string, error) {
+	err := poll(ctx, 30*time.Second, 500*time.Millisecond, func() (bool, string, error) {
 		bd, err := c.ledgerEOD.GetBusinessDay(sys, &ledgerv1.GetBusinessDayRequest{})
 		if status.Code(err) == codes.Unavailable { // a close in flight
 			return false, "the ledger is closing a day", nil
@@ -521,23 +563,30 @@ func pickDay(ctx context.Context, c clients, every time.Duration) (string, error
 			return false, "", fmt.Errorf("GetBusinessDay: %w", err)
 		}
 		day = fmtDate(bd.GetBusinessDate())
-		t, _ := time.Parse(time.DateOnly, day)
-		left := time.Until(bd.GetOpenedAt().AsTime().Add(every))
-		switch {
-		case t.AddDate(0, 0, 1).Day() == 1:
-			return false, day + " is the last day of a month", nil
-		case left < windowNeeded:
-			return false, fmt.Sprintf("%s may close in %s", day, left.Round(time.Second)), nil
-		}
-		outf("business day %s, opened %s, closes in %s or later\n", day,
-			bd.GetOpenedAt().AsTime().UTC().Format(time.RFC3339), left.Round(time.Second))
 		return true, "", nil
 	})
 	return day, err
 }
 
-// stillOpen fails if the ledger closed day while the window's postings were
-// being made: they may then be split across two days.
+// closeDay closes day with CloseBusinessDay as eod, which closes it only if
+// it is the open day; why says why the run closes it itself.
+func closeDay(ctx context.Context, c clients, day, why string) error {
+	step("ledger.CloseBusinessDay (as eod): close %s (%s)", day, why)
+	bd, err := c.ledgerEOD.CloseBusinessDay(actor(ctx, "x-mizan-actor", "system:smoke"),
+		&ledgerv1.CloseBusinessDayRequest{BusinessDate: toDate(day)})
+	if err != nil {
+		return fmt.Errorf("CloseBusinessDay %s: %w", day, err)
+	}
+	if bd.GetStatus() != ledgerv1.BusinessDayStatus_BUSINESS_DAY_STATUS_CLOSED {
+		return fmt.Errorf("CloseBusinessDay %s: the day is %s", day, bd.GetStatus())
+	}
+	outf("%s closed at %s, seal signed %t\n", day, bd.GetClosedAt().AsTime().UTC().Format(time.RFC3339), bd.GetSealSigned())
+	return nil
+}
+
+// stillOpen fails if day is no longer open: the run's postings would then
+// be split across two days, or end of day could not run the product engine
+// for it.
 func stillOpen(ctx context.Context, c clients, day string) error {
 	bd, err := c.ledgerEOD.GetBusinessDay(actor(ctx, "x-mizan-actor", "system:smoke"),
 		&ledgerv1.GetBusinessDayRequest{BusinessDate: toDate(day)})
@@ -545,32 +594,9 @@ func stillOpen(ctx context.Context, c clients, day string) error {
 		return fmt.Errorf("GetBusinessDay %s: %w", day, err)
 	}
 	if bd.GetStatus() != ledgerv1.BusinessDayStatus_BUSINESS_DAY_STATUS_OPEN {
-		return fmt.Errorf("the ledger closed %s while the smoke was paying in it; run make smoke again", day)
+		return fmt.Errorf("business day %s is %s, not open: something other than end of day closed it", day, bd.GetStatus())
 	}
-	outf("business day %s is still open: the funding and the outbound payment are both dated %s\n", day, day)
-	return nil
-}
-
-// waitClosed waits for the ledger's day-close job to close day and sign its
-// seal.
-func waitClosed(ctx context.Context, c clients, day string, every time.Duration) error {
-	step("ledger.GetBusinessDay (as eod): waiting for the ledger to close %s and sign its seal", day)
-	sys := actor(ctx, "x-mizan-actor", "system:smoke")
-	start := time.Now()
-	var bd *ledgerv1.BusinessDay
-	err := poll(ctx, every+45*time.Second, time.Second, func() (bool, string, error) {
-		var err error
-		if bd, err = c.ledgerEOD.GetBusinessDay(sys, &ledgerv1.GetBusinessDayRequest{BusinessDate: toDate(day)}); err != nil {
-			return false, "", fmt.Errorf("GetBusinessDay %s: %w", day, err)
-		}
-		return bd.GetStatus() == ledgerv1.BusinessDayStatus_BUSINESS_DAY_STATUS_CLOSED && bd.GetSealSigned(),
-			fmt.Sprintf("%s is %s, seal signed %t", day, bd.GetStatus(), bd.GetSealSigned()), nil
-	})
-	if err != nil {
-		return err
-	}
-	outf("%s closed at %s, seal signed, unresolved expired holds %d (waited %s)\n", day,
-		bd.GetClosedAt().AsTime().UTC().Format(time.RFC3339), bd.GetUnresolvedExpiredHolds(), time.Since(start).Round(time.Second))
+	outf("business day %s is still open: end of day will close it\n", day)
 	return nil
 }
 
