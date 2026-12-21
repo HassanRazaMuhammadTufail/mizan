@@ -381,7 +381,8 @@ func (e *env) consume(t *testing.T, want int, idle time.Duration) []consumed {
 	defer cl.Close()
 	var out []consumed
 	distinct := map[string]bool{}
-	deadline := time.Now().Add(90 * time.Second)
+	start := time.Now()
+	deadline := start.Add(90 * time.Second)
 	for time.Now().Before(deadline) {
 		wait := idle
 		if len(distinct) >= want {
@@ -403,7 +404,10 @@ func (e *env) consume(t *testing.T, want int, idle time.Duration) []consumed {
 			distinct[env.GetEventId()] = true
 			out = append(out, consumed{env: &env, key: string(r.Key), partition: r.Partition})
 		})
-		if n == 0 {
+		// A quiet poll ends the read only once something has arrived, or after
+		// 30s of nothing: under load the first fetch can be slower than idle,
+		// and stopping then would report every event missing.
+		if n == 0 && (len(out) > 0 || time.Since(start) > 30*time.Second) {
 			return out
 		}
 	}
