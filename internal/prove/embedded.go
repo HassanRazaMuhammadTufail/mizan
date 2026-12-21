@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -347,38 +348,49 @@ func startLedgerProcess(ctx context.Context, o EmbeddedOptions, e *Embedded, f p
 	}
 	e.closers = append(e.closers, pgp.Close)
 
-	grpcAddr, err := freePort()
-	if err != nil {
-		return nil, err
-	}
-	httpAddr, err := freePort()
-	if err != nil {
-		return nil, err
-	}
-	// The production DSN rule: sslmode=verify-full against the run's CA.
-	// The certificate the proxy presents names 127.0.0.1.
-	dsn := fmt.Sprintf("postgres://prove_ledger:%s@127.0.0.1:%d/ledger?sslmode=verify-full&application_name=ledger_process&sslrootcert=%s",
-		pw, pgp.Addr().Port, f.pg.CA)
-	lp := &ledgerProc{
-		bin: bin, grpcAddr: grpcAddr, httpAddr: httpAddr, logPath: filepath.Join(dir, "ledger.log"),
-		env: []string{
-			"MIZAN_SERVICE=ledger",
-			"DATABASE_URL=" + dsn,
-			"GRPC_ADDR=" + grpcAddr,
-			"HTTP_ADDR=" + httpAddr,
-			"TLS_CERT_FILE=" + f.server.Cert,
-			"TLS_KEY_FILE=" + f.server.Key,
-			"TLS_CA_FILE=" + f.server.CA,
-			"LOG_LEVEL=error",
-			"SHUTDOWN_TIMEOUT=2s",
-			"HOME=" + dir,
-		},
+	// The ports are picked free and then released, so something else can take
+	// one before the ledger binds it (more likely on a shared host network).
+	// A bind failure picks new ports and tries again.
+	var grpcAddr string
+	var lp *ledgerProc
+	for attempt := 1; ; attempt++ {
+		var httpAddr string
+		if grpcAddr, err = freePort(); err != nil {
+			return nil, err
+		}
+		if httpAddr, err = freePort(); err != nil {
+			return nil, err
+		}
+		// The production DSN rule: sslmode=verify-full against the run's CA.
+		// The certificate the proxy presents names 127.0.0.1.
+		dsn := fmt.Sprintf("postgres://prove_ledger:%s@127.0.0.1:%d/ledger?sslmode=verify-full&application_name=ledger_process&sslrootcert=%s",
+			pw, pgp.Addr().Port, f.pg.CA)
+		lp = &ledgerProc{
+			bin: bin, grpcAddr: grpcAddr, httpAddr: httpAddr, logPath: filepath.Join(dir, "ledger.log"),
+			env: []string{
+				"MIZAN_SERVICE=ledger",
+				"DATABASE_URL=" + dsn,
+				"GRPC_ADDR=" + grpcAddr,
+				"HTTP_ADDR=" + httpAddr,
+				"TLS_CERT_FILE=" + f.server.Cert,
+				"TLS_KEY_FILE=" + f.server.Key,
+				"TLS_CA_FILE=" + f.server.CA,
+				"LOG_LEVEL=error",
+				"SHUTDOWN_TIMEOUT=2s",
+				"HOME=" + dir,
+			},
+		}
+		progress("starting the ledger process on " + grpcAddr)
+		err = lp.Start(ctx)
+		if err == nil {
+			break
+		}
+		lp.Close()
+		if attempt == 5 || !strings.Contains(err.Error(), "address already in use") {
+			return nil, err
+		}
 	}
 	e.closers = append(e.closers, lp.Close)
-	progress("starting the ledger process on " + grpcAddr)
-	if err := lp.Start(ctx); err != nil {
-		return nil, err
-	}
 
 	dial := func(files mtls.Files) (*grpc.ClientConn, error) {
 		ccfg, err := mtls.ClientConfig(files, "localhost")
