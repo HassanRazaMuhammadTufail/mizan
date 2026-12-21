@@ -162,7 +162,10 @@ Every failed call shows `Refused (<code>, <ErrorInfo reason>)`, a sentence
 for known reasons (`SAME_MAKER_AND_CHECKER`, `CHANGE_REQUEST_EXPIRED`, ...)
 and the server's own message, all as text. `UNAUTHENTICATED` ends the
 session. The staff API passes the backends' `google.rpc.ErrorInfo` on; Kong
-3.9's `grpc-web` plugin drops it (see below), which the Kong change restores.
+3.9's `grpc-web` plugin drops it (see below), so the staff API also leads
+`grpc-message` with the reason (`<REASON>: <message>`) and the console reads
+it from there when the details are absent, showing the message without the
+prefix.
 
 ## Security
 
@@ -243,10 +246,12 @@ against the real stack). What the console needed, outside `console/` and
 2. **Kong `grpc-web` drops error details.** The plugin writes only
    `grpc-status` and `grpc-message` into the gRPC-Web trailer frame;
    `grpc-status-details-bin` reaches the client only as an HTTP trailer,
-   which browsers cannot read. A post-function `body_filter` puts it back into
-   the frame. Checked against `kong:3.9.5` (the pinned digest) with an h2c
-   gRPC server: without it the refusal arrives as code 7 with no reason; with
-   it, `SAME_MAKER_AND_CHECKER` arrives.
+   which browsers cannot read. The staff API therefore also puts the
+   ErrorInfo reason at the start of `grpc-message` (`<REASON>: <message>`,
+   [staff-api.md](staff-api.md), "Errors"), and `toUiError` reads it from
+   there when the details are absent. (Until the architect's decision in
+   #136 a Kong post-function `body_filter` rebuilt the frame with the
+   details; it is gone.)
 3. **Keycloak**: the `mizan-console` client's redirect and web origins move
    from `http://localhost:5173` to `https://staff.localhost:8443`.
 4. **Compose**: a `console` service (this image) on the edge profile.

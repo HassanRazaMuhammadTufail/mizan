@@ -661,6 +661,39 @@ func TestBackendErrors(t *testing.T) {
 	if info, ok := got.Details()[0].(*errdetails.ErrorInfo); !ok || info.GetReason() != "SAME_MAKER_AND_CHECKER" {
 		t.Fatalf("details = %v", got.Details())
 	}
+	// Kong's grpc-web plugin drops the details, so the reason also leads
+	// the status message (docs/design/staff-api.md, "Errors").
+	if m := got.Message(); m != "SAME_MAKER_AND_CHECKER: the approver made the request" {
+		t.Fatalf("message = %q", m)
+	}
+	// A message that already leads with the reason is not prefixed twice.
+	st, err = status.New(codes.FailedPrecondition, "CHANGE_REQUEST_EXPIRED: too late").WithDetails(&errdetails.ErrorInfo{
+		Domain: "customers.mizan", Reason: "CHANGE_REQUEST_EXPIRED",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rec.setErr(st.Err())
+	_, err = e.kong.ApproveCustomerChange(ctx, &staffv1.ApproveCustomerChangeRequest{ChangeId: "chg-1"})
+	if m := status.Convert(err).Message(); m != "CHANGE_REQUEST_EXPIRED: too late" {
+		t.Fatalf("message = %q", m)
+	}
+	// No ErrorInfo: the message is left alone.
+	e.rec.setErr(status.Error(codes.FailedPrecondition, "not now"))
+	_, err = e.kong.ApproveCustomerChange(ctx, &staffv1.ApproveCustomerChangeRequest{ChangeId: "chg-1"})
+	if m := status.Convert(err).Message(); m != "not now" {
+		t.Fatalf("message = %q", m)
+	}
+	// A reason that is not a plain code is not copied into the message.
+	st, err = status.New(codes.FailedPrecondition, "odd").WithDetails(&errdetails.ErrorInfo{Domain: "x", Reason: "<b>no</b>"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rec.setErr(st.Err())
+	_, err = e.kong.ApproveCustomerChange(ctx, &staffv1.ApproveCustomerChangeRequest{ChangeId: "chg-1"})
+	if m := status.Convert(err).Message(); m != "odd" {
+		t.Fatalf("message = %q", m)
+	}
 
 	e.rec.setErr(status.Error(codes.Unauthenticated, "actor is missing or malformed"))
 	if _, err := e.kong.GetCustomer(ctx, &staffv1.GetCustomerRequest{CustomerId: "c"}); status.Code(err) != codes.Internal {
@@ -747,6 +780,9 @@ func TestStrReadsAreOwnUnlessCompliance(t *testing.T) {
 	}
 	if info, ok := st.Details()[0].(*errdetails.ErrorInfo); !ok || info.GetReason() != "STR_NOT_FOUND" || info.GetDomain() != "aml.mizan" {
 		t.Fatalf("details = %v", st.Details())
+	}
+	if m := st.Message(); m != "STR_NOT_FOUND: no such STR" {
+		t.Fatalf("message = %q", m)
 	}
 	if _, err := e.kong.GetStr(withToken(mint(t, claims("u-co", "compliance-officer")), ""), &staffv1.GetStrRequest{StrId: "str-other"}); err != nil {
 		t.Fatalf("compliance reading any STR: %v", err)

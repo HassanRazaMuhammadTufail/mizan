@@ -310,8 +310,10 @@ services:
       # grpcs route with the same path and then refuses it as HTTP/1.1, and
       # its router has no look-ahead. The pre-function removes the prefix
       # (set_path), and the grpc-web plugin sends the rewritten path upstream
-      # (pass_stripped_path). Same checks as staff-api, plus the body_filter
-      # below.
+      # (pass_stripped_path). Same checks as staff-api. The plugin drops
+      # grpc-status-details-bin from the trailer frame it writes; the staff
+      # API also puts the ErrorInfo reason at the start of grpc-message
+      # ("<REASON>: <message>", docs/design/staff-api.md), so no Lua here.
       - name: staff-api-grpc-web
         protocols: [https]
         hosts: [staff.localhost]
@@ -343,41 +345,6 @@ services:
           - name: post-function
             config:
               access: [*staff_identity]
-              # Kong 3.9's grpc-web plugin ends the response with a trailer
-              # frame holding only grpc-status and grpc-message, so the
-              # backend's google.rpc.Status details (grpc-status-details-bin,
-              # the ErrorInfo reason the console shows) never reach the
-              # browser. This runs after the plugin (post-function is last):
-              # it rebuilds that frame with the details added, and with the
-              # real status when the backend answered trailers-only (the
-              # status in the response headers, which the plugin misses).
-              # ARCHITECT DECISION PENDING (#136): the alternative is the
-              # staff API putting the reason in grpc-message, without Lua.
-              body_filter:
-                - |
-                  if not ngx.arg[2] then return end
-                  local var = ngx.var
-                  local function frame(s)
-                    local n = #s
-                    return string.char(0x80, math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256,
-                      math.floor(n / 256) % 256, n % 256) .. s
-                  end
-                  local sent = frame(string.format("grpc-status:%s\r\ngrpc-message:%s\r\n",
-                    var.sent_trailer_grpc_status or "0", var.sent_trailer_grpc_message or ""))
-                  local chunk = ngx.arg[1] or ""
-                  if #chunk < #sent or chunk:sub(-#sent) ~= sent then return end
-                  local status = var.sent_trailer_grpc_status or var.upstream_trailer_grpc_status
-                    or var.upstream_http_grpc_status or "0"
-                  local message = var.sent_trailer_grpc_message or var.upstream_trailer_grpc_message
-                    or var.upstream_http_grpc_message or ""
-                  local details = var.sent_trailer_grpc_status_details_bin or var.upstream_trailer_grpc_status_details_bin
-                    or var.upstream_http_grpc_status_details_bin
-                  if not tostring(status):find("^%d+$") then return end
-                  local s = string.format("grpc-status:%s\r\ngrpc-message:%s\r\n", status, message)
-                  if type(details) == "string" and #details <= 8192 and details:find("^[A-Za-z0-9+/=_-]+$") then
-                    s = s .. "grpc-status-details-bin:" .. details .. "\r\n"
-                  end
-                  ngx.arg[1] = chunk:sub(1, #chunk - #sent) .. frame(s)
 
   # The console's static files (deploy/console: unprivileged nginx, five
   # files, GET and HEAD only, with the CSP and security headers on every

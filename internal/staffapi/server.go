@@ -3,6 +3,7 @@ package staffapi
 import (
 	"context"
 	"log/slog"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -82,11 +83,60 @@ func NewGRPCServer(s staffv1.StaffServiceServer, o ServerOptions) *grpc.Server {
 	gs := grpc.NewServer(
 		grpc.Creds(creds),
 		grpc.MaxRecvMsgSize(maxRequestBytes),
-		grpc.ChainUnaryInterceptor(o.Guard.Unary()),
+		grpc.ChainUnaryInterceptor(reasonInMessage, o.Guard.Unary()),
 		grpc.ChainStreamInterceptor(o.Guard.Stream()),
 	)
 	staffv1.RegisterStaffServiceServer(gs, s)
 	return gs
+}
+
+// reasonPattern is what an ErrorInfo reason must look like to be copied into
+// the status message: an upper-case code, never free text.
+var reasonPattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+
+// reasonInMessage makes every error that carries a google.rpc.ErrorInfo also
+// carry its reason at the start of the status message, as
+// "<REASON>: <message>" (just "<REASON>" if the message is empty), unless the
+// message already starts that way. Kong's grpc-web plugin drops
+// grpc-status-details-bin, so this is how the console gets the reason
+// (docs/design/staff-api.md, "Errors"). The details are kept for gRPC
+// callers. The reason is a code; the message is the one that was going out
+// anyway, so nothing new reaches the browser.
+func reasonInMessage(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+	resp, err := handler(ctx, req)
+	if err == nil {
+		return resp, nil
+	}
+	return resp, withReasonInMessage(err)
+}
+
+func withReasonInMessage(err error) error {
+	st, ok := status.FromError(err)
+	if !ok {
+		return err
+	}
+	reason := ""
+	for _, d := range st.Details() {
+		if info, ok := d.(*errdetails.ErrorInfo); ok {
+			reason = info.GetReason()
+			break
+		}
+	}
+	if !reasonPattern.MatchString(reason) {
+		return err
+	}
+	msg := st.Message()
+	if msg == reason || strings.HasPrefix(msg, reason+": ") {
+		return err
+	}
+	if msg == "" {
+		msg = reason
+	} else {
+		msg = reason + ": " + msg
+	}
+	p := st.Proto()
+	p.Message = msg
+	return status.FromProto(p).Err()
 }
 
 // outgoing is the context for a backend call: a fresh metadata set (nothing

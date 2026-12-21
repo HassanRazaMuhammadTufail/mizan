@@ -141,19 +141,18 @@ the prefix (`kong.service.request.set_path`), and the `grpc-web` plugin
 (`pass_stripped_path`) sends the rewritten path upstream as plain gRPC.
 `grpc-web` is in `KONG_PLUGINS`.
 
-**Error details over gRPC-Web, measured.** A refusal from the staff API is
-always *trailers-only* (grpc-go sends no headers before an error), and Kong
-passes `grpc-status`, `grpc-message` and `grpc-status-details-bin` to the
-browser as response headers (HTTP/1.1 and HTTP/2, `content-length: 0`). The
-console reads the `ErrorInfo` reason from there: `make edge-check` and the
-browser run both show it (`RPC_NOT_ALLOWED`, `SAME_MAKER_AND_CHECKER`). Kong
-3.9's plugin *does* drop the details from the trailer *frame* it writes when
-a response has a body and then fails; the route's post-function
-`body_filter` rebuilds that frame with the details (and with the real status
-for a trailers-only answer). With today's staff API that path is not taken,
-so the `body_filter` is not exercised by any check. Kept pending the
-architect's decision (#136): the alternative is the staff API putting the
-reason in `grpc-message`. Kong also logs `output on closed stream` for each
+**Error reasons over gRPC-Web.** A refusal from the staff API is always
+*trailers-only* (grpc-go sends no headers before an error), and Kong passes
+`grpc-status` and `grpc-message` to the browser as response headers
+(HTTP/1.1 and HTTP/2, `content-length: 0`). Kong 3.9's plugin drops
+`grpc-status-details-bin` from the trailer frame it writes when a response
+has a body, so the staff API does not rely on the details reaching the
+browser: it puts the ErrorInfo reason at the start of `grpc-message`
+(`SAME_MAKER_AND_CHECKER: the approver made the request`, see
+`docs/design/staff-api.md`, "Errors"), and the console reads it from there.
+`make edge-check` checks that the message leads with the reason, over native
+gRPC and over gRPC-Web. There is no Lua `body_filter` on the route (it was
+removed by the architect's decision in #136). Kong also logs `output on closed stream` for each
 trailers-only gRPC-Web answer over HTTP/2: the plugin appends its trailer
 frame after the stream has ended. Harmless (the client already has the
 status), but noisy.
@@ -175,7 +174,7 @@ Plugins, in the order Kong runs them:
 | `rate-limiting` | 60 per minute per consumer (partner-demo: 5) | 300 per minute (all staff share one consumer) |
 | `request-size-limiting` | 64 KB, and nginx's `client_max_body_size 64k` before it | same |
 | `grpc-web` | not used | the gRPC-Web route only: translates to gRPC |
-| `post-function` | sets the identity headers, below | checks audience and that the token has some staff role, sets the identity headers; on the gRPC-Web route, also the `body_filter` above |
+| `post-function` | sets the identity headers, below | checks audience and that the token has some staff role, sets the identity headers |
 
 ## Consumer model
 
@@ -345,7 +344,7 @@ What it proves:
   spoofed actor and client id. The staff API's role table decides: an analyst
   is refused ApproveCustomerChange (supervisor only) before any backend call,
   operations is refused the sanctions queue. A backend's refusal comes back
-  with its `ErrorInfo` reason. Refused at Kong: no token, a customer token
+  with its `ErrorInfo` reason leading `grpc-message`. Refused at Kong: no token, a customer token
   (with or without an API key), an expired token, a token signed by another
   key with the right issuer, a token for another audience, a token living an
   hour, a realm token with no staff role; refused by the staff API: a token

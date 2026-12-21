@@ -294,9 +294,9 @@ st=$(staff "$SVC_STAFF/ListScreeningCases" -H "authorization: Bearer $(staff_tok
 check "ops1 on ListScreeningCases (operations has no sanctions queue): PERMISSION_DENIED (7), got $st" [ "$st" = 7 ]
 st=$(BODY="$work/msg1" staff "$SVC_STAFF/ApproveCustomerChange" -H "authorization: Bearer $UTOK")
 cid=$(hdr x-correlation-id); sleep 1
-info=$(hdr grpc-status-details-bin | openssl base64 -d -A 2>/dev/null | LC_ALL=C tr -c '[:print:]' ' ')
-check "supervisor1 on ApproveCustomerChange: the backend's refusal (7) and its ErrorInfo reason come back through Kong: $st, '$info'" \
-  bash -c '[ "$1" = 7 ] && [[ $2 == *SAME_MAKER_AND_CHECKER* ]]' _ "$st" "$info"
+msg=$(hdr grpc-message | LC_ALL=C tr -c '[:print:]' ' ')
+check "supervisor1 on ApproveCustomerChange: the backend's refusal (7), its reason leading grpc-message, comes back through Kong: $st, '$msg'" \
+  bash -c '[ "$1" = 7 ] && [[ $2 == SAME_MAKER_AND_CHECKER:* ]]' _ "$st" "$msg"
 
 echo "-- refusals at Kong"
 st=$(staff "$SVC_STAFF/GetCustomer");                                           check "no token: refused (16), got $st" [ "$st" = 16 ]
@@ -345,21 +345,26 @@ gweb() {
 # gw_status: grpc-status from the trailer frame in the body or, for a
 # trailers-only answer (every refusal from the staff API: grpc-go sends no
 # headers before an error), from the response headers, where Kong puts it;
-# gw_info: the decoded details, from the same place; gw_where: which.
+# gw_message: grpc-message, from the same place (the staff API leads it with
+# the ErrorInfo reason, "<REASON>: <message>", docs/design/staff-api.md);
+# gw_where: which.
 gw_where() { if LC_ALL=C grep -a -q 'grpc-status:' "$work/gw"; then echo frame; else echo headers; fi; }
 gw_field() {
   if [ "$(gw_where)" = frame ]; then LC_ALL=C grep -a -o "$1:[A-Za-z0-9+/=]*" "$work/gw" | tail -1 | cut -d: -f2
   else LC_ALL=C grep -a -i "^$1:" "$work/gwh" | tail -1 | cut -d' ' -f2 | tr -d '\r'; fi
 }
 gw_status() { gw_field grpc-status; }
-gw_info() { gw_field grpc-status-details-bin | openssl base64 -d -A 2>/dev/null | LC_ALL=C tr -c '[:print:]' ' '; }
+gw_message() {
+  if [ "$(gw_where)" = frame ]; then LC_ALL=C grep -a -o 'grpc-message:[^[:cntrl:]]*' "$work/gw" | tail -1 | cut -d: -f2-
+  else LC_ALL=C grep -a -i '^grpc-message:' "$work/gwh" | tail -1 | cut -d' ' -f2- | tr -d '\r'; fi
+}
 for v in --http1.1 --http2; do
   gweb "$SVC_STAFF/GetCustomer" "$v" -H "authorization: Bearer $STOK"
   check "$v compliance1 GetCustomer over gRPC-Web: HTTP 200, grpc-web content type, trailer frame status 0 (got $(gw_status))" \
     bash -c 'LC_ALL=C grep -a -q -i "^HTTP/[0-9.]* 200" "$1" && LC_ALL=C grep -a -q -i "^content-type: application/grpc-web" "$1" && [ "$2" = 0 ]' _ "$work/gwh" "$(gw_status)"
   gweb "$SVC_STAFF/ApproveCustomerChange" "$v" -H "authorization: Bearer $UTOK"
-  check "$v supervisor1 ApproveCustomerChange over gRPC-Web: status 7 and the backend's ErrorInfo reason, in the $(gw_where) (readable by the browser): $(gw_status), '$(gw_info)'" \
-    bash -c '[ "$1" = 7 ] && [[ $2 == *SAME_MAKER_AND_CHECKER* ]]' _ "$(gw_status)" "$(gw_info)"
+  check "$v supervisor1 ApproveCustomerChange over gRPC-Web: status 7 and the backend's reason leading grpc-message, in the $(gw_where) (readable by the browser): $(gw_status), '$(gw_message)'" \
+    bash -c '[ "$1" = 7 ] && [[ $2 == SAME_MAKER_AND_CHECKER:* ]]' _ "$(gw_status)" "$(gw_message)"
 done
 gweb "$SVC_STAFF/ApproveCustomerChange" -H "authorization: Bearer $ATOK"
 check "analyst1 ApproveCustomerChange over gRPC-Web: the staff API refuses (7), got $(gw_status)" [ "$(gw_status)" = 7 ]

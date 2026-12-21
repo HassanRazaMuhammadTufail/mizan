@@ -115,10 +115,21 @@ export function toUiError(e: unknown): UiError {
   let reason: string | null = null;
   try {
     const info = e.findDetails(ErrorInfoSchema)[0];
-    if (info && /^[A-Z0-9_]{1,64}$/.test(info.reason)) reason = info.reason;
+    if (info && REASON.test(info.reason)) reason = info.reason;
   } catch {
     reason = null;
   }
+  // Through Kong's gRPC-Web route the details are dropped; the staff API
+  // also puts the reason at the start of the message, "<REASON>: <message>"
+  // (docs/design/staff-api.md, "Errors").
+  const lead = REASON_LEAD.exec(e.rawMessage);
+  if (reason === null && lead) reason = lead[1]!;
+  const message = lead && lead[1] === reason ? e.rawMessage.slice(lead[0].length) : e.rawMessage;
   const text = (reason && REASON_TEXT[reason]) || CODE_TEXT[e.code] || "The request was refused.";
-  return { code: codeName(e.code), reason, text, detail: e.rawMessage.slice(0, 200), signIn: false };
+  return { code: codeName(e.code), reason, text, detail: message.slice(0, 200), signIn: false };
 }
+
+/** An ErrorInfo reason: an upper-case code. */
+const REASON = /^[A-Z][A-Z0-9_]{0,63}$/;
+/** The reason leading a staff API status message: "<REASON>: " or the whole message. */
+const REASON_LEAD = /^([A-Z][A-Z0-9_]{0,63})(?:: |$)/;
