@@ -894,16 +894,21 @@ services:
   # Kafka UI (kafbat), local only and opt-in: `make kafka-ui`, then
   # http://127.0.0.1:8090. Read-only: the UI is in read-only mode and its
   # principal (User:kafkaui, its own certificate) may only read topics and
-  # describe groups (deploy/kafka/init.sh). Values decode as the event
-  # Envelope; the payload is a google.protobuf.Any of the event messages
-  # mounted here (product events are left out: their google/type/date
-  # import is not vendored, and the product engine is off in compose).
+  # describe groups (deploy/kafka/init.sh). Values show through the raw
+  # protobuf decoder: every field by number with its value, the payload's
+  # type URL and its fields nested (envelope.proto and *_events.proto map
+  # the numbers to names); the headers carry event-type, event-id and
+  # aggregate-type in plain text. Kafka UI's schema-aware protobuf decoder
+  # cannot open the envelope's google.protobuf.Any payload ("Cannot find
+  # type for url"), so it is not configured.
   kafka-ui:
     profiles: [kafka-ui]
     image: ghcr.io/kafbat/kafka-ui:v1.5.0@sha256:7cda86a33344160309fdb65146332e4da65db81a945614f2fe32e210803f6fd1
     read_only: true
+    # exec: the snappy codec (the producers compress with it) unpacks its
+    # native library into /tmp and loads it from there.
     tmpfs:
-      - /tmp
+      - /tmp:exec
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
@@ -919,21 +924,13 @@ services:
       KAFKA_CLUSTERS_0_PROPERTIES_SSL_KEYSTORE_LOCATION: /certs/kafkaui.pem
       KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_TYPE: PEM
       KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_LOCATION: /certs/ca.crt
-      KAFKA_CLUSTERS_0_SERDE_0_NAME: ProtobufFile
-      KAFKA_CLUSTERS_0_SERDE_0_PROPERTIES_PROTOBUFFILESDIR: /protos
-      KAFKA_CLUSTERS_0_SERDE_0_PROPERTIES_PROTOBUFMESSAGENAME: mizan.events.v1.Envelope
-      KAFKA_CLUSTERS_0_DEFAULTVALUESERDE: ProtobufFile
+      KAFKA_CLUSTERS_0_DEFAULTVALUESERDE: ProtobufDecodeRaw
       KAFKA_CLUSTERS_0_DEFAULTKEYSERDE: String
     ports:
       - "127.0.0.1:${KAFKA_UI_PORT:-8090}:8080"
     volumes:
       - ./.certs/kafkaui.pem:/certs/kafkaui.pem:ro
       - ./.certs/ca.crt:/certs/ca.crt:ro
-      - ./proto/mizan/events/v1/envelope.proto:/protos/mizan/events/v1/envelope.proto:ro
-      - ./proto/mizan/events/v1/ledger_events.proto:/protos/mizan/events/v1/ledger_events.proto:ro
-      - ./proto/mizan/events/v1/customer_events.proto:/protos/mizan/events/v1/customer_events.proto:ro
-      - ./proto/mizan/events/v1/payment_events.proto:/protos/mizan/events/v1/payment_events.proto:ro
-      - ./proto/mizan/events/v1/card_events.proto:/protos/mizan/events/v1/card_events.proto:ro
 
 secrets:
   ledger_outbox_database_url:
