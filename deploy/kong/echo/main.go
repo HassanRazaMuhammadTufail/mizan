@@ -17,9 +17,15 @@
 //
 // Configuration (environment): ECHO_ADDR (default :9090), ECHO_CERT_DIR
 // (default /certs, holding ca.crt and <name>.crt/.key), ECHO_NAMES (default
-// "customers,payments") and ECHO_ANY_SNI ("1": answer every server name with
-// the first name's certificate, to play an impostor). Each TLS ClientHello is
-// logged ("client hello"), so a refused handshake still shows Kong came.
+// "customers,payments"), ECHO_ANY_SNI ("1": answer every server name with
+// the first name's certificate, to play an impostor) and ECHO_REFUSE
+// (comma-separated "<full method>=<REASON>": those methods are refused with
+// PERMISSION_DENIED and a google.rpc.ErrorInfo carrying REASON, as a backend
+// refuses, so the check can follow the reason to the client). Each TLS
+// ClientHello is logged ("client hello"), so a refused handshake still shows
+// the caller came. Every call is logged ("echo") with the caller's
+// certificate name and identity headers, so the check can see what a
+// service behind Kong (the staff API) sent on.
 package main
 
 import (
@@ -34,10 +40,13 @@ import (
 	"sort"
 	"strings"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
@@ -60,10 +69,16 @@ func run(log *slog.Logger) error {
 	if err != nil {
 		return err
 	}
+	refuse := map[string]string{}
+	for _, r := range strings.Split(os.Getenv("ECHO_REFUSE"), ",") {
+		if m, reason, ok := strings.Cut(strings.TrimSpace(r), "="); ok {
+			refuse[m] = reason
+		}
+	}
 	srv := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(cfg)),
 		grpc.UnknownServiceHandler(func(_ any, stream grpc.ServerStream) error {
-			return echo(log, stream)
+			return echo(log, stream, refuse)
 		}),
 	)
 	lis, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
@@ -111,7 +126,7 @@ func serverConfig(log *slog.Logger, dir string, names []string, anySNI bool) (*t
 	}, nil
 }
 
-func echo(log *slog.Logger, stream grpc.ServerStream) error {
+func echo(log *slog.Logger, stream grpc.ServerStream, refuse map[string]string) error {
 	ctx := stream.Context()
 	method, _ := grpc.MethodFromServerStream(stream)
 
@@ -151,7 +166,16 @@ func echo(log *slog.Logger, stream grpc.ServerStream) error {
 		return err
 	}
 	log.Info("echo", "method", method, "client_cn", cn, "sni", sni,
-		"actor", in.Get("x-mizan-actor"), "client_id", in.Get("x-mizan-client-id"))
+		"actor", in.Get("x-mizan-actor"), "client_id", in.Get("x-mizan-client-id"),
+		"correlation_id", in.Get("x-correlation-id"))
+	if reason, ok := refuse[method]; ok {
+		st, err := status.New(codes.PermissionDenied, "echo refuses "+method).
+			WithDetails(&errdetails.ErrorInfo{Domain: "echo.mizan", Reason: reason})
+		if err != nil {
+			return err
+		}
+		return st.Err()
+	}
 	return stream.SendMsg(&emptypb.Empty{})
 }
 

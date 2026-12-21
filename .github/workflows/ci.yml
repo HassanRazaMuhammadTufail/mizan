@@ -163,3 +163,23 @@ jobs:
           name: prove-report
           path: bin/prove-report.json
           if-no-files-found: error
+
+  console:
+    name: console (generated code, typecheck, unit tests, build, browser tests, image)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      # The runner's own Node runs npm ci and protoc-gen-es; buf is the
+      # Makefile's pinned version.
+      - run: make console-gen-check
+      # Typecheck, unit tests, build and Playwright, all in the pinned
+      # Playwright image (console/test/e2e/run-in-docker.sh).
+      - run: make console-test
+      # The served image builds (its build stage runs the unit tests again).
+      - run: docker build -f deploy/console/Dockerfile -t mizan/console:dev .

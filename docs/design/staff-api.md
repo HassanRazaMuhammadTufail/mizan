@@ -13,8 +13,8 @@ console (P6.4) --Keycloak token--> Kong (staff plane) --mTLS as "console"--> sta
 
 ## Why a separate service
 
-Today (PR #124) Kong routes staff calls straight to the customers service's
-console RPCs with the `console` client certificate. That has three gaps the
+Until #136, Kong routed staff calls straight to the customers service's
+console RPCs with the `console` client certificate. That had three gaps the
 staff API closes:
 
 1. **Nobody behind Kong verifies the person.** ADR-007 says every service
@@ -117,8 +117,8 @@ user from holding two roles in a future realm.
 Choices worth a second look:
 
 - Operations cannot see the sanctions queue (tipping-off risk; it has no
-  decision to make there). Kong's current `staff-read` route lets every staff
-  role list screening cases.
+  decision to make there). (Kong's old `staff-read` route let every staff
+  role list screening cases; it is gone since #136.)
 - Compliance cannot approve customer changes, only a supervisor can. The
   approval RPC carries only a change id, so a per-kind checker rule would
   need a lookup the customers contract does not offer (no GetCustomerChange).
@@ -239,7 +239,24 @@ CUSTOMERS_ADDR=customers:9090 PAYMENTS_ADDR=payments:9090 LEDGER_ADDR=ledger:909
 TLS_CERT_FILE=/certs/staffapi.crt TLS_KEY_FILE=/certs/staffapi.key TLS_CA_FILE=/certs/ca.crt
 ```
 
-The full list is in `cmd/staffapi/main.go`. Not yet in compose, certs or
-Kong: those changes are listed in the P6.3 pull request for the files'
-owners to apply (Kong routes to `staffapi:9090`, a `staffapi` certificate,
-backend policy rows, including `staffapi` on the AML RPCs).
+The full list is in `cmd/staffapi/main.go`. In the stack (#136): the compose
+service `staffapi` (profile `edge`, `make edge-up`), the `staffapi`
+certificate from `make certs`, and Kong's staff plane, which routes every
+`mizan.staff.v1.StaffService` call (gRPC, and gRPC-Web under `/api` for the
+console) to `staffapi:9090` as `console` and nothing to the services
+directly (`docs/runbooks/edge.md`). `make edge-check` proves the path.
+
+Still needed, in the services' own `authz.go` (open pull requests edit
+them, so not made here): `staffapi` next to `console` on the rows it
+fronts. Until then each service refuses the staff API with
+`PERMISSION_DENIED` / `RPC_NOT_ALLOWED`, and the console shows that reason.
+
+| Service | Rows that need `staffapi` |
+|---|---|
+| customers | GetCustomer, GetKycStatus, GetCustomerLimits, ListScreeningCases, ResolveScreeningMatch, ApproveScreeningDismissal, Request/Approve/Reject/ListCustomerChanges (not RevealCustomerPii) |
+| payments | GetPayment, ListPayments |
+| ledger | GetAccount, ListEntries |
+| aml | ListAlerts, GetAlert, AssignAlert, CloseAlert, EscalateAlert, and the seven STR RPCs once #145 adds their rows |
+
+The AML service is not in compose yet, so the staff API's AML calls fail
+`UNAVAILABLE` in the stack today.

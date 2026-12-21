@@ -2,7 +2,7 @@
 # (Postgres, OpenBao, ledger, customers, payments, the rail simulator), sims
 # (the card network simulator), jobs (statements, product, eod: one-shot),
 # obs (tracing and metrics, phase 4), events (Kafka), ai (AML agent, phase
-# 5), edge (Kong and Keycloak, phase 6), console (phase 6).
+# 5), edge (Kong, Keycloak, the staff API and the console, phase 6).
 #
 # The Postgres password and the OpenBao tokens are read from .secrets/ and the
 # TLS certificates from .certs/; `make secrets` and `make certs` create them
@@ -460,9 +460,10 @@ services:
       start_period: 20s
 
   # Kong, DB-less (docs/runbooks/edge.md). Profile "edge": `make edge-up`.
-  # The only way in for customer and staff requests: gRPC over TLS 1.3 on
+  # The only way in for customer and staff requests: TLS 1.3 on
   # 127.0.0.1:8443, answering as api.localhost (customers: API client key and
-  # customer JWT) and staff.localhost (staff: Keycloak token). Upstream it
+  # customer JWT, gRPC) and staff.localhost (staff: Keycloak token, gRPC or
+  # gRPC-Web to the staff API; the console's static files). Upstream it
   # speaks mutual TLS and presents the api, onboarding or console client
   # certificate. The configuration (.secrets/kong.yml, rendered from
   # deploy/kong/kong.yml by `make edge-config`) holds keys, so it is a secret
@@ -502,7 +503,7 @@ services:
       # (make edge-check caught it). One TLS handshake per request instead.
       KONG_UPSTREAM_KEEPALIVE_POOL_SIZE: "0"
       KONG_ANONYMOUS_REPORTS: "off"
-      KONG_PLUGINS: pre-function,post-function,correlation-id,jwt,key-auth,acl,rate-limiting,request-size-limiting
+      KONG_PLUGINS: pre-function,post-function,correlation-id,jwt,key-auth,acl,rate-limiting,request-size-limiting,grpc-web
       # Lua in pre-/post-function runs sandboxed; it may load only cjson.safe.
       KONG_UNTRUSTED_LUA: sandbox
       KONG_UNTRUSTED_LUA_SANDBOX_REQUIRES: cjson.safe
@@ -520,7 +521,10 @@ services:
       # Docker DNS answers with long TTLs; re-resolve backends often.
       KONG_DNS_VALID_TTL: "5"
       KONG_DNS_NOT_FOUND_TTL: "1"
-      KONG_PROXY_ACCESS_LOG: /dev/stdout
+      # The path, never the query: the console's OIDC callback is
+      # GET /?code=...&state=... through Kong.
+      KONG_NGINX_HTTP_LOG_FORMAT: "mizan '$$remote_addr [$$time_local] \"$$request_method $$uri\" $$status $$body_bytes_sent $$request_time'"
+      KONG_PROXY_ACCESS_LOG: /dev/stdout mizan
       KONG_PROXY_ERROR_LOG: /dev/stderr
       KONG_LOG_LEVEL: notice
     secrets:
@@ -589,7 +593,82 @@ services:
       retries: 36
       start_period: 20s
 
+  # The staff API (docs/design/staff-api.md), profile "edge": the console's
+  # backend, behind Kong's staff plane. It accepts only Kong's "console"
+  # certificate, verifies each person's Keycloak token itself against the
+  # realm key Kong pins (.secrets/keycloak_realm_rsa.pub), checks the role
+  # table per RPC, and calls customers, payments, ledger and AML over mutual
+  # TLS as "staffapi". Those services must list "staffapi" in their authz
+  # policy, or they refuse it (RPC_NOT_ALLOWED); see the runbook. No
+  # database, no published gRPC port; health is published for
+  # `make edge-up` (no shell in the image for a compose healthcheck).
+  staffapi:
+    profiles: [edge]
+    image: mizan/staffapi:dev
+    build:
+      context: .
+      args:
+        SERVICE: staffapi
+    restart: on-failure:5
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    environment:
+      MIZAN_SERVICE: staffapi
+      GRPC_ADDR: ":9090"
+      HTTP_ADDR: ":8080"
+      TLS_CERT_FILE: /certs/staffapi.crt
+      TLS_KEY_FILE: /certs/staffapi.key
+      TLS_CA_FILE: /certs/ca.crt
+      STAFF_ALLOWED_CALLERS: console
+      STAFF_TOKEN_ISSUER: https://localhost:${KEYCLOAK_PORT:-8543}/realms/mizan-staff
+      STAFF_TOKEN_KEY_FILE: /run/secrets/keycloak_realm_rsa_pub
+      CUSTOMERS_ADDR: customers:9090
+      PAYMENTS_ADDR: payments:9090
+      LEDGER_ADDR: ledger:9090
+      # The AML service is not in compose yet: until it is, AML calls fail
+      # UNAVAILABLE; once it is, they are refused until internal/aml allows
+      # "staffapi" (#136).
+      AML_ADDR: aml:9090
+      AML_SERVER_NAME: aml
+    secrets:
+      - keycloak_realm_rsa_pub
+    ports:
+      - "127.0.0.1:${STAFFAPI_HTTP_PORT:-8185}:8080"
+    volumes:
+      - ./.certs/staffapi.crt:/certs/staffapi.crt:ro
+      - ./.certs/staffapi.key:/certs/staffapi.key:ro
+      - ./.certs/ca.crt:/certs/ca.crt:ro
+
+  # The operations console (docs/design/console.md), profile "edge": static
+  # files from unprivileged nginx (deploy/console), reached only through
+  # Kong at https://staff.localhost:8443/ (no published port). The image's
+  # build runs the console's unit tests.
+  console:
+    profiles: [edge]
+    image: mizan/console:dev
+    build:
+      context: .
+      dockerfile: deploy/console/Dockerfile
+    restart: on-failure:5
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 32m
+    tmpfs:
+      - /tmp:mode=1777,size=8m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/config.json"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
 secrets:
+  keycloak_realm_rsa_pub:
+    file: ./.secrets/keycloak_realm_rsa.pub
   ledger_database_url:
     file: ./.secrets/ledger_database_url
   postgres_password:

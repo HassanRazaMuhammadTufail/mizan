@@ -9,12 +9,15 @@
 #
 # Two planes, told apart by the :authority (Host) the client sends:
 #   api.localhost    customers: an API client key AND a customer JWT
-#   staff.localhost  staff: a Keycloak access token (realm mizan-staff)
-# Every route is gRPC over TLS (grpcs) to a backend over mutual TLS. Kong
-# presents a different client certificate per backend role:
+#   staff.localhost  staff: a Keycloak access token (realm mizan-staff),
+#                    to the staff API only; and the console's static files
+# Every API route is gRPC over TLS (grpcs, or gRPC-Web for the console) to a
+# backend over mutual TLS. Kong presents a different client certificate per
+# backend role:
 #   onboarding -> customers (customer-facing onboarding RPCs)
 #   api        -> payments  (customer-facing payment RPCs)
-#   console    -> customers (staff RPCs)
+#   console    -> staffapi  (every staff RPC; the staff API calls the
+#                            services as "staffapi")
 # and sets x-mizan-actor / x-mizan-client-id itself after removing whatever
 # the client sent (the pre-function and post-function plugins below). Lua
 # shared by several routes is written once, as a YAML anchor at first use.
@@ -101,10 +104,10 @@ upstreams:
     host_header: payments
     client_certificate: { id: 7a0c4b38-3f8e-4c1e-9d0f-0d1b6f0a0101 }
     targets: [{ target: "payments:9090" }]
-  - name: customers-as-console
-    host_header: customers
+  - name: staffapi-as-console
+    host_header: staffapi
     client_certificate: { id: 7a0c4b38-3f8e-4c1e-9d0f-0d1b6f0a0103 }
-    targets: [{ target: "customers:9090" }]
+    targets: [{ target: "staffapi:9090" }]
 
 services:
   # Customer-facing onboarding RPCs on the customers service, as "onboarding".
@@ -204,23 +207,29 @@ services:
           - ~/mizan\.payments\.v1\.PaymentService/(CreateInternalTransfer|GetPayment|ListPayments)$
         plugins: *customer_plugins
 
-  # Staff RPCs on the customers service, as "console". Until the staff API
-  # (P6.3) exists, Kong is the console backend's front door; the role a route
-  # needs is coarse (the service still decides, e.g. maker-checker).
-  - name: customers-staff
+  # The staff plane goes to one backend: the staff API (P6.3,
+  # docs/design/staff-api.md), as "console". Kong no longer routes staff to
+  # any other service. Kong checks the token and that it carries some staff
+  # role (coarse); the staff API verifies the token again and decides per RPC
+  # (its role table), then calls customers, payments, ledger and AML as
+  # "staffapi". Two routes reach it: plain gRPC (staff-api, for grpcurl and
+  # tools) and gRPC-Web under /api (staff-api-grpc-web, for the console in a
+  # browser). The console's static files are a third route on the same host,
+  # so the console and its API share one origin and need no CORS.
+  - name: staffapi
     protocol: grpcs
-    host: customers-as-console
+    host: staffapi-as-console
     port: 9090
     retries: 0
     connect_timeout: 2000
     read_timeout: 10000
     write_timeout: 10000
     routes:
-      - name: staff-read
+      - name: staff-api
         protocols: [grpcs]
         hosts: [staff.localhost]
         paths:
-          - ~/mizan\.customers\.v1\.CustomerService/(GetCustomer|GetKycStatus|GetCustomerLimits|ListScreeningCases)$
+          - ~/mizan\.staff\.v1\.StaffService/[A-Za-z]+$
         plugins:
           - &staff_pre
             name: pre-function
@@ -248,15 +257,14 @@ services:
           - &staff_size
             name: request-size-limiting
             config: { allowed_payload_size: 64, size_unit: kilobytes, require_content_length: false }
-          - name: post-function
+          - &staff_post
+            name: post-function
             config:
               access:
-                - |
-                  kong.ctx.shared.mizan_staff_issuer = "https://localhost:@@ENV KEYCLOAK_PORT 8543@@/realms/mizan-staff"
-                  kong.ctx.shared.mizan_staff_roles = { analyst = true, ["compliance-officer"] = true, operations = true, supervisor = true }
                 # Runs last on staff routes: the token must be a Keycloak access token for
-                # the staff API audience, and carry one of the route's roles (set by the
-                # chunk before this one). The actor is the Keycloak user id.
+                # the staff API audience and carry at least one staff role. Which role
+                # may call which RPC is the staff API's decision, not Kong's. The actor
+                # is the Keycloak user id.
                 - &staff_identity |
                   local cjson = require "cjson.safe"
                   local function deny(code, msg)
@@ -269,7 +277,8 @@ services:
                   part = part:gsub("-", "+"):gsub("_", "/")
                   part = part .. string.rep("=", (4 - #part % 4) % 4)
                   local claims = cjson.decode(ngx.decode_base64(part) or "")
-                  if type(claims) ~= "table" or claims.iss ~= kong.ctx.shared.mizan_staff_issuer
+                  if type(claims) ~= "table"
+                    or claims.iss ~= "https://localhost:@@ENV KEYCLOAK_PORT 8543@@/realms/mizan-staff"
                     or claims.typ ~= "Bearer" then
                     return deny(401, "Unauthorized")
                   end
@@ -283,52 +292,118 @@ services:
                   if type(sub) ~= "string" or #sub > 64 or not sub:find("^[%w_%.%-]+$") then
                     return deny(401, "Unauthorized")
                   end
+                  local staff = { analyst = true, ["compliance-officer"] = true, operations = true, supervisor = true }
                   local roles = type(claims.realm_access) == "table" and claims.realm_access.roles
-                  local allowed = kong.ctx.shared.mizan_staff_roles or {}
                   local granted = false
                   if type(roles) == "table" then
-                    for _, r in ipairs(roles) do if allowed[r] then granted = true end end
+                    for _, r in ipairs(roles) do if staff[r] then granted = true end end
                   end
                   if not granted then return deny(403, "Forbidden") end
                   kong.service.request.set_header("x-mizan-actor", "user:" .. sub)
                   if type(claims.azp) == "string" and claims.azp:find("^[%w_%.:%-]+$") and #claims.azp <= 64 then
                     kong.service.request.set_header("x-mizan-client-id", claims.azp)
                   end
-      - name: staff-screening-resolve
-        protocols: [grpcs]
+
+      # gRPC-Web from the console (docs/design/console.md). The /api prefix
+      # keeps this route apart from staff-api: Kong's router matches a
+      # gRPC-Web POST (content-type application/grpc-web+proto) against a
+      # grpcs route with the same path and then refuses it as HTTP/1.1, and
+      # its router has no look-ahead. The pre-function removes the prefix
+      # (set_path), and the grpc-web plugin sends the rewritten path upstream
+      # (pass_stripped_path). Same checks as staff-api, plus the body_filter
+      # below.
+      - name: staff-api-grpc-web
+        protocols: [https]
         hosts: [staff.localhost]
+        methods: [POST]
+        strip_path: false
         paths:
-          - ~/mizan\.customers\.v1\.CustomerService/ResolveScreeningMatch$
+          - ~/api/mizan\.staff\.v1\.StaffService/[A-Za-z]+$
         plugins:
-          - *staff_pre
+          - name: pre-function
+            config:
+              access:
+                - *strip
+                - |
+                  local path = kong.request.get_path()
+                  if path:sub(1, 5) ~= "/api/" then
+                    return kong.response.exit(404, { message = "Not found" })
+                  end
+                  kong.service.request.set_path(path:sub(5))
           - *staff_correlation
           - *staff_jwt
           - *staff_acl
           - *staff_rate
           - *staff_size
+          - name: grpc-web
+            config:
+              pass_stripped_path: true
+              # Same origin: the console is served from this host.
+              allow_origin_header: "https://staff.localhost:@@ENV KONG_PORT 8443@@"
           - name: post-function
             config:
-              access:
+              access: [*staff_identity]
+              # Kong 3.9's grpc-web plugin ends the response with a trailer
+              # frame holding only grpc-status and grpc-message, so the
+              # backend's google.rpc.Status details (grpc-status-details-bin,
+              # the ErrorInfo reason the console shows) never reach the
+              # browser. This runs after the plugin (post-function is last):
+              # it rebuilds that frame with the details added, and with the
+              # real status when the backend answered trailers-only (the
+              # status in the response headers, which the plugin misses).
+              # ARCHITECT DECISION PENDING (#136): the alternative is the
+              # staff API putting the reason in grpc-message, without Lua.
+              body_filter:
                 - |
-                  kong.ctx.shared.mizan_staff_issuer = "https://localhost:@@ENV KEYCLOAK_PORT 8543@@/realms/mizan-staff"
-                  kong.ctx.shared.mizan_staff_roles = { ["compliance-officer"] = true }
-                - *staff_identity
-      - name: staff-screening-approve
-        protocols: [grpcs]
+                  if not ngx.arg[2] then return end
+                  local var = ngx.var
+                  local function frame(s)
+                    local n = #s
+                    return string.char(0x80, math.floor(n / 16777216) % 256, math.floor(n / 65536) % 256,
+                      math.floor(n / 256) % 256, n % 256) .. s
+                  end
+                  local sent = frame(string.format("grpc-status:%s\r\ngrpc-message:%s\r\n",
+                    var.sent_trailer_grpc_status or "0", var.sent_trailer_grpc_message or ""))
+                  local chunk = ngx.arg[1] or ""
+                  if #chunk < #sent or chunk:sub(-#sent) ~= sent then return end
+                  local status = var.sent_trailer_grpc_status or var.upstream_trailer_grpc_status
+                    or var.upstream_http_grpc_status or "0"
+                  local message = var.sent_trailer_grpc_message or var.upstream_trailer_grpc_message
+                    or var.upstream_http_grpc_message or ""
+                  local details = var.sent_trailer_grpc_status_details_bin or var.upstream_trailer_grpc_status_details_bin
+                    or var.upstream_http_grpc_status_details_bin
+                  if not tostring(status):find("^%d+$") then return end
+                  local s = string.format("grpc-status:%s\r\ngrpc-message:%s\r\n", status, message)
+                  if type(details) == "string" and #details <= 8192 and details:find("^[A-Za-z0-9+/=_-]+$") then
+                    s = s .. "grpc-status-details-bin:" .. details .. "\r\n"
+                  end
+                  ngx.arg[1] = chunk:sub(1, #chunk - #sent) .. frame(s)
+
+  # The console's static files (deploy/console: unprivileged nginx, five
+  # files, GET and HEAD only, with the CSP and security headers on every
+  # response). Plain HTTP on the compose network: public files, no tokens
+  # (flagged for review in #136). The OIDC callback is GET /?code=&state=;
+  # Kong's access log writes the path only (KONG_NGINX_HTTP_LOG_FORMAT in
+  # compose.yaml), so the code is not logged.
+  - name: console-static
+    protocol: http
+    host: console
+    port: 8080
+    retries: 0
+    connect_timeout: 2000
+    read_timeout: 10000
+    write_timeout: 10000
+    routes:
+      - name: console-static
+        protocols: [https]
         hosts: [staff.localhost]
+        methods: [GET, HEAD]
+        strip_path: false
         paths:
-          - ~/mizan\.customers\.v1\.CustomerService/ApproveScreeningDismissal$
+          - ~/(index\.html|app\.js|app\.css|config\.json)?$
         plugins:
           - *staff_pre
-          - *staff_correlation
-          - *staff_jwt
-          - *staff_acl
-          - *staff_rate
-          - *staff_size
-          - name: post-function
-            config:
-              access:
-                - |
-                  kong.ctx.shared.mizan_staff_issuer = "https://localhost:@@ENV KEYCLOAK_PORT 8543@@/realms/mizan-staff"
-                  kong.ctx.shared.mizan_staff_roles = { ["compliance-officer"] = true, supervisor = true }
-                - *staff_identity
+          - name: rate-limiting
+            config: { minute: 300, limit_by: ip, policy: local, fault_tolerant: false }
+          - name: request-size-limiting
+            config: { allowed_payload_size: 1, size_unit: kilobytes, require_content_length: false }
