@@ -68,3 +68,21 @@ sql:
           - db_type: date
             nullable: true
             go_type: github.com/jackc/pgx/v5/pgtype.Date
+  - engine: postgresql
+    # The aml migrations are the source of truth, as for the ledger.
+    schema: migrations/aml
+    queries: internal/aml/store/queries
+    gen:
+      go:
+        package: sqlcgen
+        out: internal/aml/store/sqlcgen
+        sql_package: pgx/v5
+        emit_empty_slices: true
+        overrides:
+          - db_type: uuid
+            go_type: github.com/google/uuid.UUID
+          - db_type: timestamptz
+            go_type: time.Time
+          - db_type: timestamptz
+            nullable: true
+            go_type: github.com/jackc/pgx/v5/pgtype.Timestamptz

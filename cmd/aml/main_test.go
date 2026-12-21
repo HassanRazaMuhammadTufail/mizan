@@ -1,0 +1,84 @@
+package main
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+)
+
+func env(kv map[string]string) func(string) (string, bool) {
+	return func(k string) (string, bool) { v, ok := kv[k]; return v, ok }
+}
+
+func noFiles(string) ([]byte, error) { return nil, errors.New("no such file") }
+
+var base = map[string]string{ //nolint:gosec // file paths, not credentials
+	"TLS_CERT_FILE": "/c/aml.crt", "TLS_KEY_FILE": "/c/aml.key", "TLS_CA_FILE": "/c/ca.crt",
+	"KAFKA_BROKERS": "kafka:9092, kafka2:9092",
+}
+
+func with(kv map[string]string) map[string]string {
+	out := map[string]string{}
+	for k, v := range base {
+		out[k] = v
+	}
+	for k, v := range kv {
+		out[k] = v
+	}
+	return out
+}
+
+func TestConfigDefaults(t *testing.T) {
+	c, err := loadAmlConfig(env(base), noFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Insecure || c.TLS.Cert != "/c/aml.crt" || c.GRPCAddr != ":9090" || c.Reflection {
+		t.Errorf("config = %+v", c)
+	}
+	if len(c.Brokers) != 2 || c.Brokers[1] != "kafka2:9092" || c.KafkaServerName != "kafka" ||
+		len(c.Topics) != 1 || c.Topics[0] != "payments.events.v1" || c.Group != "aml.alerts" {
+		t.Errorf("config = %+v", c)
+	}
+	if c.Partitions != 3 || partitions(c)["payments.events.v1"] != 3 || c.Batch != 500 || c.Interval != 500*time.Millisecond || c.Slack != 5*time.Second || c.Quiet != 2*time.Second {
+		t.Errorf("config = %+v", c)
+	}
+}
+
+func TestConfigNeedsTLSAndBrokers(t *testing.T) {
+	_, err := loadAmlConfig(env(map[string]string{}), noFiles)
+	if err == nil {
+		t.Fatal("started without TLS or brokers")
+	}
+	for _, name := range []string{"TLS_CERT_FILE", "TLS_KEY_FILE", "TLS_CA_FILE", "KAFKA_BROKERS"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("error %q does not name %s", err, name)
+		}
+	}
+}
+
+func TestConfigRefuses(t *testing.T) {
+	for name, kv := range map[string]map[string]string{
+		"KAFKA_GROUP":      {"KAFKA_GROUP": "other.alerts"},
+		"ENGINE_BATCH":     {"ENGINE_BATCH": "0"},
+		"KAFKA_PARTITIONS": {"KAFKA_PARTITIONS": "0"},
+		"ENGINE_QUIET":     {"ENGINE_QUIET": "1ms"},
+		"LOG_LEVEL":        {"LOG_LEVEL": "loud"},
+		"GRPC_REFLECTION":  {"GRPC_REFLECTION": "maybe"},
+	} {
+		if _, err := loadAmlConfig(env(with(kv)), noFiles); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("%s: err = %v", name, err)
+		}
+	}
+}
+
+func TestInsecureNeedsNoTLS(t *testing.T) {
+	c, err := loadAmlConfig(env(map[string]string{"GRPC_INSECURE_FOR_TESTS": "true", "KAFKA_BROKERS": "k:1"}), noFiles)
+	if err != nil || !c.Insecure {
+		t.Fatalf("%+v %v", c, err)
+	}
+	if _, err := kafkaTransport(c); err != nil {
+		t.Fatal(err)
+	}
+}
