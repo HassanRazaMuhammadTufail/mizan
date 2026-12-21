@@ -1,0 +1,36 @@
+# make console-e2e only (console/test/stack/run.sh): layered over the repo's
+# compose.yaml with COMPOSE_FILE, under COMPOSE_PROJECT_NAME=mizane2e, so the
+# browser test's stack has its own containers, network and volumes and can
+# run next to a `make up` stack.
+#
+# - Images get their own names, so building this stack never retags the
+#   mizan/*:dev images another stack runs.
+# - Postgres, OpenBao, Kong and Keycloak publish no port. Nothing on the host
+#   needs them (migrations join Postgres's network; the browser runs on the
+#   compose network and reaches Kong and Keycloak there), and Kong and
+#   Keycloak keep their usual ports 8443 and 8543 in every URL the browser
+#   sees, so the console's image (config.json, CSP) is used unchanged. The
+#   health ports `make up` and `make edge-up` wait on come from run.sh's
+#   environment.
+services:
+  postgres:
+    ports: !reset []
+  openbao:
+    ports: !reset []
+  kong:
+    ports: !reset []
+  keycloak:
+    ports: !reset []
+    image: mizane2e/keycloak:dev
+  ledger:
+    image: mizane2e/ledger:dev
+  customers:
+    image: mizane2e/customers:dev
+  payments:
+    image: mizane2e/payments:dev
+  rail:
+    image: mizane2e/rail:dev
+  staffapi:
+    image: mizane2e/staffapi:dev
+  console:
+    image: mizane2e/console:dev
