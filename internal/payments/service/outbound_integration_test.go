@@ -502,6 +502,39 @@ func TestOutboundPayments(t *testing.T) {
 		}
 	})
 
+	t.Run("ACSC recorded, then a resubmission moves unknown -> sent before the settle: still settles", func(t *testing.T) {
+		// The race behind the flaky drop and crash subtests: the callback
+		// records ACSC on the unknown payment, the poll that resubmitted it
+		// moves it unknown -> sent, and only then does the callback's settle
+		// try unknown -> settled.
+		cid, acct, payee := payer(t, 500_00)
+		e.rule(t, rail.Rule{Mode: rail.ModeDrop})
+		r, err := e.client.CreateOutboundPayment(asCustomer(cid), outReq("out-race", cid, acct, payee, 100_00))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pid := uuid.MustParse(r.GetPayment().GetId())
+		time.Sleep(200 * time.Millisecond)
+		e.recoverNow(t) // sent -> unknown
+		id := db.Identity{Service: "payments", Actor: RailActor}
+		p, err := e.svc.store.SetRailStatus(ctx, id, store.RailStatusUpdate{ID: pid, State: store.StateUnknown,
+			RailStatus: sqlcgen.NullPaymentsRailStatus{PaymentsRailStatus: store.RailACSC, Valid: true}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.svc.store.TransitionPayment(ctx, id, store.Transition{ID: pid, FromState: store.StateUnknown,
+			ToState: store.StateSent}, nil); err != nil {
+			t.Fatal(err)
+		}
+		q, err := e.svc.finishOnRail(ctx, id, p) // p is the unknown row the callback read
+		if err != nil || q.State != store.StateSettled {
+			t.Fatalf("%s %v", q.State, err)
+		}
+		if posted, pending := e.balances(t, acct); posted != 400_00 || pending != 0 || e.ledgerTxns(t, pid.String(), "settle") != 1 {
+			t.Fatalf("posted %d pending %d", posted, pending)
+		}
+	})
+
 	t.Run("crash after the hold is recorded, before the send: recovery sends once", func(t *testing.T) {
 		cid, acct, payee := payer(t, 500_00)
 		pos := e.mizanPosition()
