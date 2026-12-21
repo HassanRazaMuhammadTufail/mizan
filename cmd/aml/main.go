@@ -20,12 +20,11 @@
 //	KAFKA_SERVER_NAME    the name the broker's certificate must carry, default "kafka"
 //	KAFKA_TOPICS         comma-separated topics, default payments.events.v1
 //	KAFKA_GROUP          consumer group, default aml.alerts (must start with "aml.")
-//	KAFKA_PARTITIONS     partitions per topic (docs/runbooks/kafka.md), default 3; the
-//	                     engine waits for every one to report before it evaluates
 //	ENGINE_BATCH         movements per engine transaction, default 500
 //	ENGINE_INTERVAL      wait when there is nothing to evaluate, default 500ms
 //	ENGINE_SLACK         how far behind the slowest partition to evaluate, default 5s
-//	ENGINE_QUIET         after this long with no new movement, evaluate everything, default 2s
+//	ENGINE_QUIET         a partition the group has caught up on stops holding the engine
+//	                     back after this long with no new movement, default 2s
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s
 package main
@@ -75,7 +74,6 @@ type amlConfig struct {
 	KafkaServerName string
 	Topics          []string
 	Group           string
-	Partitions      int32
 
 	Batch                  int
 	Interval, Slack, Quiet time.Duration
@@ -126,11 +124,6 @@ func loadAmlConfig(lookup func(string) (string, bool), readFile func(string) ([]
 	if len(c.Topics) == 0 {
 		problems = append(problems, errors.New("KAFKA_TOPICS (want at least one topic)"))
 	}
-	parts, err := strconv.ParseInt(l.Optional("KAFKA_PARTITIONS", "3"), 10, 32)
-	if err != nil || parts < 1 || parts > 1000 {
-		problems = append(problems, errors.New("KAFKA_PARTITIONS (want 1 to 1000)"))
-	}
-	c.Partitions = int32(parts)
 	batch, err := strconv.Atoi(l.Optional("ENGINE_BATCH", "500"))
 	if err != nil || batch < 1 || batch > 10000 {
 		problems = append(problems, errors.New("ENGINE_BATCH (want 1 to 10000)"))
@@ -192,15 +185,24 @@ func run(ctx context.Context) error {
 		pool.Close()
 		return err
 	}
+	// The engine tells a slow partition from an idle one by the group's
+	// lag on the broker (docs/design/aml.md).
+	lag, err := consumer.NewLag(ac.Group, ac.Topics, kafkaOpts...)
+	if err != nil {
+		pool.Close()
+		return err
+	}
 	eng, err := engine.New(engine.Options{Store: st, Rules: rules.DefaultConfig(),
 		Identity: db.Identity{Service: cfg.Name, Actor: engineActor}, Batch: ac.Batch, Interval: ac.Interval,
-		Slack: ac.Slack, Quiet: ac.Quiet, Partitions: partitions(ac), Logger: log})
+		Slack: ac.Slack, Quiet: ac.Quiet, Lag: lag, Logger: log})
 	if err != nil {
+		lag.Close()
 		pool.Close()
 		return err
 	}
 	svc, err := service.New(st, identity, log)
 	if err != nil {
+		lag.Close()
 		pool.Close()
 		return err
 	}
@@ -243,17 +245,9 @@ func run(ctx context.Context) error {
 			return err
 		},
 		OnShutdown: []func(context.Context) error{
-			func(context.Context) error { pool.Close(); return nil },
+			func(context.Context) error { lag.Close(); pool.Close(); return nil },
 		},
 	})
-}
-
-func partitions(ac amlConfig) map[string]int32 {
-	out := map[string]int32{}
-	for _, t := range ac.Topics {
-		out[t] = ac.Partitions
-	}
-	return out
 }
 
 // kafkaTransport is how the consumer reaches the broker: mutual TLS 1.3

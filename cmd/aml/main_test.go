@@ -41,7 +41,7 @@ func TestConfigDefaults(t *testing.T) {
 		len(c.Topics) != 1 || c.Topics[0] != "payments.events.v1" || c.Group != "aml.alerts" {
 		t.Errorf("config = %+v", c)
 	}
-	if c.Partitions != 3 || partitions(c)["payments.events.v1"] != 3 || c.Batch != 500 || c.Interval != 500*time.Millisecond || c.Slack != 5*time.Second || c.Quiet != 2*time.Second {
+	if c.Batch != 500 || c.Interval != 500*time.Millisecond || c.Slack != 5*time.Second || c.Quiet != 2*time.Second {
 		t.Errorf("config = %+v", c)
 	}
 }
@@ -60,12 +60,11 @@ func TestConfigNeedsTLSAndBrokers(t *testing.T) {
 
 func TestConfigRefuses(t *testing.T) {
 	for name, kv := range map[string]map[string]string{
-		"KAFKA_GROUP":      {"KAFKA_GROUP": "other.alerts"},
-		"ENGINE_BATCH":     {"ENGINE_BATCH": "0"},
-		"KAFKA_PARTITIONS": {"KAFKA_PARTITIONS": "0"},
-		"ENGINE_QUIET":     {"ENGINE_QUIET": "1ms"},
-		"LOG_LEVEL":        {"LOG_LEVEL": "loud"},
-		"GRPC_REFLECTION":  {"GRPC_REFLECTION": "maybe"},
+		"KAFKA_GROUP":     {"KAFKA_GROUP": "other.alerts"},
+		"ENGINE_BATCH":    {"ENGINE_BATCH": "0"},
+		"ENGINE_QUIET":    {"ENGINE_QUIET": "1ms"},
+		"LOG_LEVEL":       {"LOG_LEVEL": "loud"},
+		"GRPC_REFLECTION": {"GRPC_REFLECTION": "maybe"},
 	} {
 		if _, err := loadAmlConfig(env(with(kv)), noFiles); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: err = %v", name, err)

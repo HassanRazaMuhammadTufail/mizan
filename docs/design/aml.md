@@ -24,7 +24,7 @@ payments.events.v1 ──► inbox consumer ──► aml.movements (pending)
 | Schema | `migrations/aml/00001_aml_schema.sql`; roles `deploy/postgres/init/06-aml-roles.sql` |
 | Store (sqlc) | `internal/aml/store` |
 | Consumer handler | `internal/aml/consumer` |
-| Engine loop | `internal/aml/engine` |
+| Engine loop | `internal/aml/engine` (lag from `internal/aml/consumer`) |
 | gRPC service | `internal/aml/service` |
 | Binary | `cmd/aml` |
 | End-to-end test | `internal/aml/e2e` |
@@ -64,24 +64,60 @@ of each customer's events would arrive "late" and be dropped by the engine.
 So the inbox handler only stores movements (state `pending`) and records the
 latest `occurred_at` it has stored per partition (`aml.partition_progress`),
 both in the inbox transaction, so they are applied once. The engine loop
-evaluates pending movements in `(occurred_at, id)` order, up to a watermark:
+evaluates pending movements in `(occurred_at, id)` order, up to a watermark.
+Each partition of the topics (the broker's metadata lists them) holds it
+back, or not, by the consumer group's **lag** on that partition: the end
+offset less the group's committed offset, read from the broker before each
+engine transaction (`consumer.Lag`). The inbox commits an offset only after
+the records below it are applied, so lag 0 means the partition's records
+are all in the database.
 
-- normally, the smallest per-partition latest time minus `ENGINE_SLACK`
-  (5 s), counting only partitions that had data in the last minute. A
-  partition that is behind holds evaluation back; an idle one does not.
-- nothing at all while a partition of the topic (`KAFKA_PARTITIONS`,
-  default 3) has not reported yet, for up to a minute after the engine first
-  saw progress. Without this the first batches run ahead of the partitions
-  the consumer has not reached, and their movements all arrive late. An
-  early end-to-end run did exactly that.
-- when nothing at all has arrived for `ENGINE_QUIET` (2 s), everything
-  pending.
+- A partition that is **behind** (lag above 0, or unknown) holds the
+  watermark at its latest time minus `ENGINE_SLACK` (5 s), however long it
+  has been silent. If it has stored nothing yet, nothing is evaluated.
+- A partition that is **caught up** (lag 0) holds it the same way while it
+  stored something in the last `ENGINE_QUIET` (2 s). After that it is idle
+  and holds nothing.
+- When no partition holds it, everything pending is evaluated.
 
 If a movement still sorts at or before the engine's cursor when it arrives,
 it is marked `late`. It is kept, counted and logged by id, but never
 evaluated. Evaluating it would make the engine's history differ from the
-order it is replayed in (below). With the watermark this should only happen
-when a producer's clock or commit order is off by more than the slack.
+order it is replayed in (below). With the lag rule this takes a producer
+whose clock or commit order is off by more than the slack.
+
+### Why lag, and not wall-clock silence (#144)
+
+The first version told an idle partition from a slow one by the clock: a
+partition that had not reported held everything back for at most a minute,
+one silent for a minute stopped counting, and two seconds of silence
+everywhere released everything. Silence is not idleness. With a backlog
+(a restart, an outage, a slow database) the consumer reads one partition's
+fetched records before it moves to the next, so a partition with thousands
+of unread records can be silent for longer than any fixed timeout. The
+engine then ran ahead of it, and every movement it later stored was marked
+late and never evaluated: settled payments that AML never looked at. The
+end-to-end test showed it under `-race` on a loaded machine (about 1,500
+late movements), and reliably with a slowed handler. The broker knows
+whether a partition still has records the group has not applied, so the
+engine asks it.
+
+Costs and limits:
+
+- Three small broker requests (metadata, end and start offsets) and an
+  offset fetch per engine step. The principal needs only what it already
+  has as a consumer (describe on its topics and group).
+- If the broker cannot be asked, the engine evaluates nothing until it can.
+  It does not guess.
+- A partition the group cannot get past (an open inbox gap, or a commit
+  that keeps failing) holds the engine at that partition's latest time
+  until it clears. That shows as the inbox's gap and lag metrics. Delay is
+  the safe failure here; skipping is not.
+- Lag counts records. A transactional producer would leave a commit marker
+  after its last record that the committed offset never passes, so that
+  partition would look one record behind for good. No producer here is
+  transactional; one that becomes so must change this (read the last
+  stable offset instead).
 
 ## Engine state: rebuilt by replay, not stored
 

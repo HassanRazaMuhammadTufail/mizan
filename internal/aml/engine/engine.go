@@ -9,15 +9,24 @@
 // movements arrive on several partitions in any interleaving. The consumer
 // therefore only stores movements (pending) and the latest time it has seen
 // per partition. The engine evaluates pending movements in (occurred_at, id)
-// order up to a watermark: the smallest per-partition latest time, less
-// Options.Slack, over the partitions that have had data within Options.Stale.
-// A partition in Options.Partitions that has reported nothing yet holds the
-// watermark back (nothing is evaluated) for Options.Stale after the engine
-// first saw any progress, so the first batches cannot run ahead of a
-// partition the consumer has not reached. When no partition has had anything
-// for Options.Quiet, everything pending is evaluated. A movement that still arrives behind the engine (its
-// (occurred_at, id) at or before the cursor) is marked late: stored,
-// counted and logged, never evaluated.
+// order up to a watermark, worked out per partition from what the consumer
+// stored (the latest time, and when it last stored anything) and from
+// Options.Lag, the consumer group's lag as the broker reports it:
+//
+//   - a partition that is behind (lag above zero, or unknown) holds the
+//     watermark at its latest time less Options.Slack, however long it has
+//     been silent: silence there means a slow consumer, not an idle
+//     partition. One that is behind and has stored nothing yet holds
+//     everything back.
+//   - a partition that is caught up (lag zero) holds it the same way only
+//     while it stored something within Options.Quiet; after that it is idle
+//     and holds nothing.
+//   - when no partition holds it, everything pending is evaluated.
+//
+// A movement that still arrives behind the engine (its (occurred_at, id)
+// at or before the cursor) is marked late: stored, counted and logged,
+// never evaluated. With the lag rule that takes a producer whose clock or
+// commit order is off by more than the slack.
 //
 // # State
 //
@@ -55,11 +64,10 @@ const (
 	DefaultInterval = 500 * time.Millisecond
 	DefaultSlack    = 5 * time.Second
 	DefaultQuiet    = 2 * time.Second
-	DefaultStale    = time.Minute
 	replayPage      = 5000
 )
 
-// farFuture is the watermark when every partition has gone quiet.
+// farFuture is the watermark when no partition holds it back.
 var farFuture = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
 
 // Options configures an Engine.
@@ -71,12 +79,23 @@ type Options struct {
 	Interval time.Duration // wait when there is nothing to evaluate
 	Slack    time.Duration
 	Quiet    time.Duration
-	Stale    time.Duration
-	// Partitions is how many partitions each consumed topic has, so a
-	// partition that has not reported yet is waited for. Nil waits for
-	// nobody (only for tests that write movements directly).
-	Partitions map[string]int32
-	Logger     *slog.Logger
+	// Lag reports how far the consumer group is behind on each partition
+	// (consumer.Lag). Nil counts every partition as caught up, which is
+	// only right for tests that write movements directly.
+	Lag    LagSource
+	Logger *slog.Logger
+}
+
+// Partition names one partition of a consumed topic.
+type Partition struct {
+	Topic     string
+	Partition int32
+}
+
+// LagSource reports, per partition, how many records the consumer group
+// has not yet applied. A partition it leaves out counts as behind.
+type LagSource interface {
+	Lag(ctx context.Context) (map[Partition]int64, error)
 }
 
 // Stats counts what this engine did.
@@ -91,7 +110,6 @@ type Engine struct {
 	log   *slog.Logger
 	rules *rules.Engine // nil: rebuild before the next batch
 	count int64         // movements the rules have seen, as the cursor counts them
-	first time.Time     // database time this engine first saw progress
 	mu    sync.Mutex    // guards st, which Stats reads from other goroutines
 	st    Stats
 }
@@ -118,9 +136,6 @@ func New(o Options) (*Engine, error) {
 	}
 	if o.Quiet <= 0 {
 		o.Quiet = DefaultQuiet
-	}
-	if o.Stale <= 0 {
-		o.Stale = DefaultStale
 	}
 	if o.Logger == nil {
 		o.Logger = slog.Default()
@@ -175,6 +190,16 @@ func (e *Engine) Step(ctx context.Context) (int, error) {
 	var done int
 	var pending Stats
 	var count int64
+	// The lag is read before the transaction: an offset the group has
+	// committed covers movements whose transactions committed before it,
+	// so the progress read below already includes them.
+	var lag map[Partition]int64
+	if e.o.Lag != nil {
+		var err error
+		if lag, err = e.o.Lag.Lag(ctx); err != nil {
+			return 0, fmt.Errorf("engine: consumer lag: %w", err)
+		}
+	}
 	err := e.o.Store.Engine(ctx, e.o.Identity, func(et *store.EngineTx) error {
 		done, pending, count = 0, Stats{}, 0
 		cur, err := et.LockCursor(ctx)
@@ -191,10 +216,7 @@ func (e *Engine) Step(ctx context.Context) (int, error) {
 		if err != nil {
 			return err
 		}
-		if e.first.IsZero() && len(prog) > 0 {
-			e.first = now
-		}
-		wm, ok := Watermark(prog, Missing(prog, e.o.Partitions), now, e.first, e.o.Slack, e.o.Quiet, e.o.Stale)
+		wm, ok := Watermark(prog, lag, e.o.Lag == nil, now, e.o.Slack, e.o.Quiet)
 		if !ok {
 			return nil
 		}
@@ -281,57 +303,66 @@ func (e *Engine) rebuild(ctx context.Context, et *store.EngineTx, cur store.Curs
 	return nil
 }
 
-// Missing counts the expected partitions that have not reported.
-func Missing(prog []store.Progress, partitions map[string]int32) int {
-	seen := map[string]map[int32]bool{}
-	for _, p := range prog {
-		if seen[p.Topic] == nil {
-			seen[p.Topic] = map[int32]bool{}
-		}
-		seen[p.Topic][p.Partition] = true
-	}
-	n := 0
-	for topic, count := range partitions {
-		for i := int32(0); i < count; i++ {
-			if !seen[topic][i] {
-				n++
-			}
-		}
-	}
-	return n
-}
-
 // Watermark is how far the engine may evaluate, given each partition's
-// latest time, how many expected partitions have not reported, the
-// database clock and when the engine first saw progress: everything (far
-// future) once nothing has arrived for quiet; nothing while a partition has
-// not reported and stale has not passed since first; otherwise the smallest
-// latest time, less slack, over the partitions that had data within stale.
-// ok is false when nothing may be evaluated.
-func Watermark(prog []store.Progress, missing int, now, first time.Time, slack, quiet, stale time.Duration) (time.Time, bool) {
-	if len(prog) == 0 {
-		return time.Time{}, false
+// progress, the group's lag per partition and the database clock (see the
+// package comment). With allCaughtUp the lag map is ignored and every
+// partition counts as caught up. ok is false when nothing may be evaluated.
+//
+// The partitions considered are those with progress and those in lag
+// (every partition of the topics, from the broker's metadata).
+func Watermark(prog []store.Progress, lag map[Partition]int64, allCaughtUp bool, now time.Time, slack, quiet time.Duration) (time.Time, bool) {
+	type seen struct {
+		max, updated time.Time
 	}
-	var last time.Time
+	progress := map[Partition]seen{}
 	for _, p := range prog {
-		if p.UpdatedAt.After(last) {
-			last = p.UpdatedAt
+		k := Partition{p.Topic, p.Partition}
+		s, ok := progress[k]
+		// Rows of other groups on the same partition: keep the earliest
+		// latest time and the latest update.
+		if !ok || p.MaxOccurredAt.Before(s.max) {
+			s.max = p.MaxOccurredAt
 		}
+		if p.UpdatedAt.After(s.updated) {
+			s.updated = p.UpdatedAt
+		}
+		progress[k] = s
 	}
-	if now.Sub(last) >= quiet {
-		return farFuture, true
+	parts := map[Partition]bool{}
+	for k := range progress {
+		parts[k] = true
 	}
-	if missing > 0 && now.Sub(first) < stale {
-		return time.Time{}, false
+	if !allCaughtUp {
+		for k := range lag {
+			parts[k] = true
+		}
 	}
 	var wm time.Time
-	for _, p := range prog {
-		if now.Sub(p.UpdatedAt) >= stale {
-			continue
+	held := false
+	hold := func(t time.Time) {
+		if !held || t.Before(wm) {
+			wm = t
 		}
-		if wm.IsZero() || p.MaxOccurredAt.Before(wm) {
-			wm = p.MaxOccurredAt
+		held = true
+	}
+	for k := range parts {
+		s, stored := progress[k]
+		l, known := lag[k]
+		behind := !allCaughtUp && (!known || l > 0)
+		switch {
+		case behind && !stored:
+			return time.Time{}, false
+		case behind:
+			hold(s.max)
+		case stored && now.Sub(s.updated) < quiet:
+			hold(s.max)
 		}
+	}
+	if !held {
+		if len(parts) == 0 {
+			return time.Time{}, false
+		}
+		return farFuture, true
 	}
 	return wm.Add(-slack), true
 }

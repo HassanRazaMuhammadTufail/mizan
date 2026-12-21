@@ -225,10 +225,15 @@ func TestEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	lag, err := consumer.NewLag(consumer.DefaultGroup, []string{topic}, kgo.SeedBrokers(brokers...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer lag.Close()
 	newEngine := func(batch int) *engine.Engine {
 		e, err := engine.New(engine.Options{Store: st, Rules: rules.DefaultConfig(),
 			Identity: db.Identity{Service: "aml", Actor: "system:aml-engine"}, Batch: batch,
-			Interval: 50 * time.Millisecond, Quiet: time.Second, Partitions: map[string]int32{topic: 3}, Logger: log})
+			Interval: 50 * time.Millisecond, Quiet: time.Second, Lag: lag, Logger: log})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -274,6 +279,18 @@ func TestEndToEnd(t *testing.T) {
 	if n := count(t, d.Reader, "SELECT count(*) FROM aml.movements WHERE state = 'late'"); n != 0 {
 		t.Fatalf("%d movements arrived late in a time-ordered feed", n)
 	}
+	// Everything is applied, so the group has caught up on every partition.
+	eventually(t, "the group's lag to reach zero", time.Minute, func() (bool, string) {
+		l, err := lag.Lag(ctx)
+		if err != nil {
+			return false, err.Error()
+		}
+		var sum int64
+		for _, n := range l {
+			sum += n
+		}
+		return len(l) == 3 && sum == 0, fmt.Sprintf("lag %v", l)
+	})
 
 	// The stored alerts are exactly what the rules raise over the stream.
 	got := map[string]store.Alert{}
