@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store/sqlcgen"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
 
@@ -43,11 +44,16 @@ type OriginatorRead struct {
 }
 
 // Originator is the answer: Outcome, and for OriginatorDisclosed the
-// customer's full name and the account's IBAN.
+// customer's name for the payment message and the account's IBAN.
+// FullName is rail-safe (issue #168): the stored legal name, which may be
+// up to 200 characters, shortened to the 140 a pacs.008 Dbtr/Nm carries by
+// iso20022.TruncateName; NameTruncated says whether it was. The stored name
+// is never changed.
 type Originator struct {
-	Outcome  string
-	FullName string
-	IBAN     string
+	Outcome       string
+	FullName      string
+	IBAN          string
+	NameTruncated bool
 }
 
 // PaymentOriginator reads what an outbound payment's originator block
@@ -65,12 +71,16 @@ func (s *Store) PaymentOriginator(ctx context.Context, id db.Identity, r Origina
 			return err
 		}
 		// Ids and codes only.
-		return s.audit.Record(ctx, tx, ActionPaymentOriginator, r.CustomerID.String(), map[string]any{
+		details := map[string]any{
 			"purpose":           PurposePaymentOriginator,
 			"payment_id":        r.PaymentID.String(),
 			"ledger_account_id": r.AccountID.String(),
 			"outcome":           out.Outcome,
-		})
+		}
+		if out.Outcome == OriginatorDisclosed {
+			details["name_truncated"] = out.NameTruncated
+		}
+		return s.audit.Record(ctx, tx, ActionPaymentOriginator, r.CustomerID.String(), details)
 	})
 	if err != nil {
 		return Originator{}, err
@@ -116,5 +126,6 @@ func readOriginator(ctx context.Context, q *sqlcgen.Queries, r OriginatorRead) (
 	if k.State != sqlcgen.CustomersKycStateVerified || (k.ExpiresAt.Valid && !k.ExpiresAt.Time.After(r.Now)) {
 		return Originator{Outcome: OriginatorKycNotVerified}, nil
 	}
-	return Originator{Outcome: OriginatorDisclosed, FullName: c.FullName, IBAN: iban}, nil
+	name, truncated := iso20022.TruncateName(c.FullName)
+	return Originator{Outcome: OriginatorDisclosed, FullName: name, IBAN: iban, NameTruncated: truncated}, nil
 }

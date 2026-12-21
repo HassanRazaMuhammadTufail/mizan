@@ -307,13 +307,23 @@ func asCustomer(cid uuid.UUID) context.Context {
 // opens their AED account) and funds it with fund fils.
 func (e *env) customer(t *testing.T, verify bool, fund int64) (uuid.UUID, uuid.UUID) {
 	t.Helper()
+	return e.customerNamed(t, "", verify, fund)
+}
+
+// customerNamed is customer with a given legal name ("" for the default
+// synthetic one).
+func (e *env) customerNamed(t *testing.T, name string, verify bool, fund int64) (uuid.UUID, uuid.UUID) {
+	t.Helper()
 	n := e.n.Add(1)
+	if name == "" {
+		name = fmt.Sprintf("Mariam Testcustomer%d Al Hashimi", n)
+	}
 	onb := callAs("onboarding", "system:onboarding", "")
 	// Created as the signed-in customer, through onboarding as Kong relays
 	// it, so the login subject is bound for real.
 	sub := fmt.Sprintf("login-%d", n)
 	r, err := e.customers.CreateCustomer(callAs("onboarding", "customer:"+sub, ""), &customersv1.CreateCustomerRequest{
-		IdempotencyKey: fmt.Sprintf("create-%d", n), FullName: fmt.Sprintf("Mariam Testcustomer%d Al Hashimi", n),
+		IdempotencyKey: fmt.Sprintf("create-%d", n), FullName: name,
 		DateOfBirth: &date.Date{Year: 1990, Month: 4, Day: 17}, Nationality: "AE",
 		Mobile: fmt.Sprintf("+9715%08d", n), Email: fmt.Sprintf("mariam%d@example.ae", n),
 		EmiratesId: fmt.Sprintf("784-1990-%07d-1", n)})
