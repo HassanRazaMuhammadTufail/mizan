@@ -256,7 +256,7 @@ func TestCreateCustomerUnit(t *testing.T) {
 		u.keys.Down = true
 		defer func() { u.keys.Down = false }()
 		req := validRequest("k4")
-		req.EmiratesId = "784-1985-7654321-2"
+		req.EmiratesId = "784-1979-1112223-4"
 		_, err := u.svc.CreateCustomer(ctx, req)
 		wantStatus(t, err, codes.Unavailable, "KEY_SERVICE_UNAVAILABLE")
 	})
@@ -276,6 +276,39 @@ func TestCreateCustomerUnit(t *testing.T) {
 	})
 
 	assertNoPII(t, u.logs.String())
+}
+
+// A customer whose Emirates ID number is already registered is told only
+// that onboarding cannot go ahead (#169): the refusal does not say why, and
+// the reason is logged for staff without the number.
+func TestCustomerActorDuplicateNumberIsAGenericRefusal(t *testing.T) {
+	u := newUnit(t)
+	if _, err := u.svc.CreateCustomer(ctxAs(Onboarding, "customer:sub-1"), validRequest("k1")); err != nil {
+		t.Fatal(err)
+	}
+	u.logs.Reset()
+	_, err := u.svc.CreateCustomer(ctxAs(Onboarding, "customer:sub-2"), validRequest("k2"))
+	wantStatus(t, err, codes.FailedPrecondition, "CANNOT_ONBOARD")
+	msg := strings.ToLower(status.Convert(err).Message())
+	if strings.Contains(msg, "emirates") || strings.Contains(msg, "another customer") || strings.Contains(msg, "registered") {
+		t.Fatalf("message gives the cause away: %q", msg)
+	}
+	if md := customerserr.Info(err).GetMetadata(); len(md) != 0 {
+		t.Fatalf("metadata %v", md)
+	}
+	logs := u.logs.String()
+	if !strings.Contains(logs, "duplicate_emirates_id") || !strings.Contains(logs, "customer:sub-2") {
+		t.Fatalf("staff cannot see why: %s", logs)
+	}
+	if strings.Contains(logs, testEID) || strings.Contains(logs, testEIDRaw) {
+		t.Fatalf("the number is logged: %s", logs)
+	}
+	// The refusal binds nothing: the same subject can onboard with its own number.
+	req := validRequest("k3")
+	req.EmiratesId = "784-1979-1112223-4"
+	if _, err := u.svc.CreateCustomer(ctxAs(Onboarding, "customer:sub-2"), req); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestGetCustomerUnit(t *testing.T) {
