@@ -22,3 +22,6 @@ sbom-*.cdx.json
 
 # Official ISO 20022 schemas (licence unconfirmed, never vendored)
 /internal/iso20022/testdata/xsd/*.xsd
+
+# a stray `go build ./deploy/smoke` at the root (committed once in #203)
+/smoke

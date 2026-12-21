@@ -267,9 +267,12 @@ replaces a smoke run's files).
 ## In CI
 
 `.github/workflows/stack.yml` runs the real stack nightly (01:23 UTC, on
-develop) and by hand (Actions, stack, Run workflow, any branch), not on pull
-requests: each check builds every image and starts the whole platform,
-roughly 15-25 minutes against about 3.5 for `ci.yml`. Four jobs, one stack
+develop), by hand (Actions, stack, Run workflow, any branch), and on a pull
+request only when it changes the workflow, `scripts/ci-stack.sh` or the edge
+check: each check builds every image and starts the whole platform, about
+6-8 minutes a job on GitHub's runners (PR #194) against about 3.5 for
+`ci.yml`. The schedule and the Run button use main's copy of the workflow.
+Four jobs, one stack
 per runner, side by side: `make up` then `make smoke`; `make up` then
 `make demo-full`; `make up`, customers and payments stopped, `make edge-up`,
 `make edge-check` (edge.md); and `make console-e2e`, which brings up and

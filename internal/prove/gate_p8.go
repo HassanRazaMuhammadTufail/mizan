@@ -38,10 +38,9 @@ import (
 // #130), the product engine (internal/product, one Wakala contract) as
 // "product", the statements generator as "statements", and the ledger's own
 // day-close job signing seals (an in-memory signer in place of OpenBao
-// transit). cmd/eod does not wire the CloseBusinessDay RPC or the product
-// engine yet (its close step waits for the ledger's cut-off and its product
-// step reports NOT BUILT); the harness wires both through eod.Config, the
-// orchestrator's public seams.
+// transit). cmd/eod wires the same two (EOD_TLS_*, PRODUCT_BOOK_FILE; compose
+// runs them since #203); the harness wires them through eod.Config, the
+// orchestrator's public seams, so that it can kill and rerun each step.
 //
 // The ledger cannot close a day after today (Asia/Dubai), so the scenario
 // moves the open business day back to the third-last day of the previous
