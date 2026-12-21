@@ -60,6 +60,15 @@ type ProductRunner interface {
 	RunDay(ctx context.Context, date time.Time) (string, error)
 }
 
+// InertProductRunner is a ProductRunner that never posts, such as cmd/eod's
+// runner when products are not configured. The product step runs it whatever
+// the ledger's open day: the open-day check exists so postings are not dated
+// on the wrong day, and an inert runner makes none.
+type InertProductRunner interface {
+	ProductRunner
+	PostsNothing()
+}
+
 // Reconciler reconciles the bank's settlement accounts for a closed date
 // against the rail's camt.053 statement (P3.9).
 type Reconciler interface {
@@ -182,6 +191,9 @@ func (c Config) product(ctx context.Context, in Input) (string, error) {
 	if c.Product == nil {
 		return NotBuilt("product engine is not wired in; no profit accrual, payout or Murabaha posting was made for " +
 			DateString(in.Date)), nil
+	}
+	if _, inert := c.Product.(InertProductRunner); inert {
+		return c.Product.RunDay(ctx, in.Date)
 	}
 	open, err := c.Ledger.OpenBusinessDate(ctx)
 	if err != nil {

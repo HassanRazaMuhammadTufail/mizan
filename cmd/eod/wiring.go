@@ -158,7 +158,8 @@ func openProduct(c *productConfig, ledgerAddr, ledgerServer string, readFile fun
 
 // productOff is the product step when the engine is not configured. It is
 // not a pass: its outcome is NOT BUILT, so the report lists product among
-// the steps that did nothing.
+// the steps that did nothing. It posts nothing, so it also runs for a day the
+// ledger has already closed (eod.InertProductRunner).
 type productOff struct{}
 
 const productOffMsg = "products not configured (PRODUCT_BOOK_FILE unset); no profit accrual, payout or Murabaha posting was made for "
@@ -168,7 +169,10 @@ func (productOff) RunDay(_ context.Context, d time.Time) (string, error) {
 	return eod.NotBuilt(productOffMsg + eod.DateString(d)), nil
 }
 
+// PostsNothing implements eod.InertProductRunner.
+func (productOff) PostsNothing() {}
+
 var (
-	_ eod.ProductRunner = productOff{}
-	_ eod.DayCloser     = rpcCloser{}
+	_ eod.InertProductRunner = productOff{}
+	_ eod.DayCloser          = rpcCloser{}
 )
