@@ -3,6 +3,7 @@ package product
 import (
 	"context"
 	"fmt"
+	"math/big"
 	"strconv"
 	"time"
 
@@ -24,6 +25,8 @@ const (
 	txnMurabahaInstalment    = "murabaha_instalment"
 	txnMurabahaProfitRelease = "murabaha_profit_release"
 	txnLatePaymentCharity    = "late_payment_charity"
+	// Added by ledger migration 00004 (docs/design/product-engine.md).
+	txnMurabahaEarlySettlement = "murabaha_early_settlement"
 )
 
 // Murabaha is Murabaha financing: the bank buys an asset from a supplier,
@@ -35,10 +38,15 @@ const (
 // never to bank income.
 type Murabaha struct {
 	GraceDays int
+	// NonPerformingDays: once the oldest unpaid instalment is more than
+	// this many days overdue, profit falling due is suspended until the
+	// arrears are paid. Zero never suspends.
+	NonPerformingDays int
 }
 
-// MurabahaV1 is the product as offered: 7 days' grace before a late charge.
-func MurabahaV1() *Murabaha { return &Murabaha{GraceDays: 7} }
+// MurabahaV1 is the product as offered: 7 days' grace before a late
+// charge, non-performing after 90 days overdue.
+func MurabahaV1() *Murabaha { return &Murabaha{GraceDays: 7, NonPerformingDays: 90} }
 
 // Code implements Product.
 func (m *Murabaha) Code() string { return MurabahaCode }
@@ -54,6 +62,17 @@ func (m *Murabaha) Validate(c Contract) error {
 	}
 	if _, err := m.Schedule(c); err != nil {
 		return fmt.Errorf("%w: %w", ErrInvalidContract, err)
+	}
+	if t.SettleOn != "" {
+		if _, err := ParseDate(t.SettleOn); err != nil {
+			return fmt.Errorf("%w: settle_on: %w", ErrInvalidContract, err)
+		}
+	}
+	if _, err := t.rebateShare(); err != nil {
+		return fmt.Errorf("%w: settlement_rebate %q: %w", ErrInvalidContract, t.SettlementRebate, err)
+	}
+	if t.SettlementRebate != "" && t.SettleOn == "" {
+		return fmt.Errorf("%w: settlement_rebate without settle_on", ErrInvalidContract)
 	}
 	return nil
 }
@@ -148,13 +167,19 @@ func (m *Murabaha) SetUp(ctx context.Context, r *Run, c Contract) error {
 }
 
 // EndOfDay implements Product. For every instalment due on or before the
-// run date, in order: release its deferred profit; collect it from the
-// customer's current account (stopping at the first one the account cannot
-// pay, and trying again on the next run); and, once an instalment paid more
-// than GraceDays late is collected, collect its late charge into the
-// charity payable. Every effect has its own key, so earlier effects replay.
-// Finally the receivable and deferred profit are checked against the
-// schedule.
+// run date, in order, it collects the instalment from the customer's
+// current account (stopping at the first one the account cannot pay, and
+// trying again on the next run) and, once an instalment paid more than
+// GraceDays late is collected, its late charge into the charity payable.
+// It then releases the deferred profit of every instalment due, except
+// while the contract is non-performing: from NonPerformingDays after the
+// oldest unpaid due date, the profit of instalments falling due is
+// suspended (left in deferred profit, reported as a memo) and released when
+// the arrears are paid. On or after the settlement date, with nothing
+// overdue, it settles the contract early: the customer pays the
+// outstanding receivable less the rebate, and the deferred profit left
+// after the rebate is released. Every effect has its own key, so earlier
+// effects replay. Finally the accounts are checked against the schedule.
 func (m *Murabaha) EndOfDay(ctx context.Context, r *Run, c Contract) error {
 	a, err := m.accounts(ctx, r, c)
 	if err != nil {
@@ -169,39 +194,47 @@ func (m *Murabaha) EndOfDay(ctx context.Context, r *Run, c Contract) error {
 		return err
 	}
 	t, cur := c.Murabaha, c.Currency
-	var released, collected int64
-	paying := true
-	for _, in := range sched.Instalments {
-		if in.Due.After(r.Date) {
-			break
+	n := len(sched.Instalments)
+
+	// The horizon is the run date, or, for a contract already settled
+	// early, the settlement date (the date the receivable reached zero), so
+	// every later run recomputes the same settlement and replays it.
+	horizon := r.Date
+	settleOn, settling := t.settleOn()
+	settling = settling && !r.Date.Before(settleOn)
+	if settling {
+		bal, err := r.balance(ctx, a.receivable)
+		if err != nil {
+			return err
 		}
-		n := strconv.Itoa(in.Number)
-		if in.Profit.Minor > 0 {
-			if _, err := r.Post(ctx, &ledgerv1.PostRequest{
-				IdempotencyKey: key(MurabahaCode, c.ID, "release", n),
-				Code:           txnMurabahaProfitRelease,
-				Entries: []*ledgerv1.Entry{
-					leg(a.deferred, debit, in.Profit.Minor, cur),
-					leg(bank.MurabahaProfitIncome, credit, in.Profit.Minor, cur),
-				},
-				Description: fmt.Sprintf("Murabaha profit, instalment %d of %d", in.Number, len(sched.Instalments)),
-				ExternalRef: c.ID.String(),
-			}); err != nil {
+		if bal == 0 {
+			es, err := r.Ledger.ListAllEntries(ctx, a.receivable)
+			if err != nil {
 				return err
 			}
+			if len(es) > 0 {
+				horizon = es[len(es)-1].EffectiveDate
+			}
 		}
-		released += in.Profit.Minor
-		if !paying {
-			continue
+	}
+
+	// 1. Collect, in order.
+	var collected int64
+	var unpaid *money.Instalment
+	for i := range sched.Instalments {
+		in := &sched.Instalments[i]
+		if in.Due.After(horizon) {
+			break
 		}
+		k := strconv.Itoa(in.Number)
 		tx, err := r.Post(ctx, &ledgerv1.PostRequest{
-			IdempotencyKey: key(MurabahaCode, c.ID, "instalment", n),
+			IdempotencyKey: key(MurabahaCode, c.ID, "instalment", k),
 			Code:           txnMurabahaInstalment,
 			Entries: []*ledgerv1.Entry{
 				leg(t.CustomerAccountID, debit, in.Total.Minor, cur),
 				leg(a.receivable, credit, in.Total.Minor, cur),
 			},
-			Description: fmt.Sprintf("Murabaha instalment %d of %d", in.Number, len(sched.Instalments)),
+			Description: fmt.Sprintf("Murabaha instalment %d of %d", in.Number, n),
 			ExternalRef: c.ID.String(),
 		})
 		if err != nil {
@@ -210,8 +243,8 @@ func (m *Murabaha) EndOfDay(ctx context.Context, r *Run, c Contract) error {
 			}
 			r.Log.Info("murabaha instalment unpaid", "contract", c.ID, "instalment", in.Number,
 				"due", in.Due.Format(time.DateOnly), "date", r.Date.Format(time.DateOnly))
-			paying = false
-			continue
+			unpaid = in
+			break
 		}
 		collected += in.Total.Minor
 		lateAfter := in.Due.AddDate(0, 0, m.GraceDays)
@@ -219,7 +252,7 @@ func (m *Murabaha) EndOfDay(ctx context.Context, r *Run, c Contract) error {
 			continue
 		}
 		if _, err := r.Post(ctx, &ledgerv1.PostRequest{
-			IdempotencyKey: key(MurabahaCode, c.ID, "late_charge", n),
+			IdempotencyKey: key(MurabahaCode, c.ID, "late_charge", k),
 			Code:           txnLatePaymentCharity,
 			Entries: []*ledgerv1.Entry{
 				leg(t.CustomerAccountID, debit, t.LateChargeMinor, cur),
@@ -235,7 +268,142 @@ func (m *Murabaha) EndOfDay(ctx context.Context, r *Run, c Contract) error {
 			r.Log.Info("murabaha late charge unpaid", "contract", c.ID, "instalment", in.Number)
 		}
 	}
-	return m.reconcile(ctx, r, c, a, released, collected)
+
+	// 2. Release the profit of instalments due, unless suspended.
+	performing, npfFrom := m.Performing(unpaid, horizon)
+	var released, suspended int64
+	for _, in := range sched.Instalments {
+		if in.Due.After(horizon) {
+			break
+		}
+		if !performing && !in.Due.Before(npfFrom) {
+			suspended += in.Profit.Minor
+			continue
+		}
+		if in.Profit.Minor > 0 {
+			if _, err := r.Post(ctx, &ledgerv1.PostRequest{
+				IdempotencyKey: key(MurabahaCode, c.ID, "release", strconv.Itoa(in.Number)),
+				Code:           txnMurabahaProfitRelease,
+				Entries: []*ledgerv1.Entry{
+					leg(a.deferred, debit, in.Profit.Minor, cur),
+					leg(bank.MurabahaProfitIncome, credit, in.Profit.Minor, cur),
+				},
+				Description: fmt.Sprintf("Murabaha profit, instalment %d of %d", in.Number, n),
+				ExternalRef: c.ID.String(),
+			}); err != nil {
+				return err
+			}
+		}
+		released += in.Profit.Minor
+	}
+	if suspended > 0 {
+		r.Log.Info("murabaha non-performing: profit suspended", "contract", c.ID,
+			"suspended_minor", suspended, "oldest_unpaid", unpaid.Number,
+			"non_performing_since", npfFrom.Format(time.DateOnly))
+	}
+
+	// 3. Early settlement.
+	var settled, rebate int64
+	if settling && unpaid == nil {
+		share, err := t.rebateShare()
+		if err != nil {
+			return err
+		}
+		_, rb, err := m.Rebate(sched, horizon, share)
+		if err != nil {
+			return err
+		}
+		pay := t.CostMinor + t.ProfitMinor - collected - rb
+		ok := true
+		if pay+rb > 0 {
+			if _, err := r.Post(ctx, &ledgerv1.PostRequest{
+				IdempotencyKey: key(MurabahaCode, c.ID, "settlement", horizon.Format(time.DateOnly)),
+				Code:           txnMurabahaEarlySettlement,
+				Entries: nonZero(
+					leg(t.CustomerAccountID, debit, pay, cur),
+					leg(a.deferred, debit, rb, cur),
+					leg(a.receivable, credit, pay+rb, cur)),
+				Description: fmt.Sprintf("Murabaha early settlement, rebate (ibra') %d", rb),
+				ExternalRef: c.ID.String(),
+			}); err != nil {
+				if !unpayable(err) {
+					return err
+				}
+				r.Log.Info("murabaha early settlement unpaid", "contract", c.ID, "amount", pay)
+				ok = false
+			}
+		}
+		if ok {
+			settled, rebate = pay+rb, rb
+			if rest := t.ProfitMinor - released - rb; rest > 0 {
+				if _, err := r.Post(ctx, &ledgerv1.PostRequest{
+					IdempotencyKey: key(MurabahaCode, c.ID, "release", "settlement"),
+					Code:           txnMurabahaProfitRelease,
+					Entries: []*ledgerv1.Entry{
+						leg(a.deferred, debit, rest, cur),
+						leg(bank.MurabahaProfitIncome, credit, rest, cur),
+					},
+					Description: "Murabaha profit, early settlement",
+					ExternalRef: c.ID.String(),
+				}); err != nil {
+					return err
+				}
+				released += rest
+			}
+		}
+	}
+	return m.reconcile(ctx, r, c, a, released+rebate, collected+settled)
+}
+
+// Performing reports whether a contract whose oldest unpaid instalment is
+// unpaid (nil when nothing is overdue) is performing on date, and the first
+// non-performing day: the day after NonPerformingDays past its due date.
+// Zero NonPerformingDays never suspends.
+func (m *Murabaha) Performing(unpaid *money.Instalment, date time.Time) (bool, time.Time) {
+	if unpaid == nil || m.NonPerformingDays <= 0 {
+		return true, time.Time{}
+	}
+	from := unpaid.Due.AddDate(0, 0, m.NonPerformingDays+1)
+	return date.Before(from), from
+}
+
+// Rebate is the early settlement rebate (ibra') on date: the unearned
+// profit is the profit of every instalment falling due after date (the
+// instalment period the settlement falls in counts as earned), and the
+// rebate is round_half_even(unearned x share).
+func (m *Murabaha) Rebate(sched money.Schedule, date time.Time, share money.Rate) (unearned, rebate int64, err error) {
+	for _, in := range sched.Instalments {
+		if in.Due.After(date) {
+			unearned += in.Profit.Minor
+		}
+	}
+	rebate, err = money.Round(new(big.Rat).Mul(big.NewRat(unearned, 1), share.Rat()), money.HalfEven)
+	return unearned, rebate, err
+}
+
+func (t *MurabahaTerms) settleOn() (time.Time, bool) {
+	if t.SettleOn == "" {
+		return time.Time{}, false
+	}
+	d, err := ParseDate(t.SettleOn)
+	return d, err == nil
+}
+
+func (t *MurabahaTerms) rebateShare() (money.Rate, error) {
+	if t.SettlementRebate == "" {
+		return money.NewRate(0, 1)
+	}
+	return money.ParseRate(t.SettlementRebate)
+}
+
+func nonZero(legs ...*ledgerv1.Entry) []*ledgerv1.Entry {
+	var out []*ledgerv1.Entry
+	for _, l := range legs {
+		if l.GetAmountMinor() != 0 {
+			out = append(out, l)
+		}
+	}
+	return out
 }
 
 func (m *Murabaha) reconcile(ctx context.Context, r *Run, c Contract, a murabahaAccounts, released, collected int64) error {

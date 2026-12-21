@@ -13,8 +13,23 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/product/ledgerclient"
 )
 
+// rates is a book publishing 3.25% for January and February 2027.
+func rates(t *testing.T) *product.MemoryBook {
+	t.Helper()
+	b := &product.MemoryBook{}
+	for _, m := range []product.WakalaMonth{
+		{Month: "2027-01", ExpectedRate: "0.0325", PublishedOn: "2026-12-20"},
+		{Month: "2027-02", ExpectedRate: "0.0325", PublishedOn: "2027-01-20"},
+	} {
+		if err := b.SetWakalaMonth(m); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return b
+}
+
 func TestMonthAccrualsMatchHandWorkedExample(t *testing.T) {
-	w := product.WakalaSavingsV1()
+	w := product.WakalaSavingsV1(rates(t))
 	entries := []ledgerclient.Entry{{Side: ledgerv1.EntrySide_ENTRY_SIDE_CREDIT, Amount: 1_000_000, EffectiveDate: product.Date(2026, 12, 31)}}
 	days, err := w.MonthAccruals(entries, "AED", product.Date(2027, 1, 1), product.Date(2027, 1, 31))
 	if err != nil {
@@ -33,7 +48,7 @@ func TestMonthAccrualsMatchHandWorkedExample(t *testing.T) {
 }
 
 func TestMonthAccrualsBalanceChangesAndPartialMonth(t *testing.T) {
-	w := product.WakalaSavingsV1()
+	w := product.WakalaSavingsV1(rates(t))
 	credit, debit := ledgerv1.EntrySide_ENTRY_SIDE_CREDIT, ledgerv1.EntrySide_ENTRY_SIDE_DEBIT
 	entries := []ledgerclient.Entry{
 		{Side: credit, Amount: 500_000, EffectiveDate: product.Date(2027, 2, 1)}, // earns from the 2nd
@@ -78,7 +93,7 @@ func TestMurabahaValidate(t *testing.T) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
-	if err := product.WakalaSavingsV1().Validate(good); !errors.Is(err, product.ErrInvalidContract) {
+	if err := product.WakalaSavingsV1(&product.MemoryBook{}).Validate(good); !errors.Is(err, product.ErrInvalidContract) {
 		t.Errorf("Wakala accepted Murabaha terms: %v", err)
 	}
 }
