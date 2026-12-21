@@ -41,21 +41,21 @@ func (p Policy) Allows(method, service string) bool {
 // post profit_accrual. The product engine's service name is "product" in
 // the certificate (scripts/certs.sh), here and in txn_codes.
 //
-//	RPC                    payments customers product  aml statements eod  prove
-//	OpenAccount                -        x        x      -       -        -     x
-//	GetAccount                 x        x        x      x       x        -     x
-//	ListEntries                x        -        x      x       x        -     x
-//	Post                       x        -        x      -       -        -     x
-//	CreateHold                 x        -        -      -       -        -     x
-//	SettleHold                 x        -        -      -       -        -     x
-//	VoidHold                   x        -        -      -       -        -     x
-//	Reverse                    x        -        -      -       -        -     x
-//	RequestAccountChange       -        x        -      -       -        -     x
-//	ApproveAccountChange       -        x        -      -       -        -     x
-//	CancelAccountChange        -        x        -      -       -        -     x
-//	GetBusinessDay             -        -        x      -       x        x     x
-//	CloseBusinessDay           -        -        -      -       -        x     x
-//	ListAccounts               -        -        -      -       x        x     x
+//	RPC                    payments cards customers product  aml statements eod  prove
+//	OpenAccount                -        -      x        x      -       -        -     x
+//	GetAccount                 x        x      x        x      x       x        -     x
+//	ListEntries                x        -      -        x      x       x        -     x
+//	Post                       x        x      -        x      -       -        -     x
+//	CreateHold                 x        x      -        -      -       -        -     x
+//	SettleHold                 x        x      -        -      -       -        -     x
+//	VoidHold                   x        x      -        -      -       -        -     x
+//	Reverse                    x        x      -        -      -       -        -     x
+//	RequestAccountChange       -        -      x        -      -       -        -     x
+//	ApproveAccountChange       -        -      x        -      -       -        -     x
+//	CancelAccountChange        -        -      x        -      -       -        -     x
+//	GetBusinessDay             -        -      -        x      -       x        x     x
+//	CloseBusinessDay           -        -      -        -      -       -        x     x
+//	ListAccounts               -        -      -        -      -       x        x     x
 //	grpc.health.v1.Health/*    any client with a verified certificate
 //	gRPC reflection            the same (registered only with GRPC_REFLECTION=true)
 //
@@ -70,6 +70,7 @@ func (p Policy) Allows(method, service string) bool {
 func LedgerPolicy() Policy {
 	const (
 		payments   = "payments"
+		cards      = "cards"
 		customers  = "customers"
 		product    = "product"
 		aml        = "aml"
@@ -79,13 +80,13 @@ func LedgerPolicy() Policy {
 	)
 	return Policy{
 		ledgerv1.LedgerService_OpenAccount_FullMethodName:          {customers, product, prove},
-		ledgerv1.LedgerService_GetAccount_FullMethodName:           {payments, customers, product, aml, statements, prove},
+		ledgerv1.LedgerService_GetAccount_FullMethodName:           {payments, cards, customers, product, aml, statements, prove},
 		ledgerv1.LedgerService_ListEntries_FullMethodName:          {payments, product, aml, statements, prove},
-		ledgerv1.LedgerService_Post_FullMethodName:                 {payments, product, prove},
-		ledgerv1.LedgerService_CreateHold_FullMethodName:           {payments, prove},
-		ledgerv1.LedgerService_SettleHold_FullMethodName:           {payments, prove},
-		ledgerv1.LedgerService_VoidHold_FullMethodName:             {payments, prove},
-		ledgerv1.LedgerService_Reverse_FullMethodName:              {payments, prove},
+		ledgerv1.LedgerService_Post_FullMethodName:                 {payments, cards, product, prove},
+		ledgerv1.LedgerService_CreateHold_FullMethodName:           {payments, cards, prove},
+		ledgerv1.LedgerService_SettleHold_FullMethodName:           {payments, cards, prove},
+		ledgerv1.LedgerService_VoidHold_FullMethodName:             {payments, cards, prove},
+		ledgerv1.LedgerService_Reverse_FullMethodName:              {payments, cards, prove},
 		ledgerv1.LedgerService_RequestAccountChange_FullMethodName: {customers, prove},
 		ledgerv1.LedgerService_ApproveAccountChange_FullMethodName: {customers, prove},
 		ledgerv1.LedgerService_CancelAccountChange_FullMethodName:  {customers, prove},

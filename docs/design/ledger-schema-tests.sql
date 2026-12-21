@@ -531,6 +531,28 @@ SET session_replication_role = origin;
 -- (the audit row stays tampered: its chain cannot be repaired without the original)
 
 -- ---------------------------------------------------------------------------
+-- Codes for cards, products and payments suspense (migration 00004)
+-- ---------------------------------------------------------------------------
+SELECT harness.check('codes 00004 exist with the right services', $q$
+  SELECT harness.must((SELECT count(*) FROM ledger.txn_codes WHERE
+      (code = 'card_capture' AND allowed_services = '{cards}' AND allowed_kinds = '{posted}'
+         AND allowed_classes = '{customer,settlement,suspense}')
+   OR (code IN ('wakala_closure', 'murabaha_early_settlement') AND allowed_services = '{product}'
+         AND allowed_kinds = '{posted}' AND allowed_classes = '{customer}')
+   OR (code = 'payment_suspense' AND allowed_services = '{payments}' AND allowed_kinds = '{posted}'
+         AND allowed_classes = '{customer,settlement,suspense}')) = 4, 'four new codes') $q$);
+SELECT harness.check('cards may post the card codes, payments keeps them', $q$
+  SELECT harness.must((SELECT count(*) FROM ledger.txn_codes WHERE code IN ('card_auth','card_refund','chargeback')
+      AND allowed_services @> '{payments,cards}') = 3, 'card codes') $q$);
+SELECT harness.check('cards cannot use payment codes', $q$
+  SELECT harness.must(NOT EXISTS (SELECT 1 FROM ledger.txn_codes WHERE 'cards' = ANY (allowed_services)
+      AND code IN ('transfer','payment_out','payment_in','payment_return','payment_suspense')), 'cards on payment code') $q$);
+SELECT harness.as_identity('cards', 'user:ops1');
+SELECT harness.check('R9 cards posting a payment code is refused', $q$
+  SELECT harness.move('payment_in','posted','cust:A:AED','cust:B:AED',100) $q$, 'ML010', 'may not post code');
+SELECT harness.as_identity('payments', 'user:ops1');
+
+-- ---------------------------------------------------------------------------
 -- Report
 -- ---------------------------------------------------------------------------
 SELECT format('%s  %-52s %s', CASE WHEN pass THEN 'PASS' ELSE 'FAIL' END, name,
