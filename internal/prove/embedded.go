@@ -71,6 +71,16 @@ type Embedded struct {
 	Target        Target
 	PostgresImage string
 	closers       []func()
+
+	// What StartServices needs to add the customers and payments services
+	// to the same Postgres and CA.
+	ctr        *tcpostgres.PostgresContainer
+	pgPassword string
+	pgHostPort string
+	repoRoot   string
+	ledgerAddr string
+	certs      map[string]mtls.Files
+	log        *slog.Logger
 }
 
 // Close stops everything StartEmbedded started, in reverse order.
@@ -95,7 +105,7 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 	if o.Log == nil {
 		o.Log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
-	e := &Embedded{PostgresImage: ledgertest.Image}
+	e := &Embedded{PostgresImage: ledgertest.Image, repoRoot: o.RepoRoot, log: o.Log}
 	defer func() {
 		if err != nil {
 			e.Close()
@@ -122,6 +132,7 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 		return nil, fmt.Errorf("prove: start postgres (is Docker reachable?): %w", err)
 	}
 	e.closers = append(e.closers, func() { _ = testcontainers.TerminateContainer(ctr) })
+	e.ctr, e.pgPassword = ctr, pw
 
 	initDir := filepath.Join(o.RepoRoot, "deploy", "postgres", "init")
 	for _, f := range []string{"01-databases.sql", "02-ledger-roles.sql"} {
@@ -219,9 +230,17 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 	}
 	e.closers = append(e.closers, func() { _ = os.RemoveAll(certDir) })
 	var serverF, proveF, paymentsF, pgF mtls.Files
+	e.certs = map[string]mtls.Files{}
 	if err := withCertTB(certDir, func(tb testing.TB) {
 		ca := mtlstest.NewCA(tb, "mizan-prove-ca")
 		serverF, proveF, paymentsF, pgF = ca.Issue("ledger"), ca.Issue("prove"), ca.Issue("payments"), ca.Issue("postgres")
+		// For the phase 2 and 3 scenarios (StartServices): the services'
+		// own certificates and their callers'.
+		for _, n := range serviceCertNames {
+			e.certs[n] = ca.Issue(n)
+		}
+		e.certs["payments"] = paymentsF
+		e.certs["prove"] = proveF
 	}); err != nil {
 		return nil, err
 	}
@@ -291,6 +310,8 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 		return nil, err
 	}
 	ledgerAddr := ln.Addr().String()
+	e.ledgerAddr = ledgerAddr
+	e.pgHostPort = net.JoinHostPort(host, port.Port())
 	e.Target = Target{
 		Admin: adminConn, Money: moneyConn,
 		AdminService: "prove", MoneyService: "payments",

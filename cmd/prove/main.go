@@ -84,6 +84,7 @@ type options struct {
 	ledgerProcess   bool
 	ledgerBin       string
 	pgCutRate       float64
+	gate            bool
 }
 
 func main() {
@@ -113,6 +114,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	fs.BoolVar(&o.ledgerProcess, "ledger-process", true, "embedded: also run the ledger binary as a separate process on the same database, SIGKILL and restart it during the run (scenario 5) and cut COMMITs between it and Postgres")
 	fs.StringVar(&o.ledgerBin, "ledger-bin", "", "embedded: a prebuilt ledger binary for --ledger-process (default: build ./cmd/ledger into a temporary directory)")
 	fs.Float64Var(&o.pgCutRate, "pg-commit-cut-rate", 0.03, "embedded: chance that the Postgres proxy cuts a COMMIT of the ledger process after Postgres answered it")
+	fs.BoolVar(&o.gate, "gate", true, "embedded: after the ledger runs, start the customers and payments services and the rail in process and run the phase 2 and 3 gate scenarios")
 	fs.DurationVar(&o.holdExpiryEvery, "hold-expiry-every", 0, "the hold-expiry worker interval (embedded default 250ms; target default 5s)")
 	if err := fs.Parse(args); err != nil {
 		return o, err
@@ -180,6 +182,7 @@ func prove1(ctx context.Context, o options, stderr io.Writer) (*prove.Report, er
 	}
 
 	var tgt prove.Target
+	var emb *prove.Embedded
 	if o.target == "" {
 		rep.Mode = "embedded"
 		root := o.repo
@@ -201,7 +204,7 @@ func prove1(ctx context.Context, o options, stderr io.Writer) (*prove.Report, er
 			return nil, err
 		}
 		defer e.Close()
-		tgt = e.Target
+		tgt, emb = e.Target, e
 		rep.Images = map[string]string{"postgres": e.PostgresImage}
 	} else {
 		rep.Mode = "target"
@@ -240,6 +243,14 @@ func prove1(ctx context.Context, o options, stderr io.Writer) (*prove.Report, er
 			rep.Controls = append(rep.Controls, c)
 			rep.ControlResults = append(rep.ControlResults, prove.Control(c))
 		}
+	}
+	if o.gate && emb != nil {
+		progress("starting the customers and payments services and the rail for the phase 2 and 3 scenarios")
+		sv, err := emb.StartServices(ctx)
+		if err != nil {
+			return nil, err
+		}
+		rep.Gate = prove.RunGate(ctx, sv, progress)
 	}
 	rep.Duration = time.Since(start).Round(time.Millisecond).String()
 	rep.Finalise(o.fault != prove.FaultNone)

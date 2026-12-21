@@ -97,10 +97,12 @@ type Report struct {
 	// Main is the real run; its verdict is the harness's verdict.
 	Main *RunReport `json:"main"`
 	// Controls are runs against a deliberately broken harness.
-	Controls        []*RunReport    `json:"negative_control_runs,omitempty"`
-	ControlResults  []ControlResult `json:"negative_controls,omitempty"`
-	Verdict         string          `json:"verdict"`
-	VerdictExplains string          `json:"verdict_explains"`
+	Controls       []*RunReport    `json:"negative_control_runs,omitempty"`
+	ControlResults []ControlResult `json:"negative_controls,omitempty"`
+	// Gate is the phase 2 and 3 scenarios (customers, payments, rail).
+	Gate            *GateReport `json:"gate_scenarios,omitempty"`
+	Verdict         string      `json:"verdict"`
+	VerdictExplains string      `json:"verdict_explains"`
 }
 
 // Finalise sets the report's verdict: PASS when the main run passed (all
@@ -112,11 +114,14 @@ func (rep *Report) Finalise(mainIsControl bool) {
 	for _, c := range rep.ControlResults {
 		ok = ok && c.Caught
 	}
+	if rep.Gate != nil {
+		ok = ok && rep.Gate.Verdict == Pass
+	}
 	rep.Verdict = Fail
 	if ok {
 		rep.Verdict = Pass
 	}
-	rep.VerdictExplains = "PASS iff every invariant held in the main run, the ledger's own verify_ledger() found 0 problems, and every negative control made its invariants fail"
+	rep.VerdictExplains = "PASS iff every invariant held in the main run, the ledger's own verify_ledger() found 0 problems, and every negative control made its invariants fail, and (when run) no phase 2 or 3 gate scenario failed and each of their negative controls was caught; a NOT BUILT scenario is listed, never counted as a pass"
 }
 
 // Control evaluates a fault run as a negative control.
@@ -176,6 +181,9 @@ func (rep *Report) Summary(w io.Writer) {
 			}
 			p("  %-22s must fail %-6s failed %-12s %s", c.Fault, strings.Join(c.MustFail, ","), strings.Join(c.Failed, ","), mark)
 		}
+	}
+	if rep.Gate != nil {
+		SummariseGate(p, rep.Gate)
 	}
 	p("")
 	p("VERDICT: %s", rep.Verdict)
