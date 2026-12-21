@@ -209,3 +209,104 @@ func TestTriageBudget(t *testing.T) {
 		t.Fatalf("usage: %d %d %v", calls, tokens, err)
 	}
 }
+
+// TestTriageRoleGrants: the worker's own login (mizan_aml_triage) reads
+// alerts and inserts a draft, and is refused everything else by privilege
+// (42501), not by the MA011 trigger, which would answer differently.
+func TestTriageRoleGrants(t *testing.T) {
+	d := amltest.New(t)
+	ctx := context.Background()
+	app, err := store.New(d.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tst, err := store.New(d.Triage)
+	if err != nil {
+		t.Fatal(err)
+	}
+	upsert(t, app, newAlert("a", 1))
+	id := "structuring:c1:a"
+
+	pending, err := tst.PendingTriage(ctx, triageID, 10)
+	if err != nil || len(pending) != 1 || pending[0].ID != id {
+		t.Fatalf("triage login reads alerts: %v %v", pending, err)
+	}
+	if ok, err := tst.SaveTriageDraft(ctx, triageID, drafted(id, 1)); err != nil || !ok {
+		t.Fatalf("triage login inserts a draft: %v %v", ok, err)
+	}
+	if ok, err := tst.ReserveTriageCall(ctx, triageID, t0, 10, 1000); err != nil || !ok {
+		t.Fatalf("triage login keeps the budget: %v %v", ok, err)
+	}
+	if err := tst.AddTriageTokens(ctx, triageID, t0, 50); err != nil {
+		t.Fatalf("triage login adds tokens: %v", err)
+	}
+
+	// Refused by privilege. Each statement is allowed to the app login or
+	// would hit a trigger, so 42501 can only come from the grants.
+	for _, c := range []struct{ name, q string }{
+		{"update alerts", "UPDATE aml.alerts SET status = 'closed_no_action', close_reason = 'low_risk'"},
+		{"update alerts evidence", "UPDATE aml.alerts SET version = version + 1"},
+		{"insert alerts", `INSERT INTO aml.alerts (id, rule, customer_id, customer_ids, window_start, window_end, evidence_ids, reason, version)
+			VALUES ('structuring:c1:z', 'structuring', 'c1', '{c1}', now(), now(), '{p1:in}', 'x', 1)`},
+		{"delete alerts", "DELETE FROM aml.alerts"},
+		{"update drafts", "UPDATE aml.triage_drafts SET model = 'x'"},
+		{"delete drafts", "DELETE FROM aml.triage_drafts"},
+		{"update budget day", "UPDATE aml.triage_budget SET day = day + 1"},
+		{"delete budget", "DELETE FROM aml.triage_budget"},
+		{"insert movements", "INSERT INTO aml.movements (id) VALUES ('x')"},
+		{"update movements", "UPDATE aml.movements SET state = 'evaluated'"},
+		{"read alert history", "SELECT * FROM aml.alert_history"},
+		{"read audit log", "SELECT * FROM aml.audit_log"},
+		{"write audit log", "INSERT INTO aml.audit_log (service, actor, action, subject) VALUES ('a', 'b', 'c', 'd')"},
+		{"insert draft with a forged actor", `INSERT INTO aml.triage_drafts (alert_id, alert_version, outcome, risk_level,
+			recommended_action, confidence, rationale, model, prompt_version, latency_ms, attempts, prompt_tokens,
+			completion_tokens, actor) VALUES ('` + id + `', 1, 'drafted', 'low', 'needs_review', 0.5, '[]', 'f', 'v', 0, 1, 0, 0, 'x')`},
+	} {
+		if err := exec(d.Triage, triageID, c.q); pgCode(err) != "42501" {
+			t.Errorf("%s: got %v, want 42501", c.name, err)
+		}
+	}
+	// The trigger is still there for a login that has the app's privileges.
+	if err := exec(d.App, triageID, "UPDATE aml.alerts SET status = 'closed_no_action', close_reason = 'low_risk'"); pgCode(err) != "MA011" {
+		t.Errorf("app login as the triage actor: %v, want MA011", err)
+	}
+
+	// Every other table in the schema, the STR tables included once they
+	// exist, is closed to the triage role.
+	rows, err := d.Super.Query(ctx, `SELECT c.relname, p
+		FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace,
+		     unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) p
+		WHERE n.nspname = 'aml' AND c.relkind IN ('r', 'p', 'v', 'm', 'S')
+		  AND has_table_privilege('mizan_aml_triage', c.oid, p)
+		ORDER BY 1, 2`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	allowed := map[string]bool{"alerts:SELECT": true, "movements:SELECT": true, "triage_drafts:SELECT": true,
+		"triage_budget:SELECT": true}
+	for rows.Next() {
+		var rel, priv string
+		if err := rows.Scan(&rel, &priv); err != nil {
+			t.Fatal(err)
+		}
+		if !allowed[rel+":"+priv] {
+			t.Errorf("triage role holds %s on aml.%s", priv, rel)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	// Column privileges: INSERT on drafts and budget, UPDATE on the counters.
+	var n int
+	if err := d.Super.QueryRow(ctx, `SELECT count(*) FROM information_schema.column_privileges
+		WHERE grantee = 'mizan_aml_triage' AND table_schema = 'aml'
+		  AND privilege_type <> 'SELECT' AND table_name NOT IN ('triage_drafts', 'triage_budget')`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("write grants outside drafts and budget: %d %v", n, err)
+	}
+	if err := d.Super.QueryRow(ctx, `SELECT count(*) FROM information_schema.column_privileges
+		WHERE grantee = 'mizan_aml_triage' AND table_name = 'triage_drafts' AND privilege_type <> 'INSERT'
+		  AND privilege_type <> 'SELECT'`).Scan(&n); err != nil || n != 0 {
+		t.Errorf("drafts column grants beyond INSERT: %d %v", n, err)
+	}
+}

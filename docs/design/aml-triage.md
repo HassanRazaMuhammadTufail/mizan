@@ -234,6 +234,25 @@ version and `stale` when the alert has changed since. Console only, staff
 (`user:`) only, like every AML RPC; the policy test covers it. No draft:
 `NOT_FOUND` with reason `TRIAGE_DRAFT_NOT_FOUND`.
 
+## Database role
+
+The worker logs in as a member of `mizan_aml_triage`, not `mizan_aml_app`
+(group role in `deploy/postgres/init/06-aml-roles.sql`, with a local
+`mizan_aml_triage_login`; grants in `migrations/aml/00004_triage_role.sql`).
+
+| Object | Privilege |
+| --- | --- |
+| `aml.alerts`, `aml.movements` | SELECT |
+| `aml.triage_drafts` | SELECT, INSERT (the app's column list) |
+| `aml.triage_budget` | SELECT, INSERT (day, calls, tokens), UPDATE (calls, tokens) |
+| `aml.audit(text, text, jsonb)`, `aml.current_service()`, `aml.current_actor()` | EXECUTE |
+| schema `aml` | USAGE; database CONNECT |
+| everything else (alert_history, inbox, audit_log, STR tables) | none |
+
+It has no UPDATE or INSERT on alerts and no UPDATE or DELETE on drafts, so
+those fail on privilege (42501). The MA011 trigger on `aml.alerts` stays as
+defence in depth for a login that is also in `mizan_aml_app`.
+
 ## Running it
 
 ```
@@ -248,10 +267,6 @@ first run.
 
 ## Not done here
 
-- A dedicated database role for the worker (SELECT on alerts and movements,
-  INSERT on drafts and the budget only). It uses `mizan_aml_app` for now;
-  the MA011 trigger is what keeps it off alerts. Adding the role is a change
-  to `deploy/postgres/init/06-aml-roles.sql` and a grant migration.
 - Compose service, image and Kafka-free wiring for `cmd/amltriage`.
 - The evaluation suite and prompt-injection numbers (P5.5).
 - Console display of the draft (phase 6).

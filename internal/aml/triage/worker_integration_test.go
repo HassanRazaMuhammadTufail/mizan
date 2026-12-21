@@ -85,6 +85,12 @@ func TestWorkerOverDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The worker runs as the least-privilege triage login; seeding and the
+	// staff reads below use the app login.
+	tst, err := store.New(d.Triage)
+	if err != nil {
+		t.Fatal(err)
+	}
 	good := seedAlert(t, st, d, "cust-000101", 5)
 	bad := seedAlert(t, st, d, "cust-000102", 12)
 	before := snap(t, d)
@@ -97,7 +103,7 @@ func TestWorkerOverDatabase(t *testing.T) {
 		}
 		return triage.DefaultFakeAnswer(r)
 	}}
-	w, err := triage.New(triage.Options{Store: st, Model: f, Identity: triageID, DailyCalls: 10, DailyTokens: 1 << 30,
+	w, err := triage.New(triage.Options{Store: tst, Model: f, Identity: triageID, DailyCalls: 10, DailyTokens: 1 << 30,
 		Now: func() time.Time { return t0 }, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))})
 	if err != nil {
 		t.Fatal(err)
@@ -130,7 +136,7 @@ func TestWorkerOverDatabase(t *testing.T) {
 	if err != nil || db2.Outcome != store.TriageRefused || db2.RefusalCode != triage.RefuseUnknownEvidence || db2.Rationale != nil {
 		t.Fatalf("refused draft: %+v %v", db2, err)
 	}
-	calls, tokens, err := st.TriageUsage(ctx, triageID, t0)
+	calls, tokens, err := tst.TriageUsage(ctx, triageID, t0)
 	if err != nil || calls != 2 || tokens == 0 {
 		t.Fatalf("budget: %d calls %d tokens %v", calls, tokens, err)
 	}

@@ -39,6 +39,8 @@ type DB struct {
 	// App, Reader and Auditor log in as members of mizan_aml_app,
 	// _reader and _auditor only.
 	App, Reader, Auditor *pgxpool.Pool
+	// Triage logs in as a member of mizan_aml_triage only (cmd/amltriage).
+	Triage *pgxpool.Pool
 	// Migrations applies migrations/aml as mizan_aml_owner.
 	Migrations *goose.Provider
 }
@@ -101,6 +103,7 @@ func New(t testing.TB) DB {
 		fmt.Sprintf("ALTER ROLE mizan_aml_migrate PASSWORD '%s'", password),
 		fmt.Sprintf("CREATE ROLE aml_svc LOGIN PASSWORD '%s' IN ROLE mizan_aml_app", password),
 		fmt.Sprintf("CREATE ROLE aml_report LOGIN PASSWORD '%s' IN ROLE mizan_aml_reader", password),
+		fmt.Sprintf("CREATE ROLE aml_triage LOGIN PASSWORD '%s' IN ROLE mizan_aml_triage", password),
 		fmt.Sprintf("CREATE ROLE aml_audit LOGIN PASSWORD '%s' IN ROLE mizan_aml_auditor", password),
 	} {
 		if _, err := out.Super.Exec(ctx, q); err != nil {
@@ -124,6 +127,7 @@ func New(t testing.TB) DB {
 	out.App = open("aml_svc", password)
 	out.Reader = open("aml_report", password)
 	out.Auditor = open("aml_audit", password)
+	out.Triage = open("aml_triage", password)
 	return out
 }
 

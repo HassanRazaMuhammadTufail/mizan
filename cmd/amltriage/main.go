@@ -8,7 +8,9 @@
 // Configuration (environment):
 //
 //	MIZAN_SERVICE            this service's name, normally "aml-triage" (required)
-//	DATABASE_URL(_FILE)      Postgres DSN of a mizan_aml_app login, sslmode=verify-full (secret)
+//	DATABASE_URL(_FILE)      Postgres DSN of a login in mizan_aml_triage (not mizan_aml_app: the
+//	                         role reads alerts, inserts drafts and keeps the budget, nothing
+//	                         else; migrations/aml/00004), sslmode=verify-full (secret)
 //	HTTP_ADDR                health endpoints, default :8080
 //	TRIAGE_MODEL             "deepseek" (default) or "fake" (deterministic, no network)
 //	DEEPSEEK_API_KEY_FILE    file holding the DeepSeek API key (secret). DEEPSEEK_API_KEY
