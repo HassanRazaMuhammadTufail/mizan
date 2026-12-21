@@ -220,7 +220,8 @@ other caller's keys are scoped to its own service name. Payments never reads
 the actor as a customer id: it asks customers which customer the subject is
 bound to (`ResolveCustomerActor`, see "Customer actors" below). A customer
 actor may then only name that customer (`CUSTOMER_MISMATCH`) and only sees
-payments they made or received (`PAYMENT_NOT_FOUND` otherwise). Payments calls
+payments they made or received (`PAYMENT_NOT_FOUND` otherwise); a payment
+they only received is shown without the sender's side (decision 65). Payments calls
 the ledger (`Post`, `GetAccount`) and customers (`ResolveCustomerActor`,
 `GetKycStatus`, `GetCustomerLimits`) as `payments` over mTLS, with the
 request's actor (recovery: `system:payments-recovery`).
@@ -1344,3 +1345,15 @@ and auditor SELECT (no personal data in it).
     and is local-only. The compose stack is not changed here: without it,
     step-up refusals there cannot be passed, and the smoke's 100 and 250 AED
     payments are allowed.
+65. **A recipient does not see the sender's side** (issue #169, item 5,
+    option A). GetPayment and ListPayments, for a customer actor who did not
+    make the payment (an internal transfer into one of their accounts), blank
+    `customer_id`, `debtor_account_id`, `payee_id`, `ledger_hold_id`,
+    `ledger_void_id` and `reject_reason`. The customer id is the sender's CUST
+    reference to external banks (#162), and the reject reason can say the
+    sender lacked funds. The recipient keeps id, kind, state, amount,
+    currency, dates, their own `creditor_account_id`, the reference and the
+    ledger transaction id. Staff and system callers, and the sender, see the
+    whole payment as before. Inbound payments name the receiving customer, so
+    they are unaffected; returns name the original sender, who receives them.
+    Tested in `TestInternalTransfers` ("the recipient sees no sender ids").
