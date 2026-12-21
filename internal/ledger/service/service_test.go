@@ -485,6 +485,22 @@ func TestAccountChangeState(t *testing.T) {
 	}
 }
 
+func TestCloseBusinessDayAheadOfTheCalendar(t *testing.T) {
+	// A ledger whose days are not tied to the wall clock (no cut-off) lets
+	// CloseBusinessDay close a date after today in Dubai: validation passes
+	// and the call goes on to ask for an identity, which this context lacks.
+	s := New(nil, MetadataIdentity{}, nil)
+	s.now = func() time.Time { return time.Date(2026, 3, 10, 21, 30, 0, 0, time.UTC) } // 11 March 01:30 in Dubai
+	s.AllowCloseAhead()
+	_, err := s.CloseBusinessDay(context.Background(), &ledgerv1.CloseBusinessDayRequest{BusinessDate: &date.Date{Year: 2026, Month: 4, Day: 2}})
+	if status.Code(err) != codes.Unauthenticated {
+		t.Errorf("after today, closing ahead allowed: %v", err)
+	}
+	if _, err := s.CloseBusinessDay(context.Background(), &ledgerv1.CloseBusinessDayRequest{}); field(t, err) != "business_date" {
+		t.Errorf("no date, closing ahead allowed: %v", err)
+	}
+}
+
 func TestCloseBusinessDayRefusesWithoutTheStore(t *testing.T) {
 	// Validation happens before identity and the store: a nil store is never
 	// reached.
