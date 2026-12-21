@@ -99,7 +99,7 @@ type Report struct {
 	// Controls are runs against a deliberately broken harness.
 	Controls       []*RunReport    `json:"negative_control_runs,omitempty"`
 	ControlResults []ControlResult `json:"negative_controls,omitempty"`
-	// Gate is the gate scenarios of phases 2, 3, 4, 7 and 8.
+	// Gate is the gate scenarios of phases 2 to 8.
 	Gate            *GateReport `json:"gate_scenarios,omitempty"`
 	Verdict         string      `json:"verdict"`
 	VerdictExplains string      `json:"verdict_explains"`
@@ -121,7 +121,7 @@ func (rep *Report) Finalise(mainIsControl bool) {
 	if ok {
 		rep.Verdict = Pass
 	}
-	rep.VerdictExplains = "PASS iff every invariant held in the main run, the ledger's own verify_ledger() found 0 problems, and every negative control made its invariants fail, and (when run) no gate scenario (phases 2, 3, 4, 7, 8) failed and each of their negative controls was caught; a NOT BUILT scenario is listed, never counted as a pass"
+	rep.VerdictExplains = "PASS iff every invariant held in the main run, the ledger's own verify_ledger() found 0 problems, and every negative control made its invariants fail, and (when run) no gate scenario (phases 2 to 8) failed and each of their negative controls was caught; a NOT BUILT scenario is listed, never counted as a pass"
 }
 
 // Control evaluates a fault run as a negative control.

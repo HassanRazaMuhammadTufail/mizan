@@ -115,7 +115,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	fs.BoolVar(&o.ledgerProcess, "ledger-process", true, "embedded: also run the ledger binary as a separate process on the same database, SIGKILL and restart it during the run (scenario 5) and cut COMMITs between it and Postgres")
 	fs.StringVar(&o.ledgerBin, "ledger-bin", "", "embedded: a prebuilt ledger binary for --ledger-process (default: build ./cmd/ledger into a temporary directory)")
 	fs.Float64Var(&o.pgCutRate, "pg-commit-cut-rate", 0.03, "embedded: chance that the Postgres proxy cuts a COMMIT of the ledger process after Postgres answered it")
-	fs.BoolVar(&o.gate, "gate", true, "embedded: after the ledger runs, start the customers and payments services and the rail in process and run the phase 2 and 3 gate scenarios")
+	fs.BoolVar(&o.gate, "gate", true, "embedded: after the ledger runs, start the customers and payments services and the rail in process and run the gate scenarios of phases 2 to 8")
 	fs.DurationVar(&o.idleInTx, "idle-in-tx-timeout", 0, "embedded: set idle_in_transaction_session_timeout on the ledger's database login so Postgres ends abandoned transactions (0: off, the default; see #106)")
 	fs.DurationVar(&o.holdExpiryEvery, "hold-expiry-every", 0, "the hold-expiry worker interval (embedded default 250ms; target default 5s)")
 	if err := fs.Parse(args); err != nil {
@@ -247,7 +247,7 @@ func prove1(ctx context.Context, o options, stderr io.Writer) (*prove.Report, er
 		}
 	}
 	if o.gate && emb != nil {
-		progress("starting the customers and payments services and the rail for the phase 2 and 3 scenarios")
+		progress("starting the customers and payments services and the rail for the gate scenarios")
 		sv, err := emb.StartServices(ctx)
 		if err != nil {
 			return nil, err
