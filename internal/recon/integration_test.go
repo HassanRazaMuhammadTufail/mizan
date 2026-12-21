@@ -480,6 +480,18 @@ func (e *env) insertPayment(p pay) string {
 	case "return":
 		cust, creditor, rrc = e.custID, e.customer, "AC01"
 	}
+	// An inbound payment names the Mizan IBAN its pacs.008 was sent to
+	// (payments migration 00004: creditor_iban is set exactly for inbound).
+	// One that moved money was screened first (payments_inbound_moved_was_screened).
+	var crIBAN, scr, scrList *string
+	if p.kind == "inbound" {
+		v := mizanTestIBAN
+		crIBAN = &v
+		if p.state == "settled" || p.state == "held" || p.state == "returned" {
+			c, l := "clear", "test-list-1"
+			scr, scrList = &c, &l
+		}
+	}
 	err := pgx.BeginFunc(e.ctx, e.d.paySuper, func(tx pgx.Tx) error {
 		if _, err := tx.Exec(e.ctx, `SET LOCAL session_replication_role = replica`); err != nil {
 			return err
@@ -488,11 +500,11 @@ func (e *env) insertPayment(p pay) string {
 			INSERT INTO payments.payments (id, kind, state, amount_minor, currency, customer_id, debtor_account_id,
 			  creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, uetr,
 			  end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, rail_status,
-			  reason, created_service, created_actor)
-			VALUES ($1, $2, $3, $4, 'AED', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
+			  reason, creditor_iban, screening_status, screening_list_version, created_service, created_actor)
+			VALUES ($1, $2, $3, $4, 'AED', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22,
 			  'payments', 'system:test')`,
 			p.id, p.kind, p.state, p.amount, cust, debtor, creditor, payee, cpIBAN, cpName, cpBIC,
-			nul(p.uetr), nul(p.e2e), nul(p.original), rrc, nul(p.holdID), nul(p.txnID), railStatus, nul(p.reason))
+			nul(p.uetr), nul(p.e2e), nul(p.original), rrc, nul(p.holdID), nul(p.txnID), railStatus, nul(p.reason), crIBAN, scr, scrList)
 		return err
 	})
 	if err != nil {
@@ -500,6 +512,15 @@ func (e *env) insertPayment(p pay) string {
 	}
 	return p.id
 }
+
+// mizanTestIBAN is a valid Mizan IBAN for inbound rows (AE, bank 101).
+var mizanTestIBAN = func() string {
+	ib, err := iban.New("AE", iban.MizanBankCode, "0000000000000001")
+	if err != nil {
+		panic(err)
+	}
+	return ib.Electronic()
+}()
 
 // ---- the test -----------------------------------------------------------
 
