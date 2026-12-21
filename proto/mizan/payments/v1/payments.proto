@@ -30,7 +30,8 @@ option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payment
 //
 //   - inbound pacs.008 and pacs.004 (P3.6) come from the rail, not from
 //     clients; they appear here only as payments of kind INBOUND and RETURN
-//   - P3.8 fraud rules refuse with their own ErrorReason values
+//   - P3.8 fraud rules refuse with their own ErrorReason values (FRAUD_*)
+//     before anything is held or posted
 //
 // Every money-moving RPC is idempotent per (calling service, API client,
 // idempotency_key): the same request with the same key returns the first
@@ -221,7 +222,34 @@ enum ErrorReason {
   // FAILED_PRECONDITION. This deployment has no sanctions list loaded, so
   // it cannot add payees. Nothing was recorded.
   ERROR_REASON_SCREENING_NOT_CONFIGURED = 27;
-  // Values from 28 are for later RPCs: fraud rules.
+  // FAILED_PRECONDITION. The fraud rules (P3.8) ask the customer to confirm
+  // this payment with an extra authentication. Nothing moved; the payment is
+  // REJECTED. Metadata `payment_id` names it and `challenge_id` is the
+  // challenge to answer (absent if this deployment cannot verify a
+  // step-up). Send the same payment again with a new idempotency key and
+  // `step_up` set to the payment id, the challenge id and the customer's
+  // answer.
+  ERROR_REASON_FRAUD_STEP_UP_REQUIRED = 28;
+  // FAILED_PRECONDITION. The fraud rules hold this payment for review by a
+  // fraud analyst. Nothing moved; the payment is REJECTED. The customer can
+  // pay again once the bank has cleared them. Metadata `payment_id`.
+  ERROR_REASON_FRAUD_REVIEW = 29;
+  // FAILED_PRECONDITION. The fraud rules refuse this payment, for example
+  // past the cap on what may be paid to new payees in a day. Nothing moved;
+  // the payment is REJECTED. Metadata `payment_id` only: which rule refused
+  // it is not told.
+  ERROR_REASON_FRAUD_BLOCKED = 30;
+  // FAILED_PRECONDITION. The step-up confirmation does not answer a step-up
+  // refusal of this same payment (customer, amount, accounts, payee), is
+  // wrong or expired, or was already used. Nothing moved; the payment is
+  // REJECTED. Metadata `payment_id`.
+  ERROR_REASON_FRAUD_STEP_UP_INVALID = 31;
+  // INTERNAL. The fraud rules could not judge this payment, and a payment is
+  // never allowed without them. Nothing moved; the payment is REJECTED.
+  // Metadata `payment_id`. (When their inputs only did not answer, the
+  // error is DEPENDENCY_UNAVAILABLE instead, and the same request can be
+  // retried.)
+  ERROR_REASON_FRAUD_CHECK_FAILED = 32;
 }
 
 // PayeeScreening is where a payee stands with sanctions screening.
@@ -349,6 +377,9 @@ message CreateInternalTransferRequest {
   // Optional reference for the payee, at most 140 characters, no control
   // characters. Kept in payments only; never sent to the ledger.
   string reference = 8;
+  // Set only to answer an earlier FRAUD_STEP_UP_REQUIRED refusal of this
+  // same payment.
+  StepUpConfirmation step_up = 9;
 }
 
 message CreateInternalTransferResponse {
@@ -378,6 +409,23 @@ message CreateOutboundPaymentRequest {
   // characters. Sent to the payee's bank in the pacs.008; never to the
   // ledger.
   string reference = 7;
+  // Set only to answer an earlier FRAUD_STEP_UP_REQUIRED refusal of this
+  // same payment.
+  StepUpConfirmation step_up = 8;
+}
+
+// StepUpConfirmation answers a FRAUD_STEP_UP_REQUIRED refusal. It is valid
+// only for a request with the same customer, debtor account, creditor or
+// payee, amount and currency as the refused one, from the same API client,
+// within a few minutes of it, and only once.
+message StepUpConfirmation {
+  // The refused payment (the refusal's metadata `payment_id`).
+  string payment_id = 1;
+  // The refusal's metadata `challenge_id`.
+  string challenge_id = 2;
+  // The customer's answer to the challenge (a one-time code). Never stored
+  // or logged.
+  string response = 3;
 }
 
 message CreateOutboundPaymentResponse {

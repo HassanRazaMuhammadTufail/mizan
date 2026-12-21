@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/fraud"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/service"
 )
 
@@ -114,6 +115,33 @@ func TestConfigRailOptional(t *testing.T) {
 	_, err = loadPaymentsConfig(env(with(map[string]string{"RAIL_URL": "https://rail:8443", "RAIL_BIC": "MIZNAEA0XXX",
 		"RAIL_SETTLEMENT_ACCOUNT_ID": "nope", "RAIL_SUBMIT_TIMEOUT": "20s"})), noFiles)
 	for _, name := range []string{"RAIL_SETTLEMENT_ACCOUNT_ID", "RAIL_SUBMIT_TIMEOUT"} {
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("err = %v, want it to name %s", err, name)
+		}
+	}
+}
+
+func TestConfigFraud(t *testing.T) {
+	c, err := loadPaymentsConfig(env(base), noFiles)
+	if err != nil || c.Fraud.StepUpTTL != 10*time.Minute || c.Fraud.MockStepUpCode != "" ||
+		c.Fraud.Rules.NewPayeeCap.Cap != 1_000_000 || c.Fraud.Rules.Version() != fraud.DefaultConfig().Version() {
+		t.Fatalf("defaults %+v %v", c.Fraud, err)
+	}
+	eng, su, err := fraudDeps(c.Fraud, nil)
+	if err != nil || eng == nil || su != nil {
+		t.Fatalf("the mocked step-up is wired without FRAUD_MOCK_STEP_UP: %v %v %v", eng, su, err)
+	}
+	c, err = loadPaymentsConfig(env(with(map[string]string{"FRAUD_NEW_PAYEE_CAP": "500000", "FRAUD_STEP_UP_TTL": "5m",
+		"FRAUD_MOCK_STEP_UP": "true", "FRAUD_MOCK_STEP_UP_CODE": "123456"})), noFiles)
+	if err != nil || c.Fraud.Rules.NewPayeeCap.Cap != 500_000 || c.Fraud.StepUpTTL != 5*time.Minute || c.Fraud.MockStepUpCode != "123456" {
+		t.Fatalf("%+v %v", c.Fraud, err)
+	}
+	if _, su, err = fraudDeps(c.Fraud, nil); err != nil || su == nil {
+		t.Fatalf("mocked step-up not wired: %v", err)
+	}
+	_, err = loadPaymentsConfig(env(with(map[string]string{"FRAUD_NEW_PAYEE_CAP": "0", "FRAUD_STEP_UP_TTL": "1ms",
+		"FRAUD_MOCK_STEP_UP": "true"})), noFiles)
+	for _, name := range []string{"FRAUD_NEW_PAYEE_CAP", "FRAUD_STEP_UP_TTL", "FRAUD_MOCK_STEP_UP_CODE"} {
 		if err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("err = %v, want it to name %s", err, name)
 		}

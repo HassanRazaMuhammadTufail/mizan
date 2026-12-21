@@ -106,8 +106,9 @@ none of them appears. The package does not log.
 windows, `review_count > step_up_count >= 2`, `0 < percent <= 100`,
 `quiet > window` for dormancy, escalation 0 (off) or at least 2, and
 `max_history` large enough for the velocity and near-limit counts. Each rule
-has `Enabled`. Wiring the thresholds to environment variables belongs to
-`cmd/payments` and is left to the wiring PR.
+has `Enabled`. `cmd/payments` builds `DefaultConfig()` with
+`FRAUD_NEW_PAYEE_CAP` and refuses to start on an invalid config (see
+payments.md, "Fraud rules (P3.8)").
 
 ## Step-up (mocked)
 
@@ -188,10 +189,29 @@ The floors asserted by the test (intervene recall >= 0.35, hold recall >= 0.2,
 hold precision >= 0.05, false-positive rates <= 2% and <= 0.5%) sit below
 today's numbers; they catch a rule that stops working, they are not targets.
 
-## Wiring into payments (not made here)
+## Wiring into payments (made in #32)
 
-Payments is being changed in another PR, so this PR touches no service. The
-wiring, for that PR or the next:
+Built as planned below; payments.md, "Fraud rules (P3.8)", is the
+reference for what was built. Where it differs from this plan:
+
+- **Step-up binding.** The challenge is bound to the refused payment, the
+  API client and idempotency key it was sent with, its amount, currency,
+  debtor and creditor or payee; the answer is accepted within 10 minutes,
+  from the same API client, and once (a unique column on the decision). An
+  answer that does not fit is its own refusal, `FRAUD_STEP_UP_INVALID`.
+- **Errors.** As planned, a history failure answers `UNAVAILABLE` and leaves
+  the payment for a retry; `ErrInvalidContext` and `ErrHistoryTooLarge`,
+  which a retry cannot cure, reject the payment `fraud_check_failed`
+  (`INTERNAL FRAUD_CHECK_FAILED`).
+- **Decided once.** The first recorded decision is the payment's decision;
+  a retry or recovery reads it back instead of deciding again, and the
+  database approves no payment without an `allow` (migration 00005).
+- **Context.** `CustomerSince` is the debtor ledger account's opening time;
+  `KYCTier` is not set (no rule reads it); received internal transfers are
+  not counted as activity (the row names no creditor customer).
+- **Audit** is a `payments.fraud_decisions` row (not `payment_events`).
+
+The plan as written before the wiring:
 
 1. **Where.** In the decision step of both `CreateInternalTransfer` and the
    outbound saga, after KYC, status, account, payee-screening, cooling-off and

@@ -89,7 +89,17 @@ func mustUETR(t *testing.T) string {
 }
 
 func id(u uuid.UUID) pgtype.UUID { return pgtype.UUID{Bytes: u, Valid: true} }
-func txt(s string) pgtype.Text   { return pgtype.Text{String: s, Valid: true} }
+
+// allow records an 'allow' fraud decision for a created payment, which its
+// approval needs (migration 00005).
+func allow(t *testing.T, st *store.Store, paymentID uuid.UUID) {
+	t.Helper()
+	if _, err := st.RecordFraudDecision(context.Background(), svc, store.NewFraudDecision{PaymentID: paymentID,
+		Outcome: store.FraudAllow, Reasons: []byte("[]"), ConfigVersion: "abcdef012345"}); err != nil {
+		t.Fatal(err)
+	}
+}
+func txt(s string) pgtype.Text { return pgtype.Text{String: s, Valid: true} }
 func rail(s sqlcgen.PaymentsRailStatus) sqlcgen.NullPaymentsRailStatus {
 	return sqlcgen.NullPaymentsRailStatus{PaymentsRailStatus: s, Valid: true}
 }
@@ -199,7 +209,9 @@ func TestPaymentsSchema(t *testing.T) {
 		if err != nil || b.Outcome != store.Claimed {
 			t.Fatalf("begin %v %v", b.Outcome, err)
 		}
-		// An outbound payment is held only once approved (migration 00003).
+		// An outbound payment is held only once approved (migration 00003),
+		// and approved only once the fraud rules allowed it (00005).
+		allow(t, st, b.Payment.ID)
 		if _, err := st.Approve(ctx, svc, b.Payment.ID, store.Limits{Single: 1 << 40, Daily: 1 << 40, Monthly: 1 << 40}); err != nil {
 			t.Fatal(err)
 		}
@@ -520,6 +532,7 @@ func TestPaymentsSchema(t *testing.T) {
 		_, err = st.TransitionPayment(ctx, svc, store.Transition{ID: winner, FromState: store.StateCreated,
 			ToState: store.StateSettled, LedgerTxnID: id(uuid.New())}, nil)
 		wantErr(t, err, store.ErrApprovalNotAllowed)
+		allow(t, st, winner)
 		if _, err := st.Approve(ctx, svc, winner, store.Limits{Single: 1 << 40, Daily: 1 << 40, Monthly: 1 << 40}); err != nil {
 			t.Fatal(err)
 		}

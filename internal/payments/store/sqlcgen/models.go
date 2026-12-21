@@ -248,6 +248,20 @@ type PaymentsAuditLog struct {
 	Hash     []byte
 }
 
+type PaymentsFraudDecision struct {
+	PaymentID       uuid.UUID
+	CustomerID      uuid.UUID
+	Outcome         string
+	ReasonCodes     []string
+	Reasons         []byte
+	Escalated       bool
+	ConfigVersion   string
+	StepUpPaymentID pgtype.UUID
+	Service         string
+	Actor           string
+	DecidedAt       pgtype.Timestamptz
+}
+
 type PaymentsIdempotencyKey struct {
 	Service      string
 	ClientID     string

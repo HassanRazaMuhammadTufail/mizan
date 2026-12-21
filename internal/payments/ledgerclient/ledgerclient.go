@@ -11,12 +11,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/types/known/timestamppb"
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 )
@@ -121,6 +123,11 @@ type Account struct {
 	Currency   string
 	CustomerID string
 	Status     ledgerv1.AccountStatus
+	// AvailableMinor is what can be spent now (posted less holds, plus any
+	// overdraft allowance), and CreatedAt when the account was opened: the
+	// fraud rules read them for the debtor.
+	AvailableMinor int64
+	CreatedAt      time.Time
 }
 
 // GetAccount returns an account's class, currency, owner and status.
@@ -134,7 +141,7 @@ func (c *Client) GetAccount(ctx context.Context, actor string, accountID uuid.UU
 		return Account{}, ErrBadResponse
 	}
 	return Account{ID: id, Class: a.GetAccountClass(), Currency: a.GetCurrency(), CustomerID: a.GetCustomerId(),
-		Status: a.GetStatus()}, nil
+		Status: a.GetStatus(), AvailableMinor: a.GetAvailableBalanceMinor(), CreatedAt: timeOf(a.GetCreatedAt())}, nil
 }
 
 // HoldKey is the ledger idempotency key of an outbound payment's hold,
@@ -327,4 +334,12 @@ func (c *Client) PostPayment(ctx context.Context, actor string, p Posting) (uuid
 		return uuid.Nil, ErrBadResponse
 	}
 	return id, nil
+}
+
+// timeOf is a timestamp's time, zero if it is unset.
+func timeOf(t *timestamppb.Timestamp) time.Time {
+	if t == nil {
+		return time.Time{}
+	}
+	return t.AsTime()
 }
