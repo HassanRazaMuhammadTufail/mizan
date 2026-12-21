@@ -188,7 +188,11 @@ func run(ctx context.Context) error {
 	// payment.settled to Kafka and AML consumes them; nothing here publishes
 	// on its behalf.
 	pays := append(transfers, outbound)
-	if err := amlAlert(ctx, staffAPIAlerts, "as staffapi, user:smoke-analyst", pays, beta); err != nil {
+	alert, err := amlAlert(ctx, staffAPIAlerts, "as staffapi, user:smoke-analyst", pays, beta)
+	if err != nil {
+		return err
+	}
+	if err := triageDraft(ctx, alert); err != nil {
 		return err
 	}
 

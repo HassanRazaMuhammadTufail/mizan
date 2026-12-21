@@ -60,7 +60,7 @@ export LEDGER_DAY_CLOSE_EVERY
 
 .PHONY: ready help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up up-core down \
-        kafka-up kafka-init kafka-ui kafka-check edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
+        kafka-up kafka-init kafka-ui kafka-check triage-live triage-fake edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
         eod-login aml-login cards-login recon-login ledger-dsn service-dsns service-env payments-env ledger-ready services-ready cards-up \
         jobs-build statements product-run eod-run recon-run smoke demo demo-full
 
@@ -120,7 +120,8 @@ secrets: ## Create local secrets for compose (git-ignored)
 	  customers_migrate_password customers_app_password payments_migrate_password payments_app_password payments_counterparty_ref_key \
 	  eod_migrate_password eod_app_password eod_ledger_reader_password aml_migrate_password aml_app_password \
 	  cards_migrate_password cards_app_password recon_migrate_password recon_app_password \
-	  ledger_publisher_password customers_publisher_password payments_publisher_password cards_publisher_password $(EDGE_SECRETS); do \
+	  ledger_publisher_password customers_publisher_password payments_publisher_password cards_publisher_password \
+	  aml_triage_password $(EDGE_SECRETS); do \
 	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
 	done
 	@for k in customer_idp_rsa keycloak_realm_rsa; do \
@@ -156,6 +157,7 @@ service-dsns:
 	$(call dsn,eod_database_url,mizan_eod_app_login,eod_app_password,eod)
 	$(call dsn,eod_ledger_database_url,mizan_eod_ledger_reader,eod_ledger_reader_password,ledger)
 	$(call dsn,aml_database_url,mizan_aml_app_login,aml_app_password,aml)
+	$(call dsn,aml_triage_database_url,mizan_aml_triage_login,aml_triage_password,aml)
 	$(call dsn,cards_database_url,mizan_cards_app_login,cards_app_password,cards)
 	$(call dsn,recon_database_url,mizan_recon_app_login,recon_app_password,recon)
 	$(call dsn,ledger_outbox_database_url,mizan_ledger_publisher_login,ledger_publisher_password,ledger)
@@ -200,6 +202,8 @@ up: secrets certs ## Start the whole platform: core, cards, Kafka + AML, edge; b
 	@$(MAKE) --no-print-directory kafka-up
 	docker compose --profile events up -d --build aml
 	@$(MAKE) --no-print-directory ready NAME=aml PORT=$${AML_HTTP_PORT:-8186}
+	docker compose --profile ai up -d --build aml-triage
+	@$(MAKE) --no-print-directory ready NAME=aml-triage PORT=$${AML_TRIAGE_HTTP_PORT:-8189}
 	@$(MAKE) --no-print-directory edge-up
 	@$(MAKE) --no-print-directory jobs-build
 
@@ -289,6 +293,14 @@ kafka-up: certs ## Start Kafka (KRaft, TLS, ACLs), then create the topics and AC
 kafka-init: ## Create the topics and the per-service ACLs (idempotent)
 	docker compose --profile events exec -T kafka /bin/sh -s < deploy/kafka/init.sh
 
+triage-live: ## The AML triage worker on DeepSeek (needs .secrets/deepseek_api_key, which you create; capped by TRIAGE_DAILY_CALLS, default 50)
+	@test -s .secrets/deepseek_api_key || { echo "triage-live: create .secrets/deepseek_api_key (one line, mode 600) first"; exit 1; }
+	docker compose -f compose.yaml -f deploy/ai/compose.deepseek.yaml --profile ai up -d aml-triage
+	@$(MAKE) --no-print-directory ready NAME=aml-triage PORT=$${AML_TRIAGE_HTTP_PORT:-8189}
+
+triage-fake: ## Back to the fake model (no network, no key)
+	docker compose --profile ai up -d --force-recreate aml-triage
+
 kafka-ui: certs ## Kafka UI on http://127.0.0.1:8090 (read-only, after make up): topics, messages decoded, consumer groups
 	@umask 077; cat .certs/kafkaui.key .certs/kafkaui.crt > .certs/kafkaui.pem
 	@$(MAKE) --no-print-directory kafka-init >/dev/null
@@ -357,7 +369,7 @@ ready:
 	  echo "$(NAME): ready"
 
 down: ## Stop the local stack, keep data (make down V=1 also deletes the volumes)
-	docker compose --profile core --profile cards --profile jobs --profile events --profile edge down $(if $(V),-v)
+	docker compose --profile core --profile cards --profile jobs --profile events --profile ai --profile kafka-ui --profile edge down $(if $(V),-v)
 
 # The logins' passwords (migrate, and the ledger runtime's app login) live in
 # .secrets/, not in the bootstrap SQL, so they are set (or rotated) here
@@ -416,6 +428,9 @@ define login_pair
 endef
 aml-login: secrets
 	$(call login_pair,aml)
+	@(printf '\\set pw '; cat .secrets/aml_triage_password; \
+	  echo "ALTER ROLE mizan_aml_triage_login PASSWORD :'pw';") \
+	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 cards-login: secrets
 	$(call login_pair,cards)
 	@(printf '\\set pw '; cat .secrets/cards_publisher_password; \

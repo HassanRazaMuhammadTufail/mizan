@@ -1,0 +1,16 @@
+# `make triage-live`: the triage worker on DeepSeek instead of the fake model
+# (docs/design/aml-triage.md). The key is .secrets/deepseek_api_key, a file
+# you create yourself (one line, mode 600); nothing generates or prints it.
+# TRIAGE_DAILY_CALLS and TRIAGE_DAILY_TOKENS cap the spend (defaults in
+# compose.yaml: 50 calls a day here).
+services:
+  aml-triage:
+    environment:
+      TRIAGE_MODEL: deepseek
+      DEEPSEEK_API_KEY_FILE: /run/secrets/deepseek_api_key
+    secrets:
+      - deepseek_api_key
+
+secrets:
+  deepseek_api_key:
+    file: ../../.secrets/deepseek_api_key

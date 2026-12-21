@@ -5,9 +5,9 @@
 #   cards   the cards service (issuer processing) and the card network simulator
 #   events  Kafka and the AML service (its inbox consumer and rules engine)
 #   edge    Kong, Keycloak, the staff API and the console
+#   ai      the AML triage worker (fake model unless TRIAGE_MODEL=deepseek)
 #   jobs    statements, product, eod, recon: one-shot, `docker compose run`
-# Not here yet: obs (tracing, #170/#172/#176) and ai (the AML triage worker,
-# #156); see the runbook's "when it lands" list.
+# deploy/obs/compose.obs.yaml adds tracing (profile obs), opt-in.
 #
 # The passwords, DSNs and OpenBao tokens are read from .secrets/ and the TLS
 # certificates from .certs/; `make secrets` and `make certs` create them and
@@ -686,6 +686,42 @@ services:
       - ./.certs/aml.key:/certs/aml.key:ro
       - ./.certs/ca.crt:/certs/ca.crt:ro
 
+  # The AML triage worker (docs/design/aml-triage.md, profile ai): drafts an
+  # advisory triage of each alert and stores it for the analyst; it never
+  # changes an alert. Its database login is mizan_aml_triage_login (reads
+  # alerts, writes drafts and its budget, nothing else). It runs the fake
+  # model here: deterministic, no network, no key. `make triage-live`
+  # switches it to DeepSeek with .secrets/deepseek_api_key (you create that
+  # file; docs/design/aml-triage.md has the residency sign-off and caps).
+  # No gRPC; health is published for make up.
+  aml-triage:
+    profiles: [ai]
+    image: mizan/amltriage:${MIZAN_TAG:-dev}
+    build:
+      context: .
+      args:
+        SERVICE: amltriage
+    restart: on-failure:5
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    environment:
+      MIZAN_SERVICE: aml-triage
+      DATABASE_URL_FILE: /run/secrets/aml_triage_database_url
+      HTTP_ADDR: ":8080"
+      TRIAGE_MODEL: ${TRIAGE_MODEL:-fake}
+      TRIAGE_INTERVAL: 5s
+      TRIAGE_DAILY_CALLS: ${TRIAGE_DAILY_CALLS:-50}
+    secrets:
+      - aml_triage_database_url
+    ports:
+      - "127.0.0.1:${AML_TRIAGE_HTTP_PORT:-8189}:8080"
+    volumes:
+      # The DSN verifies Postgres against the dev CA (sslmode=verify-full).
+      - ./.certs/ca.crt:/certs/ca.crt:ro
+
   # Kong, DB-less (docs/runbooks/edge.md). Profile "edge": `make edge-up`.
   # The only way in for customer and staff requests: TLS 1.3 on
   # 127.0.0.1:8443, answering as api.localhost (customers: API client key and
@@ -933,6 +969,8 @@ services:
       - ./.certs/ca.crt:/certs/ca.crt:ro
 
 secrets:
+  aml_triage_database_url:
+    file: ./.secrets/aml_triage_database_url
   ledger_outbox_database_url:
     file: ./.secrets/ledger_outbox_database_url
   customers_outbox_database_url:
