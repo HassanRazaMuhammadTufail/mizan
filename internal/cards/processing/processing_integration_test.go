@@ -38,30 +38,6 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls/mtlstest"
 )
 
-// ProposedLedgerChange is the additive ledger migration P7.4 needs
-// (docs/design/card-processing.md): the cards service may use the card
-// codes, and card_capture posts a capture that has no open hold. The test
-// applies it to its ledger as the owner, as the migration would.
-const ProposedLedgerChange = `
-UPDATE ledger.txn_codes SET allowed_services = allowed_services || '{cards}'
- WHERE code IN ('card_auth', 'card_refund', 'chargeback') AND NOT ('cards' = ANY (allowed_services));
-INSERT INTO ledger.txn_codes VALUES
- ('card_capture', 'Card capture honoured without an open hold (late, over the hold, after a stand-in)',
-  '{cards}', '{posted}', '{customer,settlement,suspense}');`
-
-// testPolicy is LedgerPolicy plus the rows proposed for "cards".
-func testPolicy() ledgersvc.Policy {
-	p := ledgersvc.LedgerPolicy()
-	for _, m := range []string{
-		ledgerv1.LedgerService_GetAccount_FullMethodName, ledgerv1.LedgerService_Post_FullMethodName,
-		ledgerv1.LedgerService_CreateHold_FullMethodName, ledgerv1.LedgerService_SettleHold_FullMethodName,
-		ledgerv1.LedgerService_VoidHold_FullMethodName, ledgerv1.LedgerService_Reverse_FullMethodName,
-	} {
-		p[m] = append(p[m], "cards")
-	}
-	return p
-}
-
 type syncBuffer struct {
 	mu sync.Mutex
 	b  bytes.Buffer
@@ -141,11 +117,8 @@ func newEnv(t *testing.T) *env {
 	quiet := slog.New(slog.DiscardHandler)
 	log := slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 
-	if _, err := e.ldb.Owner.Exec(ctx, ProposedLedgerChange); err != nil {
-		t.Fatalf("proposed ledger change: %v", err)
-	}
 	lsrv := ledgersvc.NewGRPCServer(ledgersvc.New(ledgerstore.New(e.ldb.App), ledgersvc.MetadataIdentity{}, quiet),
-		ledgersvc.ServerOptions{Policy: testPolicy(), Caller: ledgersvc.MetadataService, Logger: quiet})
+		ledgersvc.ServerOptions{Policy: ledgersvc.LedgerPolicy(), Caller: ledgersvc.MetadataService, Logger: quiet})
 	lln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
