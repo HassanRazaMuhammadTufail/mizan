@@ -233,16 +233,20 @@ func poll(ctx context.Context, timeout, interval time.Duration, f func() (bool, 
 	}
 }
 
+// writeState writes the run's business date, statement month and account
+// for the jobs that follow: ids and dates, no secret, so 0644 (the smoke
+// runs as root in its container; the make targets read the files as the
+// host user, which on Linux is another uid).
 func writeState(st *State) error {
 	b, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(stateDir+"/state.json", append(b, '\n'), 0o600); err != nil {
+	if err := os.WriteFile(stateDir+"/state.json", append(b, '\n'), 0o644); err != nil { // #nosec G306 -- dates and ids, no secret; read by make as the host user
 		return err
 	}
 	env := fmt.Sprintf("SMOKE_DATE=%s\nSMOKE_MONTH=%s\nSMOKE_ACCOUNT=%s\n", st.BusinessDate, st.StatementMonth, st.StatementAccount)
-	return os.WriteFile(stateDir+"/state.env", []byte(env), 0o600)
+	return os.WriteFile(stateDir+"/state.env", []byte(env), 0o644) // #nosec G306 -- as state.json
 }
 
 func readState() (*State, error) {

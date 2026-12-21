@@ -264,6 +264,27 @@ per run and two runs in the same 30 seconds would fail; a run takes longer
 than that. Reports are in `bin/smoke/` (the smoke's directory: a demo run
 replaces a smoke run's files).
 
+## In CI
+
+`.github/workflows/stack.yml` runs the real stack nightly (01:23 UTC, on
+develop) and by hand (Actions, stack, Run workflow, any branch), not on pull
+requests: each check builds every image and starts the whole platform,
+roughly 15-25 minutes against about 3.5 for `ci.yml`. Four jobs, one stack
+per runner, side by side: `make up` then `make smoke`; `make up` then
+`make demo-full`; `make up`, customers and payments stopped, `make edge-up`,
+`make edge-check` (edge.md); and `make console-e2e`, which brings up and
+removes its own stack. On a failure the job uploads an artifact
+`stack-<check>` with `bin/smoke/`, every service's log and `docker stats`
+(`bin/stack-logs/`) and the browser's screenshots
+(`console/test-results/stack/`).
+
+The runner is Linux, where a container running as another uid cannot read
+the 0600 files `make secrets certs` writes (the note in ledger.md).
+`scripts/ci-stack.sh prepare` generates them on the runner, makes them
+world-readable, and sets a default ACL on `.secrets/` and `.certs/` so the
+files `make edge-up` renders later are readable too; it refuses to run
+outside CI. The secrets live and die with the runner.
+
 ## When something lands
 
 Not wired here, because the code is not on develop yet:

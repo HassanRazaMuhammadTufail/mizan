@@ -268,6 +268,15 @@ What runs where:
 | AI triage worker | built ([`cmd/amltriage`](cmd/amltriage)); `make up` runs it on the fake model (no network) and `make smoke` checks its draft; `make triage-live` switches it to DeepSeek with a key you provide; the capped live evaluation is in [`docs/design/aml-triage.md`](docs/design/aml-triage.md) |
 | trace viewer (Jaeger) | opt-in overlay, [`deploy/obs/compose.obs.yaml`](deploy/obs/compose.obs.yaml); not started by `make up` |
 
+CI: every pull request and every push to main and develop runs `.github/workflows/ci.yml` (lint,
+govulncheck, the race-detector tests in three shards, the secret scan, the
+contracts, the ledger schema tests, the image scan and SBOM, the proof
+harness, and the console's own tests against its mock server). The real stack
+is too slow for every pull request, so `.github/workflows/stack.yml` runs
+`make smoke`, `make demo-full`, `make edge-check` and `make console-e2e`, each
+on a fresh `make up`, nightly on develop and by hand
+([`docs/runbooks/services.md`](docs/runbooks/services.md), "In CI").
+
 ## Licence
 
 MIT
