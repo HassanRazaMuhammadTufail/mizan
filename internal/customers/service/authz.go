@@ -36,6 +36,7 @@ func (p Policy) Allows(method, service string) bool {
 const (
 	Onboarding = "onboarding" // customer-facing onboarding backend, behind Kong
 	Console    = "console"    // operations console backend (staff)
+	StaffAPI   = "staffapi"   // the staff API (P6.3): the console's backend, acting for a person (user:<id>)
 	Payments   = "payments"
 	AML        = "aml"
 	Prove      = "prove" // the proof harness
@@ -70,26 +71,26 @@ const (
 func CustomersPolicy() Policy {
 	return Policy{
 		customersv1.CustomerService_CreateCustomer_FullMethodName: {Onboarding, Prove},
-		customersv1.CustomerService_GetCustomer_FullMethodName:    {Onboarding, Console, Prove},
+		customersv1.CustomerService_GetCustomer_FullMethodName:    {Onboarding, Console, StaffAPI, Prove},
 		// Full personal data, by a person (the handler refuses any actor but
 		// user:), audited and capped per day (P2.8).
 		customersv1.CustomerService_RevealCustomerPii_FullMethodName: {Console},
 		customersv1.CustomerService_SubmitKyc_FullMethodName:         {Onboarding, Prove},
-		customersv1.CustomerService_GetKycStatus_FullMethodName:      {Onboarding, Console, Payments, AML, Prove},
-		customersv1.CustomerService_GetCustomerLimits_FullMethodName: {Onboarding, Console, Payments, Prove},
+		customersv1.CustomerService_GetKycStatus_FullMethodName:      {Onboarding, Console, StaffAPI, Payments, AML, Prove},
+		customersv1.CustomerService_GetCustomerLimits_FullMethodName: {Onboarding, Console, StaffAPI, Payments, Prove},
 
 		// Sanctions decisions are staff decisions: only the console, never
 		// the proof harness or a customer-facing service.
-		customersv1.CustomerService_ListScreeningCases_FullMethodName:        {Console},
-		customersv1.CustomerService_ResolveScreeningMatch_FullMethodName:     {Console},
-		customersv1.CustomerService_ApproveScreeningDismissal_FullMethodName: {Console},
+		customersv1.CustomerService_ListScreeningCases_FullMethodName:        {Console, StaffAPI},
+		customersv1.CustomerService_ResolveScreeningMatch_FullMethodName:     {Console, StaffAPI},
+		customersv1.CustomerService_ApproveScreeningDismissal_FullMethodName: {Console, StaffAPI},
 
 		// Maker-checker changes (P2.7) are staff decisions too, by people
 		// (the handlers refuse a system: actor).
-		customersv1.CustomerService_RequestCustomerChange_FullMethodName: {Console},
-		customersv1.CustomerService_ApproveCustomerChange_FullMethodName: {Console},
-		customersv1.CustomerService_RejectCustomerChange_FullMethodName:  {Console},
-		customersv1.CustomerService_ListCustomerChanges_FullMethodName:   {Console},
+		customersv1.CustomerService_RequestCustomerChange_FullMethodName: {Console, StaffAPI},
+		customersv1.CustomerService_ApproveCustomerChange_FullMethodName: {Console, StaffAPI},
+		customersv1.CustomerService_RejectCustomerChange_FullMethodName:  {Console, StaffAPI},
+		customersv1.CustomerService_ListCustomerChanges_FullMethodName:   {Console, StaffAPI},
 
 		// A customer actor's login subject to their customer id (issue #123):
 		// for the services that act for a signed-in customer. The handler

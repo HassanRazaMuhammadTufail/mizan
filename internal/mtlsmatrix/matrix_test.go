@@ -277,6 +277,32 @@ func TestPlatformRequiresTLS13(t *testing.T) {
 	}
 }
 
+// TestStaffAPIRows: the staff API (certificate "staffapi") may call exactly
+// the RPCs the console's screens use, and nothing else on any backend. Notably
+// not RevealCustomerPii, ListPayees or any write to money.
+func TestStaffAPIRows(t *testing.T) {
+	want := map[string][]string{
+		"customers": {"GetCustomer", "GetKycStatus", "GetCustomerLimits", "ListScreeningCases", "ResolveScreeningMatch",
+			"ApproveScreeningDismissal", "RequestCustomerChange", "ApproveCustomerChange", "RejectCustomerChange", "ListCustomerChanges"},
+		"payments": {"GetPayment", "ListPayments"},
+		"ledger":   {"GetAccount", "ListEntries"},
+	}
+	for _, tg := range targets() {
+		var got []string
+		for m, row := range tg.policy {
+			if slices.Contains(row, "staffapi") {
+				got = append(got, m[strings.LastIndex(m, "/")+1:])
+			}
+		}
+		slices.Sort(got)
+		exp := slices.Clone(want[tg.name])
+		slices.Sort(exp)
+		if !slices.Equal(got, exp) {
+			t.Errorf("%s: staffapi may call %v, want %v", tg.name, got, exp)
+		}
+	}
+}
+
 // TestMatrix: every server x every caller certificate x every RPC.
 func TestMatrix(t *testing.T) {
 	ca := mtlstest.NewCA(t, "Mizan Test CA")

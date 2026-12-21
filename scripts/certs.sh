@@ -9,7 +9,7 @@ OPENSSL="${OPENSSL:-openssl}"
 DIR="${CERTS_DIR:-.certs}"
 CA_DAYS=730
 LEAF_DAYS=365
-SERVICES=(ledger customers payments cards aml product simulators prove onboarding console kafka api statements eod recon)
+SERVICES=(ledger customers payments cards aml product simulators prove onboarding console kafka api statements eod recon staffapi)
 
 umask 077
 mkdir -p "$DIR"

@@ -33,8 +33,10 @@ func TestPolicyCoversEveryRPC(t *testing.T) {
 				t.Errorf("%s may call %s", svc, full)
 			}
 		}
-		if !p.Allows(full, Console) {
-			t.Errorf("console may not call %s", full)
+		for _, svc := range []string{Console, StaffAPI} {
+			if !p.Allows(full, svc) {
+				t.Errorf("%s may not call %s", svc, full)
+			}
 		}
 	}
 }

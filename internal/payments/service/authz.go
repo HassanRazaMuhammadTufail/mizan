@@ -43,6 +43,9 @@ const (
 	API = "api"
 	// Console is the operations console backend (staff, actor user:<id>).
 	Console = "console"
+	// StaffAPI is the staff API (P6.3), the console's backend: staff reads,
+	// actor user:<id>.
+	StaffAPI = "staffapi"
 	// Prove is the proof harness.
 	Prove = "prove"
 )
@@ -71,8 +74,8 @@ func PaymentsPolicy() Policy {
 	return Policy{
 		paymentsv1.PaymentService_CreateInternalTransfer_FullMethodName: {API, Prove},
 		paymentsv1.PaymentService_CreateOutboundPayment_FullMethodName:  {API, Prove},
-		paymentsv1.PaymentService_GetPayment_FullMethodName:             {API, Console, Prove},
-		paymentsv1.PaymentService_ListPayments_FullMethodName:           {API, Console, Prove},
+		paymentsv1.PaymentService_GetPayment_FullMethodName:             {API, Console, StaffAPI, Prove},
+		paymentsv1.PaymentService_ListPayments_FullMethodName:           {API, Console, StaffAPI, Prove},
 		paymentsv1.PaymentService_AddPayee_FullMethodName:               {API, Prove},
 		paymentsv1.PaymentService_ListPayees_FullMethodName:             {API, Console, Prove},
 		paymentsv1.PaymentService_DeletePayee_FullMethodName:            {API, Prove},

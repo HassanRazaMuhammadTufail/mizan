@@ -47,6 +47,12 @@ func TestPolicyCoversEveryRPC(t *testing.T) {
 		{paymentsv1.PaymentService_CreateInternalTransfer_FullMethodName, "customers", false},
 		{paymentsv1.PaymentService_CreateInternalTransfer_FullMethodName, "payments", false},
 		{paymentsv1.PaymentService_GetPayment_FullMethodName, Console, true},
+		{paymentsv1.PaymentService_GetPayment_FullMethodName, StaffAPI, true},
+		{paymentsv1.PaymentService_ListPayments_FullMethodName, StaffAPI, true},
+		{paymentsv1.PaymentService_ListPayees_FullMethodName, StaffAPI, false},
+		{paymentsv1.PaymentService_AddPayee_FullMethodName, StaffAPI, false},
+		{paymentsv1.PaymentService_CreateOutboundPayment_FullMethodName, StaffAPI, false},
+		{paymentsv1.PaymentService_CreateInternalTransfer_FullMethodName, StaffAPI, false},
 		{paymentsv1.PaymentService_ListPayments_FullMethodName, "aml", false},
 		{"/mizan.payments.v1.PaymentService/Unknown", Prove, false},
 	} {
