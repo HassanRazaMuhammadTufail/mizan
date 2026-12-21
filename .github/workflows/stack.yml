@@ -5,7 +5,7 @@ name: stack
 # make edge-check and make console-e2e, each on its own runner.
 #
 # Nightly and on demand, and on a pull request only when it changes this
-# workflow or its script (so a change to the workflow is proven before it
+# workflow, its script or the edge check (so a change to the workflow is proven before it
 # lands): each job builds every service's image and starts about twenty
 # containers, far longer than ci.yml. Run it by hand (Actions, stack, Run
 # workflow) on a branch that changes compose.yaml, deploy/ or the edge. The
@@ -19,6 +19,7 @@ on:
     paths:
       - .github/workflows/stack.yml
       - scripts/ci-stack.sh
+      - deploy/kong/check.sh
 
 # Read-only token: CI never writes to the repository.
 permissions:
