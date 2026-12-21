@@ -42,11 +42,27 @@ GOOSE_EOD = PGPASSWORD="$$(cat .secrets/eod_migrate_password)" \
 	-v "$(CURDIR)/migrations:/migrations:ro" -v "$(CURDIR)/.certs/ca.crt:/ca.crt:ro" \
 	-v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build $(GO_IMAGE) \
 	go run -tags '$(GOOSE_TAGS)' $(GOOSE_PKG) -dir /migrations/eod postgres '$(EOD_DSN)'
+# The same for the services whose database, migrate login and directory are
+# all named after them: $(call goose,aml) up
+goose = PGPASSWORD="$$(cat .secrets/$(1)_migrate_password)" \
+	docker run --rm -e PGPASSWORD --network "container:$$(docker compose --profile core ps -q postgres)" \
+	-v "$(CURDIR)/migrations:/migrations:ro" -v "$(CURDIR)/.certs/ca.crt:/ca.crt:ro" \
+	-v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build $(GO_IMAGE) \
+	go run -tags '$(GOOSE_TAGS)' $(GOOSE_PKG) -dir /migrations/$(1) postgres \
+	'host=localhost port=5432 dbname=$(1) user=mizan_$(1)_migrate sslmode=verify-full sslrootcert=/ca.crt'
+
+# The ledger's demo business day (compose.yaml): the ledger closes a day once
+# it has been open this long, checking every 30s. Exported so compose and
+# make smoke agree; LEDGER_DAY_CLOSE_EVERY= (empty) means the real 24:00
+# Asia/Dubai cut-off.
+LEDGER_DAY_CLOSE_EVERY ?= 30s
+export LEDGER_DAY_CLOSE_EVERY
 
 .PHONY: ready help check lint test vuln secrets-scan proto-lint proto-breaking \
-        schema-test concurrency-test secrets certs up down \
+        schema-test concurrency-test secrets certs up up-core down \
         kafka-up kafka-init kafka-check edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
-        eod-login ledger-dsn service-dsns payments-env ledger-ready services-ready sims-up statements product-run eod-run smoke demo
+        eod-login aml-login cards-login recon-login ledger-dsn service-dsns service-env payments-env ledger-ready services-ready cards-up \
+        jobs-build statements product-run eod-run recon-run smoke demo
 
 help: ## List targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-18s %s\n", $$1, $$2}'
@@ -100,8 +116,10 @@ EDGE_SECRETS := kong_key_mobile_app kong_key_partner_demo keycloak_edge_check_se
 
 secrets: ## Create local secrets for compose (git-ignored)
 	@mkdir -p .secrets && chmod 700 .secrets
-	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token openbao_customers_token customers_migrate_password customers_app_password payments_migrate_password payments_app_password payments_counterparty_ref_key \
-	  eod_migrate_password eod_app_password eod_ledger_reader_password $(EDGE_SECRETS); do \
+	@for f in postgres_password ledger_migrate_password ledger_app_password openbao_root_token openbao_ledger_token openbao_customers_token openbao_cards_token \
+	  customers_migrate_password customers_app_password payments_migrate_password payments_app_password \
+	  eod_migrate_password eod_app_password eod_ledger_reader_password aml_migrate_password aml_app_password \
+	  cards_migrate_password cards_app_password recon_migrate_password recon_app_password recon_payments_reader_password $(EDGE_SECRETS); do \
 	  test -f .secrets/$$f || (openssl rand -hex 24 > .secrets/$$f && chmod 600 .secrets/$$f && echo "created .secrets/$$f"); \
 	done
 	@for k in customer_idp_rsa keycloak_realm_rsa; do \
@@ -124,6 +142,8 @@ ledger-dsn:
 # The other services' DSNs, one secret file each, built the same way from
 # their app logins' passwords. eod has two: its own run log, and the ledger
 # database as mizan_eod_ledger_reader (a member of mizan_ledger_reader).
+# recon has two too: its own database, and payments as
+# mizan_recon_payments_reader (a member of mizan_payments_reader).
 # dsn NAME,LOGIN,PASSWORD-FILE,DATABASE
 define dsn
 	@test -f .secrets/$(1) || (umask 077; \
@@ -135,37 +155,75 @@ service-dsns:
 	$(call dsn,payments_database_url,mizan_payments_app_login,payments_app_password,payments)
 	$(call dsn,eod_database_url,mizan_eod_app_login,eod_app_password,eod)
 	$(call dsn,eod_ledger_database_url,mizan_eod_ledger_reader,eod_ledger_reader_password,ledger)
+	$(call dsn,aml_database_url,mizan_aml_app_login,aml_app_password,aml)
+	$(call dsn,cards_database_url,mizan_cards_app_login,cards_app_password,cards)
+	$(call dsn,recon_database_url,mizan_recon_app_login,recon_app_password,recon)
+	$(call dsn,recon_payments_database_url,mizan_recon_payments_reader,recon_payments_reader_password,payments)
 
-# payments needs the id of the ledger's settlement:aani:AED account, which
-# the ledger migration generates; read it after migrating, into an env file
-# compose passes to payments.
-payments-env:
-	@id=$$(docker compose --profile core exec -T postgres psql -U postgres -d ledger -qAtX \
-	  -c "SELECT id FROM ledger.accounts WHERE code = 'settlement:aani:AED'"); \
-	  test -n "$$id" || { echo "payments-env: no settlement:aani:AED account (make migrate)"; exit 1; }; \
-	  (umask 077; echo "RAIL_SETTLEMENT_ACCOUNT_ID=$$id" > .secrets/payments.env); echo "payments-env: settlement account $$id"
+# Ledger account ids the ledger migrations generate, read after migrating
+# into env files compose passes on (.secrets/, git-ignored):
+#   payments.env  RAIL_SETTLEMENT_ACCOUNT_ID   settlement:aani:AED
+#   cards.env     CARDS_SETTLEMENT_ACCOUNT_ID  settlement:cards:AED
+#                 CARDS_SUSPENSE_ACCOUNT_ID    suspense:AED
+#   recon.env     RAIL_SETTLEMENT_ACCOUNT_ID   settlement:aani:AED
+#                 SUSPENSE_ACCOUNT_ID          suspense:recon:AED
+LEDGER_ID = docker compose --profile core exec -T postgres psql -U postgres -d ledger -qAtX \
+	-c "SELECT id FROM ledger.accounts WHERE code = '$(1)'"
+service-env:
+	@aani=$$($(call LEDGER_ID,settlement:aani:AED)); cards=$$($(call LEDGER_ID,settlement:cards:AED)); \
+	  susp=$$($(call LEDGER_ID,suspense:AED)); rsusp=$$($(call LEDGER_ID,suspense:recon:AED)); \
+	  for v in "$$aani" "$$cards" "$$susp" "$$rsusp"; do \
+	    test -n "$$v" || { echo "service-env: a ledger account is missing (make migrate)"; exit 1; }; done; \
+	  umask 077; \
+	  echo "RAIL_SETTLEMENT_ACCOUNT_ID=$$aani" > .secrets/payments.env; \
+	  printf 'CARDS_SETTLEMENT_ACCOUNT_ID=%s\nCARDS_SUSPENSE_ACCOUNT_ID=%s\n' "$$cards" "$$susp" > .secrets/cards.env; \
+	  printf 'RAIL_SETTLEMENT_ACCOUNT_ID=%s\nSUSPENSE_ACCOUNT_ID=%s\n' "$$aani" "$$rsusp" > .secrets/recon.env; \
+	  echo "service-env: settlement:aani $$aani, settlement:cards $$cards, suspense $$susp, suspense:recon $$rsusp"
+payments-env: service-env
 
 # Order matters: each service needs its app login's password and its schema
-# (migrate), and both need Postgres running; payments needs the settlement
-# account's id (payments-env). So Postgres and OpenBao come up first, then
-# the logins and migrations, then the services. Customers calls the ledger
-# and payments calls both, but each dials lazily, so they start together.
-up: secrets certs ## Start the local stack (core profile): databases, migrations, ledger, customers, payments, rail simulator
+# (migrate), and both need Postgres running; payments, cards and recon need
+# ledger account ids (service-env); AML needs Kafka's topics and ACLs
+# (kafka-init). So Postgres and OpenBao come up first, then the logins and
+# migrations, then the core and card services, Kafka and AML, then the edge.
+# Services that call each other dial lazily, so they start together. The
+# jobs' images are built last, so `make smoke` (and docker compose run) does
+# not wait for a build.
+up: secrets certs ## Start the whole platform: core, cards, Kafka + AML, edge; build the jobs (docs/runbooks/services.md)
 	docker compose --profile core up -d --wait postgres openbao
-	@$(MAKE) --no-print-directory migrate payments-env
+	@$(MAKE) --no-print-directory migrate service-env
+	docker compose --profile core --profile cards up -d --build ledger customers payments rail cards cardnet
+	@$(MAKE) --no-print-directory services-ready cards-ready
+	@$(MAKE) --no-print-directory kafka-up
+	docker compose --profile events up -d --build aml
+	@$(MAKE) --no-print-directory ready NAME=aml PORT=$${AML_HTTP_PORT:-8186}
+	@$(MAKE) --no-print-directory edge-up
+	@$(MAKE) --no-print-directory jobs-build
+
+up-core: secrets certs ## Start only the core: Postgres, OpenBao, ledger, customers, payments, the rail (no Kafka, cards, edge)
+	docker compose --profile core up -d --wait postgres openbao
+	@$(MAKE) --no-print-directory migrate service-env
 	docker compose --profile core up -d --build ledger customers payments rail
 	@$(MAKE) --no-print-directory services-ready
 
-# The card network simulator (profile sims). Not in `make up`: its issuer,
-# the cards service (phase 7), is not built yet.
-sims-up: certs ## Start the card network simulator (profile sims)
-	docker compose --profile sims up -d --build cardnet
+# The cards service and the card network simulator (profile cards), on a
+# running core (cardnet lives in the rail's network namespace).
+cards-up: certs ## Start the cards service and the card network simulator (profile cards)
+	docker compose --profile core --profile cards up -d --build cards cardnet
+	@$(MAKE) --no-print-directory cards-ready
+
+cards-ready:
+	@$(MAKE) --no-print-directory ready NAME=cards PORT=$${CARDS_HTTP_PORT:-8187}
 	@$(MAKE) --no-print-directory ready NAME=cardnet PORT=$${CARDNET_HTTP_PORT:-8184}
+
+jobs-build: ## Build the batch jobs' images (statements, product, eod, recon)
+	docker compose --profile jobs build statements product eod recon
 
 # Batch jobs (profile jobs) against the running stack. Output under bin/statements.
 #   make statements ARGS='generate -account <id> -month 2026-12 -out /out'
 #   make product-run RUN_DATE=2026-12-21
 #   make eod-run ARGS='run -date open -statements-dir /out'
+#   make recon-run ARGS='run -date 2026-12-21'
 statements: ## Run the statements job: ARGS='generate -account ID -month YYYY-MM -out /out'
 	@mkdir -p bin/statements
 	docker compose --profile jobs run --rm --build statements $(ARGS)
@@ -177,19 +235,50 @@ eod-run: eod-login ## Run the end-of-day orchestrator: ARGS='run -date open -sta
 	@mkdir -p bin/statements
 	docker compose --profile jobs run --rm --build eod $(or $(ARGS),run -date open -statements-dir /out)
 
-# End-to-end smoke against `make up`: two customers through customers' gRPC
-# (KYC opens their ledger accounts), funding, an internal transfer and an
-# outbound payment over the rail through payments, then the ledger balances.
-# deploy/smoke runs in the pinned Go container on the compose network.
-smoke: ## Smoke the running stack: customers, internal transfer, outbound over the rail, ledger balances
-	docker run --rm --network "$${COMPOSE_PROJECT_NAME:-mizan}_default" \
-	  -v "$(CURDIR)":/src:ro -w /src -v "$(CURDIR)/.certs:/certs:ro" \
-	  -v "$(CURDIR)/.secrets/payments_database_url:/run/secrets/payments_database_url:ro" \
-	  -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build \
-	  --env-file .secrets/payments.env -e PAYEE_COOLING_OFF=$(PAYEE_COOLING_OFF) -e GOFLAGS=-buildvcs=false $(GO_IMAGE) go run ./deploy/smoke
+recon-run: ## Run reconciliation: ARGS='run -date YYYY-MM-DD' (or show, suspense list, ...)
+	docker compose --profile jobs run --rm --build recon $(ARGS)
 
-# Kafka (profile events, docs/runbooks/kafka.md). Not part of `make up`: the
-# broker needs about 0.7 GB and nothing uses it before the outbox publisher.
+# End-to-end smoke against `make up` (docs/runbooks/services.md, "The smoke
+# test"). deploy/smoke runs in the pinned Go container inside the rail's
+# network namespace, where the rail's and the card network's control APIs
+# listen (loopback only) and the compose network's names resolve. It
+# presents, for each call, the certificate of the service that would make it
+# in production. Then the jobs, as docker compose run would in production:
+# eod and recon for the business day the smoke paid in, statements for the
+# last month that is over; then deploy/smoke checks their output. Each step
+# prints its result; any mismatch fails the target.
+SMOKE = docker run --rm --network "container:$$(docker compose --profile core ps -q rail)" \
+	  -v "$(CURDIR)":/src:ro -w /src -v "$(CURDIR)/.certs:/certs:ro" \
+	  -v "$(CURDIR)/bin/smoke:/state" -v "$(CURDIR)/bin/statements:/statements:ro" \
+	  -v "$(CURDIR)/.secrets/payments_database_url:/run/secrets/payments_database_url:ro" \
+	  -v "$(CURDIR)/.secrets/cards_database_url:/run/secrets/cards_database_url:ro" \
+	  -v "$(CURDIR)/.secrets/openbao_cards_token:/run/secrets/openbao_cards_token:ro" \
+	  -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build \
+	  --env-file .secrets/payments.env --env-file .secrets/cards.env \
+	  -e PAYEE_COOLING_OFF=$(PAYEE_COOLING_OFF) -e LEDGER_DAY_CLOSE_EVERY -e GOFLAGS=-buildvcs=false \
+	  $(GO_IMAGE) go run ./deploy/smoke
+JOB = docker compose --profile jobs run --rm --no-deps -T
+smoke: ## Smoke the whole platform: payments, rail, AML over Kafka, cards, eod, recon, statements
+	@mkdir -p bin/smoke bin/statements && rm -f bin/smoke/*
+	@$(SMOKE) run
+	@. bin/smoke/state.env && \
+	  printf "\n== %s\n" "eod run -date $$SMOKE_DATE (job)" && \
+	  { $(JOB) eod run -date "$$SMOKE_DATE" -statements-dir /out > bin/smoke/eod.json 2> bin/smoke/eod.log || \
+	    { cat bin/smoke/eod.json bin/smoke/eod.log; echo "smoke: FAILED: eod run"; exit 1; }; } && \
+	  echo "eod: done" && \
+	  printf "\n== %s\n" "recon run -date $$SMOKE_DATE (job)" && \
+	  { $(JOB) recon run -date "$$SMOKE_DATE" > bin/smoke/recon.json 2> bin/smoke/recon.log || \
+	    { cat bin/smoke/recon.log; echo "smoke: FAILED: recon run"; exit 1; }; } && \
+	  echo "recon: done" && \
+	  printf "\n== %s\n" "statements generate -month $$SMOKE_MONTH (job)" && \
+	  { $(JOB) statements generate -account "$$SMOKE_ACCOUNT" -month "$$SMOKE_MONTH" -format both -out /out > bin/smoke/statements.log 2>&1 && \
+	    $(JOB) statements verify "/out/$$SMOKE_MONTH-$$SMOKE_ACCOUNT.json" >> bin/smoke/statements.log 2>&1 || \
+	    { cat bin/smoke/statements.log; echo "smoke: FAILED: statements"; exit 1; }; } && \
+	  echo "statements: done"
+	@$(SMOKE) verify
+
+# Kafka (profile events, docs/runbooks/kafka.md). `make up` runs kafka-up;
+# `make up-core` leaves the broker (about 0.7 GB) out.
 kafka-up: certs ## Start Kafka (KRaft, TLS, ACLs), then create the topics and ACLs
 	docker compose --profile events up -d --wait kafka
 	@$(MAKE) --no-print-directory kafka-init
@@ -201,7 +290,7 @@ kafka-check: ## Prove the broker's TLS and ACLs (denied writes, wrong group, no 
 	@deploy/kafka/check.sh
 
 # Edge (profile edge, docs/runbooks/edge.md): Kong DB-less in front of the
-# gRPC services, Keycloak for staff. Not part of `make up`. Kong's
+# gRPC services, Keycloak for staff. `make up` runs edge-up last. Kong's
 # configuration and Keycloak's realm are rendered from deploy/ into .secrets/
 # (they hold keys and passwords) and read at start, so edge-up recreates Kong.
 edge-config: secrets certs ## Render Kong's config and Keycloak's realm into .secrets/
@@ -245,7 +334,7 @@ edge-check: ## Prove the edge: auth refusals, header hygiene, rate limits, staff
 ledger-ready: ## Wait until the ledger answers /readyz (no shell in the image for a compose healthcheck)
 	@$(MAKE) --no-print-directory ready NAME=ledger PORT=$${LEDGER_HTTP_PORT:-8080}
 
-services-ready: ## Wait until the ledger, customers, payments and the rail answer /readyz
+services-ready: ## Wait until the ledger, customers, payments and the rail answer /readyz (cards-ready: cards and cardnet)
 	@$(MAKE) --no-print-directory ready NAME=ledger PORT=$${LEDGER_HTTP_PORT:-8080}
 	@$(MAKE) --no-print-directory ready NAME=customers PORT=$${CUSTOMERS_HTTP_PORT:-8181}
 	@$(MAKE) --no-print-directory ready NAME=payments PORT=$${PAYMENTS_HTTP_PORT:-8182}
@@ -259,7 +348,7 @@ ready:
 	  echo "$(NAME): ready"
 
 down: ## Stop the local stack, keep data (make down V=1 also deletes the volumes)
-	docker compose --profile core --profile sims --profile jobs --profile events --profile edge down $(if $(V),-v)
+	docker compose --profile core --profile cards --profile jobs --profile events --profile edge down $(if $(V),-v)
 
 # The logins' passwords (migrate, and the ledger runtime's app login) live in
 # .secrets/, not in the bootstrap SQL, so they are set (or rotated) here
@@ -299,17 +388,48 @@ eod-login: secrets
 	  echo "ALTER ROLE mizan_eod_ledger_reader PASSWORD :'pw';") \
 	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
 
-migrate: ledger-login customers-login payments-login eod-login ## Apply every service's migrations (ledger, customers, payments, eod), each as its owner role over TLS
+# aml, cards and recon: the migrate and app logins (roles from
+# deploy/postgres/init). recon also reads payments as a per-environment
+# login in mizan_payments_reader (10-recon-roles.sql says so), created here.
+# login_pair SERVICE
+define login_pair
+	@(printf '\\set pw '; cat .secrets/$(1)_migrate_password; \
+	  echo "ALTER ROLE mizan_$(1)_migrate PASSWORD :'pw';"; \
+	  printf '\\set pw '; cat .secrets/$(1)_app_password; \
+	  echo "ALTER ROLE mizan_$(1)_app_login PASSWORD :'pw';") \
+	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
+endef
+aml-login: secrets
+	$(call login_pair,aml)
+cards-login: secrets
+	$(call login_pair,cards)
+recon-login: secrets
+	$(call login_pair,recon)
+	@(echo "SELECT 'CREATE ROLE mizan_recon_payments_reader LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mizan_recon_payments_reader') \\gexec"; \
+	  echo "GRANT mizan_payments_reader TO mizan_recon_payments_reader WITH INHERIT TRUE, SET FALSE;"; \
+	  echo "GRANT CONNECT ON DATABASE payments TO mizan_recon_payments_reader;"; \
+	  printf '\\set pw '; cat .secrets/recon_payments_reader_password; \
+	  echo "ALTER ROLE mizan_recon_payments_reader PASSWORD :'pw';") \
+	  | docker compose --profile core exec -T postgres psql -U postgres -qX -v ON_ERROR_STOP=1
+
+SERVICE_LOGINS := ledger-login customers-login payments-login eod-login aml-login cards-login recon-login
+migrate: $(SERVICE_LOGINS) ## Apply every service's migrations (ledger, customers, payments, eod, aml, cards, recon), each as its owner role over TLS
 	@$(GOOSE_LEDGER) up
 	@$(GOOSE_CUSTOMERS) up
 	@$(GOOSE_PAYMENTS) up
 	@$(GOOSE_EOD) up
+	@$(call goose,aml) up
+	@$(call goose,cards) up
+	@$(call goose,recon) up
 
-migrate-status: ledger-login customers-login payments-login eod-login ## Show which migrations the local stack has
+migrate-status: $(SERVICE_LOGINS) ## Show which migrations the local stack has
 	@$(GOOSE_LEDGER) status
 	@$(GOOSE_CUSTOMERS) status
 	@$(GOOSE_PAYMENTS) status
 	@$(GOOSE_EOD) status
+	@$(call goose,aml) status
+	@$(call goose,cards) status
+	@$(call goose,recon) status
 
 # sqlc generates internal/ledger/store/sqlcgen from the goose migration and
 # internal/ledger/store/queries. The generated code is committed.

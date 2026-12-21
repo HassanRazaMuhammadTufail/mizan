@@ -1,12 +1,19 @@
-# Local stack. Services join in the phase that builds them. Profiles: core
-# (Postgres, OpenBao, ledger, customers, payments, the rail simulator), sims
-# (the card network simulator), jobs (statements, product, eod: one-shot),
-# obs (tracing and metrics, phase 4), events (Kafka), ai (AML agent, phase
-# 5), edge (Kong, Keycloak, the staff API and the console, phase 6).
+# Local stack. Services join in the phase that builds them. `make up` starts
+# every profile below except jobs (docs/runbooks/services.md); `make up-core`
+# only core. Profiles:
+#   core    Postgres, OpenBao, ledger, customers, payments, the rail simulator
+#   cards   the cards service (issuer processing) and the card network simulator
+#   events  Kafka and the AML service (its inbox consumer and rules engine)
+#   edge    Kong, Keycloak, the staff API and the console
+#   jobs    statements, product, eod, recon: one-shot, `docker compose run`
+# Not here yet: obs (tracing, #170/#172/#176) and ai (the AML triage worker,
+# #156); see the runbook's "when it lands" list.
 #
-# The Postgres password and the OpenBao tokens are read from .secrets/ and the
-# TLS certificates from .certs/; `make secrets` and `make certs` create them
-# and git ignores both. Ports bind to localhost only.
+# The passwords, DSNs and OpenBao tokens are read from .secrets/ and the TLS
+# certificates from .certs/; `make secrets` and `make certs` create them and
+# git ignores both. Ports bind to localhost only. COMPOSE_PROJECT_NAME
+# overrides the project name below (e.g. a second stack beside this one), and
+# MIZAN_TAG the tag of the locally built images (default dev).
 name: mizan
 
 services:
@@ -23,7 +30,7 @@ services:
     secrets:
       - postgres_password
     ports:
-      - "127.0.0.1:5432:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
       - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
@@ -39,10 +46,10 @@ services:
       timeout: 3s
       retries: 30
 
-  # Keys for signing day seals and for envelope encryption of ID numbers
-  # (ADR-007). Dev mode: in memory and unsealed, so a restart loses the keys
-  # and every token. DEV ONLY. The root token and the ledger's and customers
-  # service's tokens are read from .secrets/; the entrypoint sets up the
+  # Keys for signing day seals and for envelope encryption of ID numbers and
+  # card numbers (ADR-007). Dev mode: in memory and unsealed, so a restart
+  # loses the keys and every token. DEV ONLY. The root token and the ledger's,
+  # customers' and cards' tokens are read from .secrets/; the entrypoint sets up the
   # transit keys, the narrow policies and the service tokens, and the health
   # check passes only once that is done.
   openbao:
@@ -56,8 +63,9 @@ services:
       - openbao_root_token
       - openbao_ledger_token
       - openbao_customers_token
+      - openbao_cards_token
     ports:
-      - "127.0.0.1:8200:8200"
+      - "127.0.0.1:${OPENBAO_PORT:-8200}:8200"
     volumes:
       - ./deploy/openbao:/usr/local/share/openbao:ro
     healthcheck:
@@ -81,7 +89,7 @@ services:
   # database login.
   ledger:
     profiles: [core]
-    image: mizan/ledger:dev
+    image: mizan/ledger:${MIZAN_TAG:-dev}
     build:
       context: .
       args:
@@ -107,9 +115,12 @@ services:
       TLS_CA_FILE: /certs/ca.crt
       GRPC_REFLECTION: "false"
       # A short business day, so a day close and its signed seal show up in the
-      # logs within minutes. Export LEDGER_DAY_CLOSE_EVERY= (empty) to get the
-      # real 24:00 Asia/Dubai cut-off.
-      DAY_CLOSE_EVERY: ${LEDGER_DAY_CLOSE_EVERY-2m}
+      # logs within a minute and `make smoke` can run end of day and
+      # reconciliation for the day it paid in (the worker checks every 30s, so
+      # a day lasts 30 to 60s). Export LEDGER_DAY_CLOSE_EVERY= (empty) to get
+      # the real 24:00 Asia/Dubai cut-off; make smoke then stops before end of
+      # day and says why.
+      DAY_CLOSE_EVERY: ${LEDGER_DAY_CLOSE_EVERY-30s}
       OPENBAO_ADDR: http://openbao:8200
       # OpenBao here is the dev server, plain HTTP on the compose network.
       OPENBAO_ALLOW_PLAINTEXT: "true"
@@ -135,7 +146,7 @@ services:
   # `make services-ready`.
   customers:
     profiles: [core]
-    image: mizan/customers:dev
+    image: mizan/customers:${MIZAN_TAG:-dev}
     build:
       context: .
       args:
@@ -188,7 +199,7 @@ services:
   # into .secrets/payments.env after the migrations.
   payments:
     profiles: [core]
-    image: mizan/payments:dev
+    image: mizan/payments:${MIZAN_TAG:-dev}
     build:
       context: .
       args:
@@ -243,9 +254,16 @@ services:
   # payments:8443) and one other bank (FKRLAEA0XXX). It presents and
   # requires certificates from the local CA; its own is "simulators". The
   # fault-control API stays on the container's loopback (127.0.0.1:8081).
+  #
+  # The card network simulator shares this container's network namespace
+  # (cardnet below, network_mode service:rail): the two simulators are one
+  # "pod", so both loopback-only control APIs (rail 8081, cardnet 8082) are
+  # reachable from one place and nowhere else. `make smoke` joins the same
+  # namespace to drive them. That is why cardnet's health port is published
+  # here.
   rail:
     profiles: [core]
-    image: mizan/rail:dev
+    image: mizan/rail:${MIZAN_TAG:-dev}
     build:
       context: .
       args:
@@ -266,22 +284,86 @@ services:
       TLS_CA_FILE: /certs/ca.crt
     ports:
       - "127.0.0.1:${RAIL_HTTP_PORT:-8183}:8080"
+      - "127.0.0.1:${CARDNET_HTTP_PORT:-8184}:8090"
     volumes:
       - ./deploy/rail/participants.json:/etc/rail/participants.json:ro
       - ./.certs/simulators.crt:/certs/simulators.crt:ro
       - ./.certs/simulators.key:/certs/simulators.key:ro
       - ./.certs/ca.crt:/certs/ca.crt:ro
 
-  # The card network simulator (internal/cardnet). Profile "sims": the issuer
-  # it dials (the cards service, phase 7) is not built yet, so it starts and
-  # answers health, but every scripted journey fails to reach the issuer.
+  # The cards service (docs/design/card-processing.md), profile "cards": the
+  # issuer side of card processing. The network (cardnet) dials its framed
+  # ISO 8583 listener (cards:8583) and posts chargebacks to cards:8443, both
+  # mutual TLS accepting only the "simulators" certificate; it moves money
+  # through the ledger as "cards" and tokenises card numbers through OpenBao
+  # transit with its own token (policy cards-tokenize: datakey and HMAC, no
+  # decrypt). CARDS_SETTLEMENT_ACCOUNT_ID and CARDS_SUSPENSE_ACCOUNT_ID are
+  # ledger account ids the migrations generate: `make service-env` writes
+  # them to .secrets/cards.env. Card issuance has no API yet
+  # (processing.Engine.Issue); `make smoke` issues its test card the way that
+  # code does. No gRPC; health is published for `make up`.
+  cards:
+    profiles: [cards]
+    image: mizan/cards:${MIZAN_TAG:-dev}
+    build:
+      context: .
+      args:
+        SERVICE: cards
+    depends_on:
+      postgres:
+        condition: service_healthy
+      openbao:
+        condition: service_healthy
+    restart: on-failure:5
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    env_file:
+      - path: .secrets/cards.env
+        required: false
+    environment:
+      MIZAN_SERVICE: cards
+      DATABASE_URL_FILE: /run/secrets/cards_database_url
+      HTTP_ADDR: ":8080"
+      ISO_ADDR: ":8583"
+      CHARGEBACK_ADDR: ":8443"
+      TLS_CERT_FILE: /certs/cards.crt
+      TLS_KEY_FILE: /certs/cards.key
+      TLS_CA_FILE: /certs/ca.crt
+      NETWORK_NAME: simulators
+      LEDGER_ADDR: ledger:9090
+      OPENBAO_ADDR: http://openbao:8200
+      OPENBAO_ALLOW_PLAINTEXT: "true"
+      OPENBAO_TOKEN_FILE: /run/secrets/openbao_cards_token
+    secrets:
+      - cards_database_url
+      - openbao_cards_token
+    ports:
+      - "127.0.0.1:${CARDS_HTTP_PORT:-8187}:8080"
+    volumes:
+      - ./.certs/cards.crt:/certs/cards.crt:ro
+      - ./.certs/cards.key:/certs/cards.key:ro
+      - ./.certs/ca.crt:/certs/ca.crt:ro
+
+  # The card network simulator (internal/cardnet), profile "cards". It dials
+  # the issuer (cards:8583) presenting the "simulators" certificate and
+  # requires the issuer's to carry "cards". It runs in the rail's network
+  # namespace (see rail above), so it needs the rail running, its health is
+  # on :8090 (the rail has :8080) and its port is published by the rail.
   cardnet:
-    profiles: [sims]
-    image: mizan/cardnet:dev
+    profiles: [cards]
+    image: mizan/cardnet:${MIZAN_TAG:-dev}
     build:
       context: .
       args:
         SERVICE: cardnet
+    network_mode: service:rail
+    depends_on:
+      rail:
+        condition: service_started
+        restart: true
     restart: on-failure:5
     read_only: true
     cap_drop: [ALL]
@@ -290,14 +372,13 @@ services:
     mem_limit: 64m
     environment:
       MIZAN_SERVICE: cardnet
-      HTTP_ADDR: ":8080"
+      HTTP_ADDR: ":8090"
+      CONTROL_ADDR: 127.0.0.1:8082
       CARDNET_ISSUER_ADDR: cards:8583
       CARDNET_NOTIFY_URL: https://cards:8443
       TLS_CERT_FILE: /certs/simulators.crt
       TLS_KEY_FILE: /certs/simulators.key
       TLS_CA_FILE: /certs/ca.crt
-    ports:
-      - "127.0.0.1:${CARDNET_HTTP_PORT:-8184}:8080"
     volumes:
       - ./.certs/simulators.crt:/certs/simulators.crt:ro
       - ./.certs/simulators.key:/certs/simulators.key:ro
@@ -305,13 +386,13 @@ services:
 
   # Batch jobs, profile "jobs": run on demand with `docker compose --profile
   # jobs run --rm <job> ...` (or the make targets statements, product-run,
-  # eod-run). Each exits when done.
+  # eod-run, recon-run). Each exits when done. `make up` builds their images.
   #
   # statements: a customer's monthly statement from the ledger, as the
   # "statements" certificate. Output goes to ./bin/statements.
   statements:
     profiles: [jobs]
-    image: mizan/statements:dev
+    image: mizan/statements:${MIZAN_TAG:-dev}
     build:
       context: .
       args:
@@ -338,7 +419,7 @@ services:
   # (empty by default), as the "product" certificate.
   product:
     profiles: [jobs]
-    image: mizan/product:dev
+    image: mizan/product:${MIZAN_TAG:-dev}
     build:
       context: .
       args:
@@ -367,9 +448,16 @@ services:
   # holds as mizan_eod_ledger_reader (a member of mizan_ledger_reader, created
   # by `make eod-login`) and generates month-end statements over gRPC with
   # the "statements" certificate, into ./bin/statements.
+  #
+  # Its reconcile step is not configured here (it reports NOT BUILT,
+  # "reconciliation not configured"): eod's reconciler reads the rail one
+  # IBAN at a time (RAIL_STATEMENT_ACCOUNTS, required), and outbound payments
+  # now name each customer's own IBAN as the debtor (#128), so no fixed list
+  # covers them. The recon job below reads the participant-wide camt.053
+  # instead; run it after eod (make smoke does).
   eod:
     profiles: [jobs]
-    image: mizan/eod:dev
+    image: mizan/eod:${MIZAN_TAG:-dev}
     build:
       context: .
       args:
@@ -397,10 +485,56 @@ services:
       - ./.certs/ca.crt:/certs/ca.crt:ro
       - ./bin/statements:/out
 
+  # recon: reconciles the rail position for one closed business date
+  # (docs/design/reconciliation.md): the rail's participant-wide camt.053,
+  # the payments records and the ledger's settlement account. Its own
+  # database as mizan_recon_app_login; payments as
+  # mizan_recon_payments_reader (a member of mizan_payments_reader, masked
+  # columns only, created by `make recon-login`); the ledger and the rail
+  # with the "recon" certificate, which the rail lets read statements and
+  # nothing else (statement_readers in deploy/rail/participants.json).
+  # RAIL_SETTLEMENT_ACCOUNT_ID and SUSPENSE_ACCOUNT_ID come from
+  # .secrets/recon.env (`make service-env`).
+  #   docker compose --profile jobs run --rm recon run -date YYYY-MM-DD
+  recon:
+    profiles: [jobs]
+    image: mizan/recon:${MIZAN_TAG:-dev}
+    build:
+      context: .
+      args:
+        SERVICE: recon
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 64m
+    env_file:
+      - path: .secrets/recon.env
+        required: false
+    environment:
+      MIZAN_SERVICE: recon
+      RECON_DATABASE_URL_FILE: /run/secrets/recon_database_url
+      PAYMENTS_DATABASE_URL_FILE: /run/secrets/recon_payments_database_url
+      LEDGER_ADDR: ledger:9090
+      TLS_CERT_FILE: /certs/recon.crt
+      TLS_KEY_FILE: /certs/recon.key
+      TLS_CA_FILE: /certs/ca.crt
+      RAIL_URL: https://rail:8443
+      RAIL_TLS_CERT_FILE: /certs/recon.crt
+      RAIL_TLS_KEY_FILE: /certs/recon.key
+      RAIL_TLS_CA_FILE: /certs/ca.crt
+    secrets:
+      - recon_database_url
+      - recon_payments_database_url
+    volumes:
+      - ./.certs/recon.crt:/certs/recon.crt:ro
+      - ./.certs/recon.key:/certs/recon.key:ro
+      - ./.certs/ca.crt:/certs/ca.crt:ro
+
   # Single-node Kafka in KRaft mode (broker and controller in one process), for
-  # the event backbone (ADR-003, docs/runbooks/kafka.md). Profile "events", not
-  # "core": the JVM needs about 0.7 GB and nothing before the outbox publisher
-  # uses it, so `make up` stays light; `make kafka-up` starts it. Every
+  # the event backbone (ADR-003, docs/runbooks/kafka.md). Profile "events":
+  # `make up` starts it (then `make kafka-init` for topics and ACLs);
+  # `make up-core` leaves it out, as the JVM needs about 0.7 GB. Every
   # listener is TLS 1.3 with a required client certificate from the local CA;
   # the principal is the certificate CN. No plaintext listener exists.
   #   CLIENT     9093  published on 127.0.0.1 only, advertised as localhost
@@ -416,8 +550,14 @@ services:
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
+    # exec: the broker unpacks its compression codecs' native libraries
+    # (snappy, zstd, lz4) into /tmp and loads them from there. Docker mounts
+    # a tmpfs noexec by default, and then every produce request compressed
+    # with snappy (franz-go's default, so the outbox publisher's too) failed
+    # with UNKNOWN_SERVER_ERROR (UnsatisfiedLinkError in the broker log;
+    # make smoke found it).
     tmpfs:
-      - /tmp:mode=1777,size=16m
+      - /tmp:mode=1777,size=32m,exec
     environment:
       CLUSTER_ID: RS5Tqu1fRXeNvVhjQyI6bA
       KAFKA_HEAP_OPTS: "-Xms256m -Xmx384m"
@@ -462,6 +602,55 @@ services:
       timeout: 15s
       retries: 12
       start_period: 20s
+
+  # The AML service (docs/design/aml.md), profile "events": its inbox
+  # consumer reads payments.events.v1 in group aml.alerts as the "aml"
+  # certificate (the broker's ACLs: read that topic, groups "aml." only),
+  # the rules engine turns movements into alerts, and the alert RPCs serve
+  # the console and the staff API only. Its database as
+  # mizan_aml_app_login. Nothing publishes payment.settled yet (payments has
+  # no outbox publisher on develop), so `make smoke` publishes the events its
+  # own payments would, as the "payments" certificate. No published gRPC
+  # port; health is published for `make up`. It needs Postgres (profile
+  # core) too, which a depends_on across profiles would force on every
+  # `--profile events` command; make up starts Postgres first.
+  aml:
+    profiles: [events]
+    image: mizan/aml:${MIZAN_TAG:-dev}
+    build:
+      context: .
+      args:
+        SERVICE: aml
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: on-failure:5
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    mem_limit: 128m
+    environment:
+      MIZAN_SERVICE: aml
+      DATABASE_URL_FILE: /run/secrets/aml_database_url
+      GRPC_ADDR: ":9090"
+      HTTP_ADDR: ":8080"
+      TLS_CERT_FILE: /certs/aml.crt
+      TLS_KEY_FILE: /certs/aml.key
+      TLS_CA_FILE: /certs/ca.crt
+      GRPC_REFLECTION: "false"
+      KAFKA_BROKERS: kafka:9092
+      KAFKA_SERVER_NAME: kafka
+      KAFKA_TOPICS: payments.events.v1
+      KAFKA_GROUP: aml.alerts
+    secrets:
+      - aml_database_url
+    ports:
+      - "127.0.0.1:${AML_HTTP_PORT:-8186}:8080"
+    volumes:
+      - ./.certs/aml.crt:/certs/aml.crt:ro
+      - ./.certs/aml.key:/certs/aml.key:ro
+      - ./.certs/ca.crt:/certs/ca.crt:ro
 
   # Kong, DB-less (docs/runbooks/edge.md). Profile "edge": `make edge-up`.
   # The only way in for customer and staff requests: TLS 1.3 on
@@ -556,7 +745,7 @@ services:
   # master realm: the realm is code. DEMO ONLY.
   keycloak:
     profiles: [edge]
-    image: mizan/keycloak:dev
+    image: mizan/keycloak:${MIZAN_TAG:-dev}
     build:
       context: deploy/keycloak
     command: ["start", "--optimized", "--import-realm"]
@@ -608,7 +797,7 @@ services:
   # `make edge-up` (no shell in the image for a compose healthcheck).
   staffapi:
     profiles: [edge]
-    image: mizan/staffapi:dev
+    image: mizan/staffapi:${MIZAN_TAG:-dev}
     build:
       context: .
       args:
@@ -632,9 +821,7 @@ services:
       CUSTOMERS_ADDR: customers:9090
       PAYMENTS_ADDR: payments:9090
       LEDGER_ADDR: ledger:9090
-      # The AML service is not in compose yet: until it is, AML calls fail
-      # UNAVAILABLE; once it is, they are refused until internal/aml allows
-      # "staffapi" (#136).
+      # The AML service is profile "events"; `make up` starts it.
       AML_ADDR: aml:9090
       AML_SERVER_NAME: aml
     secrets:
@@ -652,7 +839,7 @@ services:
   # build runs the console's unit tests.
   console:
     profiles: [edge]
-    image: mizan/console:dev
+    image: mizan/console:${MIZAN_TAG:-dev}
     build:
       context: .
       dockerfile: deploy/console/Dockerfile
@@ -683,6 +870,16 @@ secrets:
     file: ./.secrets/openbao_ledger_token
   openbao_customers_token:
     file: ./.secrets/openbao_customers_token
+  openbao_cards_token:
+    file: ./.secrets/openbao_cards_token
+  aml_database_url:
+    file: ./.secrets/aml_database_url
+  cards_database_url:
+    file: ./.secrets/cards_database_url
+  recon_database_url:
+    file: ./.secrets/recon_database_url
+  recon_payments_database_url:
+    file: ./.secrets/recon_payments_database_url
   customers_database_url:
     file: ./.secrets/customers_database_url
   payments_database_url:
