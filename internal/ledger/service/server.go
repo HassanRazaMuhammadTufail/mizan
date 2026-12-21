@@ -34,6 +34,9 @@ type ServerOptions struct {
 	// Reflection exposes the gRPC reflection service. Off unless asked for.
 	Reflection bool
 	Logger     *slog.Logger
+	// Extra are added to the grpc.NewServer options, e.g. tracing
+	// (otel Provider.ServerOptions).
+	Extra []grpc.ServerOption
 }
 
 // Server is the ledger's gRPC server with its health service.
@@ -64,11 +67,11 @@ func NewGRPCServer(svc ledgerv1.LedgerServiceServer, o ServerOptions) *Server {
 		unary = append(unary, AuthorizeUnary(o.Policy, caller))
 		stream = append(stream, AuthorizeStream(o.Policy, caller))
 	}
-	gs := grpc.NewServer(
+	gs := grpc.NewServer(append([]grpc.ServerOption{
 		grpc.Creds(creds),
 		grpc.ChainUnaryInterceptor(unary...),
 		grpc.ChainStreamInterceptor(stream...),
-	)
+	}, o.Extra...)...)
 	ledgerv1.RegisterLedgerServiceServer(gs, svc)
 	hs := health.NewServer()
 	hs.SetServingStatus(ledgerv1.LedgerService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)

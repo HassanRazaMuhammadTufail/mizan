@@ -20,6 +20,7 @@
 //	TLS_CERT_FILE, TLS_KEY_FILE, TLS_CA_FILE
 //	                              the "simulators" certificate and the CA
 //	HTTP_ADDR                     health endpoints and /debug/vars, default :8080
+//	TRACING_ENDPOINT              OTLP/gRPC collector host:port; empty (default) = tracing off
 //	LOG_LEVEL                     debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT              default 20s
 //
@@ -45,6 +46,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 type testCard struct {
@@ -60,6 +62,7 @@ type netConfig struct {
 	LogLevel    slog.Level
 	HTTPAddr    string
 	Shutdown    time.Duration
+	Tracing     otel.Config // off unless TRACING_ENDPOINT is set (docs/design/tracing.md)
 }
 
 func loadConfig(args []string, lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (netConfig, error) {
@@ -114,6 +117,12 @@ func loadConfig(args []string, lookup func(string) (string, bool), readFile func
 	if err := loopback(c.ControlAddr); err != nil {
 		problems = append(problems, err)
 	}
+	tc, terr := otel.LoadConfig(l)
+	if terr != nil {
+		problems = append(problems, terr)
+	}
+	c.Tracing = tc
+
 	var errs []error
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
@@ -148,7 +157,11 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	log := logging.New(os.Stdout, "cardnet", c.LogLevel)
+	tracing, err := otel.Setup(ctx, "cardnet", c.Tracing, c.Net.TLS)
+	if err != nil {
+		return err
+	}
+	log := logging.WithTrace(logging.New(os.Stdout, "cardnet", c.LogLevel))
 	slog.SetDefault(log)
 	c.Net.Logger = log
 
@@ -169,6 +182,7 @@ func run(ctx context.Context, args []string) error {
 		ShutdownTimeout: c.Shutdown,
 		Logger:          log,
 		Handlers:        map[string]http.Handler{"/debug/vars": expvar.Handler()},
+		OnShutdown:      []func(context.Context) error{tracing.Shutdown},
 		Serve: func(ctx context.Context) error {
 			cln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", c.ControlAddr)
 			if err != nil {

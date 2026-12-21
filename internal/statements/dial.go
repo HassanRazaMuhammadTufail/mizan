@@ -10,15 +10,16 @@ import (
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 )
 
-// Dial connects to the ledger at addr. The service name the ledger sees is
+// Dial connects to the ledger at addr. opts (tracing: otel Provider.DialOptions) are
+// added after the transport credentials. The service name the ledger sees is
 // the one in creds' client certificate; nothing here claims one. A nil creds
 // is plaintext, for tests only (cmd/statements refuses it unless
 // GRPC_INSECURE_FOR_TESTS=true). The connection is lazy.
-func Dial(addr string, creds credentials.TransportCredentials) (ledgerv1.LedgerServiceClient, *grpc.ClientConn, error) {
+func Dial(addr string, creds credentials.TransportCredentials, opts ...grpc.DialOption) (ledgerv1.LedgerServiceClient, *grpc.ClientConn, error) {
 	if creds == nil {
 		creds = insecure.NewCredentials()
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds))
+	conn, err := grpc.NewClient(addr, append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, opts...)...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("statements: dial: %w", err)
 	}

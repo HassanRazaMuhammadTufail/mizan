@@ -28,6 +28,8 @@
 //	GOAML_RENTITY_ID     the reporting entity id the FIU assigned, written into exported
 //	                     STRs; unset or 0: ExportStr refuses (REPORTING_NOT_CONFIGURED)
 //	GOAML_RENTITY_BRANCH optional branch written with it
+//	TRACING_ENDPOINT     OTLP/gRPC collector host:port; empty (default) = tracing off, see
+//	                     docs/design/tracing.md for TRACING_SAMPLE_RATIO and the rest
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s
 package main
@@ -59,6 +61,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 // Actors the service writes as, for its own (non-staff) work.
@@ -78,6 +81,8 @@ type amlConfig struct {
 	KafkaServerName string
 	Topics          []string
 	Group           string
+
+	Tracing otel.Config // off unless TRACING_ENDPOINT is set (docs/design/tracing.md)
 
 	Batch                  int
 	Interval, Slack, Quiet time.Duration
@@ -144,6 +149,12 @@ func loadAmlConfig(lookup func(string) (string, bool), readFile func(string) ([]
 	}
 	c.Entity = goaml.Entity{RentityID: rid, RentityBranch: l.Optional("GOAML_RENTITY_BRANCH", "")}
 
+	tc, terr := otel.LoadConfig(l)
+	if terr != nil {
+		problems = append(problems, terr)
+	}
+	c.Tracing = tc
+
 	var errs []error
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
@@ -170,7 +181,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	log := logging.New(os.Stdout, cfg.Name, ac.LogLevel)
+	tracing, err := otel.Setup(ctx, cfg.Name, ac.Tracing, ac.TLS)
+	if err != nil {
+		return err
+	}
+	log := logging.WithTrace(logging.New(os.Stdout, cfg.Name, ac.LogLevel))
 	slog.SetDefault(log)
 
 	opts, identity, err := transport(ac, log)
@@ -191,7 +206,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	cons, err := inbox.New(inbox.Config{Service: cfg.Name, Group: ac.Group, Topics: ac.Topics, Schema: store.Schema,
-		Pool: pool, Actor: consumerActor, Handler: consumer.Handler(st, ac.Group), Kafka: kafkaOpts, Logger: log})
+		Pool: pool, Actor: consumerActor, Handler: consumer.Handler(st, ac.Group), Kafka: kafkaOpts, Logger: log, TracerProvider: tracing.TracerProvider()})
 	if err != nil {
 		pool.Close()
 		return err
@@ -221,6 +236,7 @@ func run(ctx context.Context) error {
 		return err
 	}
 	opts.Reflection, opts.Logger = ac.Reflection, log
+	opts.Extra = tracing.ServerOptions()
 	srv := service.NewGRPCServer(svc, opts)
 
 	return lifecycle.Run(ctx, lifecycle.Options{
@@ -260,6 +276,7 @@ func run(ctx context.Context) error {
 		},
 		OnShutdown: []func(context.Context) error{
 			func(context.Context) error { lag.Close(); pool.Close(); return nil },
+			tracing.Shutdown,
 		},
 	})
 }

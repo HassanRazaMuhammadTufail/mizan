@@ -1,8 +1,9 @@
 # Tracing: OpenTelemetry across gRPC and Kafka
 
-**Status:** proposed · task P4.5 (#40), platform half. Wiring each service
-and the `obs` compose profile with a trace viewer are follow-ups; the exact
-wiring is below.
+**Status:** accepted · task P4.5 (#40). The platform (#149), the wiring of
+ledger, cards, product, AML, statements and cardnet, and the `obs` compose
+overlay with a trace viewer are built. customers, payments and eod are wired
+by their own changes: their exact steps are under "Still to wire".
 
 One trace follows a change from the API call that makes it, through the
 services it calls, into the outbox, across Kafka and into every consumer that
@@ -114,7 +115,7 @@ name and IBAN, and checks that neither appears anywhere in any exported span.
 | `outbox.TestEnvelopeTraceIsOptional` | envelope backward compatibility |
 | `inbox.TestTraceFollowsEventThroughKafka` | request span → `outbox.Write` → publisher producer span → Kafka → consumer span → handler ctx, on the shared test Postgres and Kafka; an untraced envelope still applies |
 
-## Wiring each service (follow-up)
+## Wiring each service
 
 Every service has the same few lines; nothing changes until
 `TRACING_ENDPOINT` is set. In each `cmd/<service>/main.go`:
@@ -156,21 +157,91 @@ gRPC clients (`ledgerclient.Dial`, `customersclient.Dial`,
 `statements.Dial`): take `opts ...grpc.DialOption` and append them to
 `grpc.WithTransportCredentials(creds)`; callers pass `tracing.DialOptions()...`.
 
-| Service | Server | Clients | Outbox publisher | Inbox |
-|---|---|---|---|---|
-| ledger | `ServerOptions()` | none | `TracerProvider: tracing.TracerProvider()` when it publishes | none |
-| customers | `ServerOptions()` | ledger | as ledger | none |
-| payments | `ServerOptions(otel.PublicEndpoint())` | ledger, customers, rail | `TracerProvider: tracing.TracerProvider()` | none |
-| aml | `ServerOptions()` | none | none | `TracerProvider: tracing.TracerProvider()` |
-| product, eod | n/a | ledger (`DialOptions()`) | n/a | n/a |
+One-shot jobs (product, statements generate, eod) have no incoming call, so
+they start one root span for the run (`product.run_day`,
+`statements.generate`) and flush with `tracing.Shutdown` (5 s) in a `defer`
+that runs after the span ends; every ledger call is then a child in one trace.
+
+| Service | Server | Clients | Outbox publisher | Inbox | State |
+|---|---|---|---|---|---|
+| ledger | `ServerOptions()` | none | `startPublisher(..., tracing.TracerProvider(), log)` | none | wired |
+| cards | none (ISO listener, chargeback HTTP) | ledger (`DialOptions()`) | as ledger | none | wired |
+| aml | `ServerOptions()` | none | none | `TracerProvider: tracing.TracerProvider()` | wired |
+| product | n/a | ledger (`DialOptions()`) | n/a | n/a | wired, root span |
+| statements | n/a | ledger (`DialOptions()`) | n/a | n/a | wired, root span |
+| cardnet | none | none | none | none | config, logs with `trace_id`, shutdown only: nothing to span yet |
+| customers | `ServerOptions()` | ledger | as ledger | none | to wire |
+| payments | `ServerOptions(otel.PublicEndpoint())` | ledger, customers, rail | `TracerProvider: tracing.TracerProvider()` | none | to wire |
+| eod | n/a | ledger (`statements.Dial`) | n/a | n/a | to wire |
 
 Services that write events from a gRPC handler need nothing more:
 `outbox.Write` picks up the server span from the handler's ctx.
 
+### Still to wire
+
+Each is the pattern above; `ledgerclient.Dial`, `statements.Dial`,
+`ServerOptions.Extra` and `startPublisher`'s provider argument already exist
+for the services listed here.
+
+- **customers** (`cmd/customers/main.go`, `internal/customers/service/server.go`,
+  `internal/customers/ledgerclient`): add `Tracing otel.Config` to its config
+  with `otel.LoadConfig(l)`; `otel.Setup(ctx, cfg.Name, cc.Tracing, cc.TLS)`
+  before the ledger is dialled; `logging.WithTrace` around the logger; add
+  `Extra []grpc.ServerOption` to `ServerOptions` and
+  `opts.Extra = tracing.ServerOptions()`; make `ledgerclient.Dial` take
+  `opts ...grpc.DialOption` and pass `tracing.DialOptions()...`; if it
+  publishes, give the outbox publisher `TracerProvider`; append
+  `tracing.Shutdown` to `OnShutdown`.
+- **payments** (`cmd/payments/main.go`, `internal/payments/service/server.go`,
+  `internal/payments/ledgerclient`, `internal/payments/customersclient`, the
+  rail client): as customers, but `opts.Extra =
+  tracing.ServerOptions(otel.PublicEndpoint())` (it is behind Kong), and the
+  ledger, customers and rail connections all take `tracing.DialOptions()...`.
+  Its outbox publisher gets `TracerProvider: tracing.TracerProvider()`: this
+  is what carries a payment's trace through Kafka into AML. Trace context is
+  never identity: leave the `x-mizan-*` metadata alone.
+- **eod** (`cmd/eod/main.go`): the job's config and `Setup` as product; start
+  a root span `eod.run` on a `tracing.TracerProvider()` (nil-check as in
+  `cmd/product/main.go`), `statements.Dial(addr, creds, tracing.DialOptions()...)`,
+  and flush with a deferred `tracing.Shutdown`. Its calls to the product job
+  or any other service go through the same `DialOptions`.
+- Then add `customers`, `payments` and `eod` to `deploy/obs/compose.obs.yaml`
+  (`environment: *tracing`).
+
+## Trying it
+
+```sh
+docker compose -f compose.yaml -f deploy/obs/compose.obs.yaml \
+  --profile core --profile obs up -d
+open http://127.0.0.1:16686      # Jaeger UI; pick service "ledger", "product" ...
+```
+
+`deploy/obs/compose.obs.yaml` adds a Jaeger all-in-one container (pinned by
+digest, traces in memory, UI on 127.0.0.1 only, OTLP port not published) and
+sets `TRACING_ENDPOINT=jaeger:4317` and `TRACING_INSECURE_FOR_TESTS=true` on
+the wired services. The plaintext exporter is for this local demo only; a real
+collector is reached over mutual TLS. `compose.yaml` itself is unchanged: leave
+the overlay out and tracing is off.
+
+## Wiring tests
+
+| Test | Shows |
+|---|---|
+| `ledger/service.TestServerOptionsExtraTraces`, `aml/service.TestServerOptionsExtraTraces` | a call to the server with `ServerOptions.Extra` makes a server span, the remote child of the caller's client span, with allow-listed attributes only (helper: `otel/oteltest`) |
+| `cards/ledgerclient`, `product/ledgerclient`, `statements`: `TestDialTraces` | the service's `Dial` with `DialOptions()` makes client spans the server continues |
+| `cmd/ledger`, `cmd/aml`: `TestConfigTracing` | `TRACING_ENDPOINT` unset: tracing config empty; malformed endpoint refuses to start |
+| every existing test | `Extra`/`opts` are optional: nothing changed with tracing off |
+
+Ledger to AML in one trace is not tested end to end: AML consumes
+`payments.events.v1`, written by payments, not the ledger's topic, so the
+path is payments to ledger (gRPC), payments outbox, Kafka, AML. The parts
+are tested: gRPC propagation above and in `otel_test.go`, and
+`inbox.TestTraceFollowsEventThroughKafka` for outbox, Kafka and the consumer
+span on the shared test Postgres and Kafka. The AML consumer's handler runs
+under that span. A full payments-to-AML test belongs with payments' wiring.
+
 ## Not done here
 
-- The `obs` compose profile (collector and a trace viewer, with TLS to the
-  collector) and the per-service wiring above.
 - Metrics: otelgrpc's meter is set to a no-op; expvar stays the metrics
   surface for now.
 - Database spans (pgx tracer): left out; queries carry SQL text and

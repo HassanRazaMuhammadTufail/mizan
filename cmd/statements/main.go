@@ -20,6 +20,7 @@
 //	                     this job's certificate; its name is the service the ledger
 //	                     sees (see docs/design/statements.md for which one)
 //	GRPC_INSECURE_FOR_TESTS  "true" dials plaintext; tests only, default false
+//	TRACING_ENDPOINT     OTLP/gRPC collector host:port; empty (default) = tracing off
 package main
 
 import (
@@ -33,10 +34,12 @@ import (
 	"strconv"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/statements"
 )
 
@@ -45,6 +48,7 @@ type ledgerConfig struct {
 	ServerName string
 	Insecure   bool
 	TLS        mtls.Files
+	Tracing    otel.Config // off unless TRACING_ENDPOINT is set (docs/design/tracing.md)
 }
 
 func loadConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (ledgerConfig, error) {
@@ -59,6 +63,11 @@ func loadConfig(lookup func(string) (string, bool), readFile func(string) ([]byt
 	if !c.Insecure {
 		c.TLS = mtls.LoadFiles(l)
 	}
+	tc, terr := otel.LoadConfig(l)
+	if terr != nil {
+		errs = append(errs, terr)
+	}
+	c.Tracing = tc
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
 	}
@@ -136,7 +145,22 @@ func generate(ctx context.Context, args []string, lookup func(string) (string, b
 		}
 		creds = credentials.NewTLS(tc)
 	}
-	client, conn, err := statements.Dial(cfg.Addr, creds)
+	tracing, err := otel.Setup(ctx, "statements", cfg.Tracing, cfg.TLS)
+	if err != nil {
+		return err
+	}
+	// A one-shot job: flush the last spans before the process exits.
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = tracing.Shutdown(sctx)
+	}()
+	if tp := tracing.TracerProvider(); tp != nil { // one trace for the whole run
+		var span trace.Span
+		ctx, span = tp.Tracer("mizan/statements").Start(ctx, "statements.generate")
+		defer span.End()
+	}
+	client, conn, err := statements.Dial(cfg.Addr, creds, tracing.DialOptions()...)
 	if err != nil {
 		return err
 	}

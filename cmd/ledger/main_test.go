@@ -130,9 +130,25 @@ func TestConfigPublisher(t *testing.T) {
 
 func TestPublisherOffKeepsEvents(t *testing.T) {
 	done, err := startPublisher(t.Context(), "ledger", publisherConfig{}, mtlstest.NewCA(t, "ca").Issue("ledger"), false,
-		slog.New(slog.NewTextHandler(io.Discard, nil)))
+		nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	<-done // returns at once: nothing to run, nothing dropped
+}
+
+// Tracing is off unless TRACING_ENDPOINT is set, and a bad endpoint stops the start.
+func TestConfigTracing(t *testing.T) {
+	c, err := loadLedgerConfig(env(tlsEnv), noFiles)
+	if err != nil || c.Tracing.Endpoint != "" {
+		t.Fatalf("default: %+v, %v", c.Tracing, err)
+	}
+	c, err = loadLedgerConfig(env(with(tlsEnv, "TRACING_ENDPOINT", "otel:4317")), noFiles)
+	if err != nil || c.Tracing.Endpoint != "otel:4317" {
+		t.Errorf("set: %+v, %v", c.Tracing, err)
+	}
+	if _, err = loadLedgerConfig(env(with(tlsEnv, "TRACING_ENDPOINT", "http://otel")), noFiles); err == nil ||
+		!strings.Contains(err.Error(), "TRACING_ENDPOINT") {
+		t.Errorf("bad endpoint: %v", err)
+	}
 }
