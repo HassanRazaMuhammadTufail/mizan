@@ -7,12 +7,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/genproto/googleapis/type/date"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -20,6 +18,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
+	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
 )
@@ -231,8 +230,8 @@ type LedgerClient interface {
 	ListEntries(ctx context.Context, in *ledgerv1.ListEntriesRequest, opts ...grpc.CallOption) (*ledgerv1.ListEntriesResponse, error)
 }
 
-// Actor is sent as x-mizan-actor on every ledger call and written in recon's
-// audit log for what the reconciler does.
+// Actor is sent as x-mizan-actor on every ledger and payments call and
+// written in recon's audit log for what the reconciler does.
 const Actor = "system:recon"
 
 // GRPCLedger reads the ledger over its API.
@@ -249,7 +248,7 @@ func civilOf(d *date.Date) time.Time {
 	return time.Date(int(d.GetYear()), time.Month(d.GetMonth()), int(d.GetDay()), 0, 0, 0, 0, time.UTC)
 }
 
-func ledgerCtx(ctx context.Context) context.Context {
+func actorCtx(ctx context.Context) context.Context {
 	return metadata.AppendToOutgoingContext(ctx, "x-mizan-actor", Actor)
 }
 
@@ -258,7 +257,7 @@ var ErrDayNotFound = errors.New("recon: the ledger has no such business day")
 
 // DayClosed implements LedgerSource.
 func (g GRPCLedger) DayClosed(ctx context.Context, d time.Time) (bool, error) {
-	bd, err := g.Client.GetBusinessDay(ledgerCtx(ctx), &ledgerv1.GetBusinessDayRequest{BusinessDate: pbDate(d)})
+	bd, err := g.Client.GetBusinessDay(actorCtx(ctx), &ledgerv1.GetBusinessDayRequest{BusinessDate: pbDate(d)})
 	if status.Code(err) == codes.NotFound {
 		return false, ErrDayNotFound
 	}
@@ -274,7 +273,7 @@ func (g GRPCLedger) DayClosed(ctx context.Context, d time.Time) (bool, error) {
 // be dated date. Holds (pending) move no money and are left out; voids have
 // no entries.
 func (g GRPCLedger) SettlementPostings(ctx context.Context, d time.Time) ([]LedgerPosting, error) {
-	ctx = ledgerCtx(ctx)
+	ctx = actorCtx(ctx)
 	acct, err := g.Client.GetAccount(ctx, &ledgerv1.GetAccountRequest{AccountId: g.SettlementAccountID})
 	if err != nil {
 		return nil, fmt.Errorf("recon: ledger GetAccount: %w", err)
@@ -329,49 +328,71 @@ func (g GRPCLedger) SettlementPostings(ctx context.Context, d time.Time) ([]Ledg
 // Payments
 // ---------------------------------------------------------------------------
 
-// PGPayments reads the payments database over a pool logged in as a member
-// of mizan_payments_reader, which sees masked columns only. It stands in for
-// a payments read RPC (docs/design/reconciliation.md); it writes nothing.
-type PGPayments struct {
-	Pool *pgxpool.Pool
+// PaymentsClient is the part of the payments API reconciliation calls.
+type PaymentsClient interface {
+	ListPaymentsForReconciliation(ctx context.Context, in *paymentsv1.ListPaymentsForReconciliationRequest, opts ...grpc.CallOption) (*paymentsv1.ListPaymentsForReconciliationResponse, error)
 }
 
-// Lookup implements PaymentSource.
-func (p PGPayments) Lookup(ctx context.Context, uetrs, ids []string) ([]Payment, error) {
-	var uu []uuid.UUID
-	for _, s := range ids {
-		if u, err := uuid.Parse(s); err == nil {
-			uu = append(uu, u)
+// Bounds the payments service sets on one ListPaymentsForReconciliation
+// request: keys per request and rows per page.
+const (
+	paymentsKeysPerCall = 500
+	paymentsPageSize    = 500
+)
+
+// GRPCPayments reads payments over the payments API
+// (ListPaymentsForReconciliation, policy {recon}); reconciliation has no
+// access to the payments database. It writes nothing.
+type GRPCPayments struct {
+	Client PaymentsClient
+}
+
+// Lookup implements PaymentSource. The keys go in chunks the service
+// accepts, each read to its last page; a payment that comes back in several
+// chunks (an original and its return asked for separately) is kept once.
+// The result is in id order.
+func (g GRPCPayments) Lookup(ctx context.Context, uetrs, ids []string) ([]Payment, error) {
+	ctx = actorCtx(ctx)
+	seen := map[string]bool{}
+	var out []Payment
+	for len(uetrs) > 0 || len(ids) > 0 {
+		var u, i []string
+		u, uetrs = cut(uetrs, paymentsKeysPerCall)
+		i, ids = cut(ids, paymentsKeysPerCall)
+		token := ""
+		for {
+			resp, err := g.Client.ListPaymentsForReconciliation(ctx, &paymentsv1.ListPaymentsForReconciliationRequest{
+				Uetrs: u, PaymentIds: i, PageSize: paymentsPageSize, PageToken: token})
+			if err != nil {
+				return nil, fmt.Errorf("recon: payments ListPaymentsForReconciliation: %w", err)
+			}
+			for _, p := range resp.GetPayments() {
+				if seen[p.GetId()] {
+					continue
+				}
+				seen[p.GetId()] = true
+				out = append(out, Payment{ID: p.GetId(), Kind: enumName(p.GetKind().String(), "PAYMENT_KIND_"),
+					State: enumName(p.GetState().String(), "PAYMENT_STATE_"), UETR: p.GetUetr(), Currency: p.GetCurrency(),
+					Amount: p.GetAmountMinor(), OriginalID: p.GetOriginalPaymentId()})
+			}
+			if token = resp.GetNextPageToken(); token == "" {
+				break
+			}
 		}
 	}
-	if uetrs == nil {
-		uetrs = []string{}
-	}
-	if uu == nil {
-		uu = []uuid.UUID{}
-	}
-	rows, err := p.Pool.Query(ctx, `
-		WITH base AS (
-		  SELECT id, original_payment_id FROM payments.payments
-		  WHERE uetr = ANY($1::text[]) OR id = ANY($2::uuid[])
-		), linked AS (
-		  SELECT id FROM base
-		  UNION SELECT original_payment_id FROM base WHERE original_payment_id IS NOT NULL
-		  UNION SELECT r.id FROM payments.payments r WHERE r.original_payment_id IN (SELECT id FROM base)
-		)
-		SELECT id::text, kind::text, state::text, coalesce(uetr, ''), currency, amount_minor,
-		       coalesce(original_payment_id::text, '')
-		FROM payments.payments WHERE id IN (SELECT id FROM linked) ORDER BY id`, uetrs, uu)
-	if err != nil {
-		return nil, fmt.Errorf("recon: read payments: %w", err)
-	}
-	out, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (Payment, error) {
-		var x Payment
-		err := r.Scan(&x.ID, &x.Kind, &x.State, &x.UETR, &x.Currency, &x.Amount, &x.OriginalID)
-		return x, err
-	})
-	if err != nil {
-		return nil, fmt.Errorf("recon: read payments: %w", err)
-	}
+	sort.Slice(out, func(a, b int) bool { return out[a].ID < out[b].ID })
 	return out, nil
+}
+
+func cut(s []string, n int) (head, rest []string) {
+	if len(s) <= n {
+		return s, nil
+	}
+	return s[:n], s[n:]
+}
+
+// enumName is the database spelling of a payments enum value:
+// PAYMENT_KIND_OUTBOUND is "outbound".
+func enumName(v, prefix string) string {
+	return strings.ToLower(strings.TrimPrefix(v, prefix))
 }

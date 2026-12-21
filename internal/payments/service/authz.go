@@ -48,6 +48,9 @@ const (
 	StaffAPI = "staffapi"
 	// Prove is the proof harness.
 	Prove = "prove"
+	// Recon is reconciliation (cmd/recon and eod's reconcile step). It
+	// reads payments through ListPaymentsForReconciliation only.
+	Recon = "recon"
 )
 
 // PaymentsPolicy is which service may call which RPC (ADR-007, "Who may do
@@ -56,14 +59,15 @@ const (
 // customer actor may only act on and see their own payments
 // (CUSTOMER_MISMATCH, PAYMENT_NOT_FOUND).
 //
-//	RPC                      api  console  prove
-//	CreateInternalTransfer    x      -       x
-//	CreateOutboundPayment     x      -       x
-//	GetPayment                x      x       x
-//	ListPayments              x      x       x
-//	AddPayee                  x      -       x
-//	ListPayees                x      x       x
-//	DeletePayee               x      -       x
+//	RPC                            api  console  prove  recon
+//	CreateInternalTransfer          x      -       x      -
+//	CreateOutboundPayment           x      -       x      -
+//	GetPayment                      x      x       x      -
+//	ListPayments                    x      x       x      -
+//	AddPayee                        x      -       x      -
+//	ListPayees                      x      x       x      -
+//	DeletePayee                     x      -       x      -
+//	ListPaymentsForReconciliation   -      -       -      x
 //	grpc.health.v1.Health/*  any client with a verified certificate
 //	gRPC reflection          the same (only with GRPC_REFLECTION=true)
 //
@@ -79,6 +83,9 @@ func PaymentsPolicy() Policy {
 		paymentsv1.PaymentService_AddPayee_FullMethodName:               {API, Prove},
 		paymentsv1.PaymentService_ListPayees_FullMethodName:             {API, Console, Prove},
 		paymentsv1.PaymentService_DeletePayee_FullMethodName:            {API, Prove},
+		// Reconciliation only: not even the proof harness, so the one
+		// cross-customer bulk read of payments has a single reader.
+		paymentsv1.PaymentService_ListPaymentsForReconciliation_FullMethodName: {Recon},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

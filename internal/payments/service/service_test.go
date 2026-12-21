@@ -54,6 +54,13 @@ func TestPolicyCoversEveryRPC(t *testing.T) {
 		{paymentsv1.PaymentService_CreateOutboundPayment_FullMethodName, StaffAPI, false},
 		{paymentsv1.PaymentService_CreateInternalTransfer_FullMethodName, StaffAPI, false},
 		{paymentsv1.PaymentService_ListPayments_FullMethodName, "aml", false},
+		{paymentsv1.PaymentService_ListPaymentsForReconciliation_FullMethodName, Recon, true},
+		{paymentsv1.PaymentService_ListPaymentsForReconciliation_FullMethodName, API, false},
+		{paymentsv1.PaymentService_ListPaymentsForReconciliation_FullMethodName, Console, false},
+		{paymentsv1.PaymentService_ListPaymentsForReconciliation_FullMethodName, Prove, false},
+		{paymentsv1.PaymentService_ListPaymentsForReconciliation_FullMethodName, "staffapi", false},
+		{paymentsv1.PaymentService_GetPayment_FullMethodName, Recon, false},
+		{paymentsv1.PaymentService_ListPayments_FullMethodName, Recon, false},
 		{"/mizan.payments.v1.PaymentService/Unknown", Prove, false},
 	} {
 		if got := p.Allows(c.method, c.svc); got != c.want {

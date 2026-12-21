@@ -28,15 +28,20 @@ import (
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	"github.com/testcontainers/testcontainers-go/wait"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
+	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/ledgertest"
 	ledgersvc "github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/service"
 	ledgerstore "github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/store"
+	paymentssvc "github.com/HassanRazaMuhammadTufail/mizan/internal/payments/service"
+	paymentsstore "github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls/mtlstest"
@@ -67,7 +72,7 @@ func repoRoot(t testing.TB) string {
 // and migrated as every environment does it.
 type dbs struct {
 	paySuper    *pgxpool.Pool // fixtures
-	payReader   *pgxpool.Pool // what reconciliation reads with
+	payApp      *pgxpool.Pool // the payments service's own login; recon has none
 	reconApp    *pgxpool.Pool
 	reconAudit  *pgxpool.Pool
 	reconOwner  *pgxpool.Pool
@@ -121,7 +126,7 @@ func newDBs(t *testing.T) dbs {
 	out.paySuper = open("postgres", "test", "payments")
 	for _, q := range []string{
 		fmt.Sprintf("ALTER ROLE mizan_payments_migrate PASSWORD '%s'", password),
-		fmt.Sprintf("CREATE ROLE recon_payments_reader LOGIN PASSWORD '%s' IN ROLE mizan_payments_reader", password),
+		fmt.Sprintf("CREATE ROLE payments_svc LOGIN PASSWORD '%s' IN ROLE mizan_payments_app", password),
 		fmt.Sprintf("ALTER ROLE mizan_recon_migrate PASSWORD '%s'", password),
 		fmt.Sprintf("CREATE ROLE recon_svc LOGIN PASSWORD '%s' IN ROLE mizan_recon_app", password),
 		fmt.Sprintf("CREATE ROLE recon_audit LOGIN PASSWORD '%s' IN ROLE mizan_recon_auditor", password),
@@ -147,7 +152,7 @@ func newDBs(t *testing.T) dbs {
 	}
 	migrate("mizan_payments_migrate", "payments", "payments")
 	out.reconMigrat = migrate("mizan_recon_migrate", "recon", "recon")
-	out.payReader = open("recon_payments_reader", password, "payments")
+	out.payApp = open("payments_svc", password, "payments")
 	out.reconApp = open("recon_svc", password, "recon")
 	out.reconAudit = open("recon_audit", password, "recon")
 	out.reconOwner = open("mizan_recon_migrate", password, "recon")
@@ -194,7 +199,16 @@ type env struct {
 	store    recon.PGStore
 	prove    ledgerv1.LedgerServiceClient
 	ledgerAs func(name string) ledgerv1.LedgerServiceClient
+	// paymentsAs is a payments API client with the named certificate.
+	paymentsAs func(name string) paymentsv1.PaymentServiceClient
 }
+
+// noLedger and noCustomers satisfy the payments service's constructor;
+// the reconciliation read calls neither.
+type (
+	noLedger    struct{ paymentssvc.Ledger }
+	noCustomers struct{ paymentssvc.Customers }
+)
 
 func ibanOf(t *testing.T, bank, n string) string {
 	t.Helper()
@@ -275,6 +289,49 @@ func newEnv(t *testing.T, d0 time.Time, extra ...string) *env {
 		t.Fatal(err)
 	}
 
+	// The payments service as it runs: mTLS, certificate identity and its
+	// production policy, in which only "recon" may call
+	// ListPaymentsForReconciliation. Reconciliation reads payments through
+	// it with the "recon" certificate; it has no payments database login.
+	pcfg, err := mtls.ServerConfig(ca.Issue("payments"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pst, err := paymentsstore.New(e.d.payApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	psvc, err := paymentssvc.New(paymentssvc.Deps{Store: pst, Ledger: noLedger{}, Customers: noCustomers{},
+		Identity: paymentssvc.CertIdentity{}, Logger: quiet})
+	if err != nil {
+		t.Fatal(err)
+	}
+	psrv := paymentssvc.NewGRPCServer(psvc, paymentssvc.ServerOptions{Credentials: credentials.NewTLS(pcfg),
+		Policy: paymentssvc.PaymentsPolicy(), Caller: paymentssvc.CertService, Logger: quiet})
+	pln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() { _ = psrv.Serve(pln) }()
+	t.Cleanup(func() {
+		c, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		psrv.Stop(c)
+	})
+	paymentsAs := func(name string) paymentsv1.PaymentServiceClient {
+		cfg, err := mtls.ClientConfig(ca.Issue(name), "payments")
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn, err := grpc.NewClient(pln.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(cfg)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		return paymentsv1.NewPaymentServiceClient(conn)
+	}
+	e.paymentsAs = paymentsAs
+
 	// The rail, over mTLS, with Mizan ("payments") and another bank. No
 	// callbacks: these tests drive the payments side themselves.
 	railFiles := ca.Issue("simulators")
@@ -308,7 +365,7 @@ func newEnv(t *testing.T, d0 time.Time, extra ...string) *env {
 	e.rec = &recon.Reconciler{
 		Rail:                recon.RailStatements{BaseURL: e.railURL, Client: e.mizan, Accounts: []string{e.orig, e.custIBAN}},
 		Ledger:              recon.GRPCLedger{Client: ledgerAs(recon.Service), SettlementAccountID: e.settle},
-		Payments:            recon.PGPayments{Pool: e.d.payReader},
+		Payments:            recon.GRPCPayments{Client: paymentsAs(recon.Service)},
 		Store:               e.store,
 		SettlementAccountID: e.settle,
 		Logger:              slog.New(slog.NewJSONHandler(e.logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
@@ -769,6 +826,21 @@ func TestIntegrationReconciliation(t *testing.T) {
 		if st["missing_payment:uetr:"+i4.uetr] != recon.StatusCleared || st["missing_posting:uetr:"+i4.uetr] != recon.StatusOpen ||
 			st["amount_mismatch:uetr:"+i3.uetr] != recon.StatusResolved || len(bs) != 6 {
 			t.Fatalf("statuses %v", st)
+		}
+	})
+
+	t.Run("payments answers recon only", func(t *testing.T) {
+		req := &paymentsv1.ListPaymentsForReconciliationRequest{Uetrs: []string{o1.uetr, i1.uetr}}
+		md := metadata.AppendToOutgoingContext(ctx, "x-mizan-actor", recon.Actor)
+		resp, err := e.paymentsAs(recon.Service).ListPaymentsForReconciliation(md, req)
+		if err != nil || len(resp.GetPayments()) != 2 {
+			t.Fatalf("recon: %v %v", resp, err)
+		}
+		for _, cn := range []string{"api", "console", "prove", "eod", "statements", "payments"} {
+			_, err := e.paymentsAs(cn).ListPaymentsForReconciliation(md, req)
+			if status.Code(err) != codes.PermissionDenied {
+				t.Errorf("%s: %v", cn, err)
+			}
 		}
 	})
 

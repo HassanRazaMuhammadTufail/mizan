@@ -552,6 +552,32 @@ func (s *Store) ListCustomerPayments(ctx context.Context, id db.Identity, custom
 	return out, err
 }
 
+// ReconPayment is a payment as reconciliation reads it: no counterparty,
+// customer, account or reference columns.
+type ReconPayment = sqlcgen.ListPaymentsForReconciliationRow
+
+// ListPaymentsForReconciliation returns up to limit payments with one of
+// uetrs or ids, the payments those return and their returns, in id order
+// after afterID (uuid.Nil for the first page).
+func (s *Store) ListPaymentsForReconciliation(ctx context.Context, id db.Identity, uetrs []string, ids []uuid.UUID,
+	afterID uuid.UUID, limit int32,
+) ([]ReconPayment, error) {
+	if uetrs == nil {
+		uetrs = []string{}
+	}
+	if ids == nil {
+		ids = []uuid.UUID{}
+	}
+	var out []ReconPayment
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.ListPaymentsForReconciliation(ctx, sqlcgen.ListPaymentsForReconciliationParams{
+			Uetrs: uetrs, Ids: ids, AfterID: afterID, MaxRows: limit,
+		})
+		return err
+	})
+	return out, err
+}
+
 // Limits are the debtor's limits in the payment's currency, in minor units.
 type Limits struct {
 	Single, Daily, Monthly int64
