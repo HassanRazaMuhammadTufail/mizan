@@ -38,3 +38,5 @@ services:
     environment: *tracing
   eod:
     environment: *tracing
+  customers:
+    environment: *tracing
