@@ -30,6 +30,9 @@ type ServerOptions struct {
 	Caller     CallerFunc
 	Reflection bool
 	Logger     *slog.Logger
+	// Extra are further server options, for tracing (otel
+	// Provider.ServerOptions, with otel.PublicEndpoint: payments is behind Kong).
+	Extra []grpc.ServerOption
 }
 
 // Server is the payments gRPC server with its health service.
@@ -58,11 +61,11 @@ func NewGRPCServer(svc paymentsv1.PaymentServiceServer, o ServerOptions) *Server
 		unary = append(unary, AuthorizeUnary(o.Policy, caller))
 		stream = append(stream, AuthorizeStream(o.Policy, caller))
 	}
-	gs := grpc.NewServer(
+	gs := grpc.NewServer(append([]grpc.ServerOption{
 		grpc.Creds(creds),
 		grpc.ChainUnaryInterceptor(unary...),
 		grpc.ChainStreamInterceptor(stream...),
-	)
+	}, o.Extra...)...)
 	paymentsv1.RegisterPaymentServiceServer(gs, svc)
 	hs := health.NewServer()
 	hs.SetServingStatus(paymentsv1.PaymentService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)

@@ -36,11 +36,11 @@ func New(c customersv1.CustomerServiceClient) *Client { return &Client{customers
 
 // Dial connects to the customers service at addr. A nil creds is plaintext,
 // for tests only. The connection is lazy.
-func Dial(addr string, creds credentials.TransportCredentials) (*Client, *grpc.ClientConn, error) {
+func Dial(addr string, creds credentials.TransportCredentials, opts ...grpc.DialOption) (*Client, *grpc.ClientConn, error) {
 	if creds == nil {
 		creds = insecure.NewCredentials()
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds))
+	conn, err := grpc.NewClient(addr, append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, opts...)...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("customersclient: dial: %w", err)
 	}

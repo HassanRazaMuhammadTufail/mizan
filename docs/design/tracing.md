@@ -1,9 +1,9 @@
 # Tracing: OpenTelemetry across gRPC and Kafka
 
 **Status:** accepted · task P4.5 (#40). The platform (#149), the wiring of
-ledger, cards, product, AML, statements, cardnet, eod and customers, and the
-`obs` compose overlay with a trace viewer are built. payments is wired by
-its own change: its exact steps are under "Still to wire".
+ledger, cards, product, AML, statements, cardnet, eod, customers and
+payments, and the `obs` compose overlay with a trace viewer are built: every
+service is wired.
 
 One trace follows a change from the API call that makes it, through the
 services it calls, into the outbox, across Kafka and into every consumer that
@@ -171,28 +171,31 @@ a `defer` that runs after the span ends; every ledger call is then a child in on
 | statements | n/a | ledger (`DialOptions()`) | n/a | n/a | wired, root span |
 | cardnet | none | none | none | none | config, logs with `trace_id`, shutdown only: nothing to span yet |
 | customers | `ServerOptions()` | ledger (`DialOptions()`) | as ledger | none | wired |
-| payments | `ServerOptions(otel.PublicEndpoint())` | ledger, customers, rail | `TracerProvider: tracing.TracerProvider()` | none | to wire |
+| payments | `ServerOptions(otel.PublicEndpoint())` | ledger, customers (`DialOptions()`), rail (`HTTPTransport`) | none yet: payments has no outbox (below) | none | wired |
 | eod | n/a | ledger (`statements.Dial`, close-day, product, recon: all `DialOptions()`) | n/a | n/a | wired, root span |
 
 Services that write events from a gRPC handler need nothing more:
 `outbox.Write` picks up the server span from the handler's ctx.
 
-### Still to wire
+### Payments
 
-Each is the pattern above; `ledgerclient.Dial`, `statements.Dial`,
-`ServerOptions.Extra` and `startPublisher`'s provider argument already exist
-for the services listed here, and customers is done (its pattern is the model).
+Payments sits behind Kong, so `opts.Extra = tracing.ServerOptions(otel.PublicEndpoint())`:
+a call that reaches it starts a new trace and only links to the caller's
+`traceparent`, so a client outside the mesh cannot pick trace ids or force
+sampling. Its ledger and customers clients (`ledgerclient.Dial`,
+`customersclient.Dial`) take `tracing.DialOptions()...`; the `x-mizan-*`
+metadata is untouched. The rail client uses `Provider.HTTPTransport`
+(`internal/platform/otel/http.go`): a client span named by the method only,
+with `http.request.method`, `http.response.status_code`, `server.address` and
+`server.port` (all allow-listed), and `traceparent`/`tracestate` headers; never
+the URL path or query, headers or bodies (pacs.008 carries names and IBANs).
 
-- **payments** (`cmd/payments/main.go`, `internal/payments/service/server.go`,
-  `internal/payments/ledgerclient`, `internal/payments/customersclient`, the
-  rail client): as customers, but `opts.Extra =
-  tracing.ServerOptions(otel.PublicEndpoint())` (it is behind Kong), and the
-  ledger, customers and rail connections all take `tracing.DialOptions()...`.
-  Its outbox publisher gets `TracerProvider: tracing.TracerProvider()`: this
-  is what carries a payment's trace through Kafka into AML. Trace context is
-  never identity: leave the `x-mizan-*` metadata alone.
-- Then add `payments` to `deploy/obs/compose.obs.yaml`
-  (`environment: *tracing`).
+**The outbox publisher is not wired because payments has no outbox yet**
+(`docs/design/events.md`: `payments.events.v1` is "not yet"; phase 4). When
+`payments.outbox` lands, `outbox.Write` in the handler's transaction already
+stores the server span, and the publisher takes
+`TracerProvider: tracing.TracerProvider()` like `cmd/ledger`'s `startPublisher`:
+that is what carries a payment's trace through Kafka into AML.
 
 ## Trying it
 
@@ -215,17 +218,23 @@ the overlay out and tracing is off.
 |---|---|
 | `ledger/service`, `aml/service`, `customers/service`: `TestServerOptionsExtraTraces` | a call to the server with `ServerOptions.Extra` makes a server span, the remote child of the caller's client span, with allow-listed attributes only (helper: `otel/oteltest`) |
 | `cards/ledgerclient`, `product/ledgerclient`, `customers/ledgerclient`, `statements`: `TestDialTraces` | the service's `Dial` with `DialOptions()` makes client spans the server continues |
-| `cmd/ledger`, `cmd/aml`, `cmd/customers`: `TestConfigTracing` | `TRACING_ENDPOINT` unset: tracing config empty; malformed endpoint refuses to start |
+| `payments/service.TestServerOptionsExtraTraces` | as above, for payments |
+| `payments/ledgerclient`, `payments/customersclient`: `TestDialTraces` | as above |
 | `customers/service.TestNoPersonalDataInCustomersSpans` | traced CreateCustomer (create, replay, duplicate) and GetCustomer through the real service export no span with the test customer's name, Emirates ID, phone, email or IBAN |
+| `payments/service.TestNoPersonalDataInPaymentsSpans` | traced AddPayee, CreateOutboundPayment (ledger, customers, rail) and GetPayment export no span containing the payee's name, IBANs, BIC, the payer's reference or the UETR; the server, ledger, customers and rail spans exist (needs Docker) |
+| `otel.TestHTTPTransportTraces` | rail client span under the caller's span, `traceparent` sent, allow-listed attributes, no path, query, header or body |
+| `cmd/ledger`, `cmd/aml`, `cmd/customers`, `cmd/payments`: `TestConfigTracing` | `TRACING_ENDPOINT` unset: tracing config empty; malformed endpoint refuses to start |
 | every existing test | `Extra`/`opts` are optional: nothing changed with tracing off |
 
-Ledger to AML in one trace is not tested end to end: AML consumes
-`payments.events.v1`, written by payments, not the ledger's topic, so the
-path is payments to ledger (gRPC), payments outbox, Kafka, AML. The parts
-are tested: gRPC propagation above and in `otel_test.go`, and
+Payments to AML in one trace is not tested end to end. AML consumes
+`payments.events.v1`, which payments will write through its outbox, and that
+outbox does not exist yet, so a payment's gRPC call has no outbox row to
+carry its trace to Kafka. The parts are tested: gRPC propagation above and in
+`otel_test.go`, payments' own spans (`TestNoPersonalDataInPaymentsSpans`) and
 `inbox.TestTraceFollowsEventThroughKafka` for outbox, Kafka and the consumer
-span on the shared test Postgres and Kafka. The AML consumer's handler runs
-under that span. A full payments-to-AML test belongs with payments' wiring.
+span on the shared test Postgres and Kafka. The end-to-end test belongs with
+the payments outbox: a traced `CreateOutboundPayment` whose settlement event
+reaches the AML consumer with one trace id.
 
 ## Not done here
 

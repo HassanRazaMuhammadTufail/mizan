@@ -40,6 +40,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/envelope"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/screening"
 )
 
@@ -176,7 +177,12 @@ func dial(t *testing.T, addr string) *grpc.ClientConn {
 // newEnv runs the real ledger and the real customers service in process,
 // each on its own migrated Postgres, with their per-RPC policies, and the
 // payments service over gRPC with its policy, all as their app roles.
-func newEnv(t *testing.T, opts ...func(*env, *Deps)) *env {
+func newEnv(t *testing.T, opts ...func(*env, *Deps)) *env { return newEnvTraced(t, nil, opts...) }
+
+// newEnvTraced is newEnv with tracing: the payments server and its ledger
+// and customers connections use tp as cmd/payments does (a nil tp traces
+// nothing).
+func newEnvTraced(t *testing.T, tp *otel.Provider, opts ...func(*env, *Deps)) *env {
 	t.Helper()
 	e := &env{ldb: ledgertest.New(t), cdb: customerstest.New(t), pdb: paymentstest.New(t), logs: &syncBuffer{}}
 	ctx := context.Background()
@@ -233,12 +239,12 @@ func newEnv(t *testing.T, opts ...func(*env, *Deps)) *env {
 	e.settlement = a.GetId()
 
 	// Payments.
-	pl, pconn, err := ledgerclient.Dial(lln.Addr().String(), nil)
+	pl, pconn, err := ledgerclient.Dial(lln.Addr().String(), nil, tp.DialOptions()...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = pconn.Close() })
-	pc, pcconn, err := customersclient.Dial(cln.Addr().String(), nil)
+	pc, pcconn, err := customersclient.Dial(cln.Addr().String(), nil, tp.DialOptions()...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +273,8 @@ func newEnv(t *testing.T, opts ...func(*env, *Deps)) *env {
 		t.Fatal(err)
 	}
 	e.svc.crash = e.crashPoint
-	psrv := NewGRPCServer(e.svc, ServerOptions{Policy: PaymentsPolicy(), Caller: MetadataService, Logger: log})
+	psrv := NewGRPCServer(e.svc, ServerOptions{Policy: PaymentsPolicy(), Caller: MetadataService, Logger: log,
+		Extra: tp.ServerOptions(otel.PublicEndpoint())})
 	pln := listen(t)
 	go func() { _ = psrv.Serve(pln) }()
 	t.Cleanup(func() { psrv.Stop(ctx) })

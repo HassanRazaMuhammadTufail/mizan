@@ -58,11 +58,11 @@ func New(c ledgerv1.LedgerServiceClient) *Client { return &Client{ledger: c} }
 // Dial connects to the ledger at addr. A nil creds is plaintext, for tests
 // only (cmd/payments refuses it unless GRPC_INSECURE_FOR_TESTS=true). The
 // connection is lazy: nothing is sent until the first call.
-func Dial(addr string, creds credentials.TransportCredentials) (*Client, *grpc.ClientConn, error) {
+func Dial(addr string, creds credentials.TransportCredentials, opts ...grpc.DialOption) (*Client, *grpc.ClientConn, error) {
 	if creds == nil {
 		creds = insecure.NewCredentials()
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds))
+	conn, err := grpc.NewClient(addr, append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, opts...)...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("ledgerclient: dial: %w", err)
 	}

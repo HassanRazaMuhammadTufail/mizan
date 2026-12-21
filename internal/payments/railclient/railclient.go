@@ -74,8 +74,9 @@ type Client struct {
 // New returns a client of the rail at baseURL (https://host:port). tlsCfg
 // presents the payments certificate and verifies the rail's
 // (mtls.ClientConfig); timeout bounds one submission, after which its
-// outcome is Unknown.
-func New(baseURL string, tlsCfg *tls.Config, timeout time.Duration) (*Client, error) {
+// outcome is Unknown. wrap, if given, wraps the HTTP transport (tracing:
+// otel Provider.HTTPTransport).
+func New(baseURL string, tlsCfg *tls.Config, timeout time.Duration, wrap ...func(http.RoundTripper) http.RoundTripper) (*Client, error) {
 	u, err := url.Parse(baseURL)
 	if err != nil || u.Scheme != "https" || u.Host == "" {
 		return nil, errors.New("railclient: the rail URL must be https://host:port")
@@ -86,8 +87,12 @@ func New(baseURL string, tlsCfg *tls.Config, timeout time.Duration) (*Client, er
 	if timeout <= 0 {
 		return nil, errors.New("railclient: the timeout must be positive")
 	}
+	var rt http.RoundTripper = &http.Transport{TLSClientConfig: tlsCfg.Clone(), ForceAttemptHTTP2: true}
+	for _, w := range wrap {
+		rt = w(rt)
+	}
 	return &Client{
-		http:      &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tlsCfg.Clone(), ForceAttemptHTTP2: true}},
+		http:      &http.Client{Timeout: timeout, Transport: rt},
 		url:       strings.TrimSuffix(u.String(), "/") + "/v1/pacs008",
 		returnURL: strings.TrimSuffix(u.String(), "/") + "/v1/pacs004",
 	}, nil

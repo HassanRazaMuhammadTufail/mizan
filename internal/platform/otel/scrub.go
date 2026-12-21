@@ -38,6 +38,9 @@ var AllowedAttributes = map[attribute.Key]bool{
 	"network.peer.port":    true,
 	"network.transport":    true,
 	"network.type":         true,
+	// HTTP client (HTTPTransport): method, status and endpoint, never the URL.
+	"http.request.method":       true,
+	"http.response.status_code": true,
 	// Kafka (outbox publisher, inbox consumer).
 	"messaging.system":                   true,
 	"messaging.operation.type":           true,

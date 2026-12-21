@@ -31,6 +31,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls/mtlstest"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/rail"
 )
 
@@ -68,7 +69,11 @@ func (r *railEnv) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 // newOutboundEnv is newEnv with the rail: the payments service submits to
 // it with the "payments" certificate, and the rail calls the payments
 // callback endpoint (the service's RailCallbackHandler) with "simulators".
-func newOutboundEnv(t *testing.T) *env {
+func newOutboundEnv(t *testing.T) *env { return newOutboundEnvTraced(t, nil) }
+
+// newOutboundEnvTraced is newOutboundEnv with tracing as in newEnvTraced,
+// including the rail client's HTTP transport.
+func newOutboundEnvTraced(t *testing.T, tp *otel.Provider) *env {
 	t.Helper()
 	if testing.Short() {
 		t.Skip("integration test needs Docker; skipped with -short")
@@ -122,11 +127,11 @@ func newOutboundEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	// A short submit timeout, so the rail's timeout fault is quick.
-	rc, err := railclient.New(rs.URL, ctls, time.Second)
+	rc, err := railclient.New(rs.URL, ctls, time.Second, tp.HTTPTransport)
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := newEnv(t, func(e *env, d *Deps) {
+	e := newEnvTraced(t, tp, func(e *env, d *Deps) {
 		e.originators = &originatorSwitch{Customers: d.Customers}
 		d.Customers = e.originators
 		d.Rail = toggleRail{Rail: rc, down: &e.returnsDown}
