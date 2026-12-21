@@ -20,10 +20,13 @@ import (
 	"github.com/twmb/franz-go/pkg/kerr"
 	"github.com/twmb/franz-go/pkg/kgo"
 	"github.com/twmb/franz-go/pkg/kmsg"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 
 	eventsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 // Defaults of Config.
@@ -115,6 +118,12 @@ type Config struct {
 	RetryBackoff time.Duration
 	// Logger defaults to slog.Default().
 	Logger *slog.Logger
+	// TracerProvider, if set, gives each record a consumer span, child of
+	// the producer's span from the envelope's trace context, and runs the
+	// handler under it: events the handler writes to its own outbox then
+	// continue the same trace. Nil (the default, and otel.Provider's
+	// TracerProvider while tracing is off) traces nothing.
+	TracerProvider trace.TracerProvider
 }
 
 // Stats is a snapshot of one consumer's counters.
@@ -329,8 +338,18 @@ var errNothingToCommit = errors.New("inbox: nothing to commit")
 // dead-lettered. Transient errors are retried here until ctx ends, so the
 // partition never moves past an unfinished record. It returns ctx's error
 // if ctx ended first.
-func (c *Consumer) process(ctx context.Context, r *kgo.Record) error {
+func (c *Consumer) process(ctx context.Context, r *kgo.Record) (perr error) {
 	ev, reason, derr := decode(r)
+	var outcome string // for the span
+	var attempts int
+	if c.cfg.TracerProvider != nil {
+		var span trace.Span
+		ctx, span = c.startSpan(ctx, r, ev, derr)
+		defer func() {
+			span.SetAttributes(attribute.String(otel.AttrOutcome, outcome), attribute.Int(otel.AttrAttempts, attempts))
+			otel.EndSpan(span, perr)
+		}()
+	}
 	backoff := c.cfg.RetryBackoff
 	for attempt := 1; ; attempt++ {
 		var res result
@@ -343,6 +362,7 @@ func (c *Consumer) process(ctx context.Context, r *kgo.Record) error {
 		} else {
 			res, err = c.apply(ctx, r, ev)
 		}
+		outcome, attempts = res.outcome, attempt
 		if err == nil {
 			c.finish(r, ev, res, derr)
 			c.finished++
@@ -355,6 +375,7 @@ func (c *Consumer) process(ctx context.Context, r *kgo.Record) error {
 			return ctx.Err()
 		}
 		c.fail()
+		trace.SpanFromContext(ctx).AddEvent("retry") // a no-op without a span
 		c.log.Warn("inbox: record not applied; retrying", "topic", r.Topic, "partition", r.Partition,
 			"offset", r.Offset, "attempt", attempt, "err", err)
 		if !sleep(ctx, backoff) {
@@ -362,6 +383,19 @@ func (c *Consumer) process(ctx context.Context, r *kgo.Record) error {
 		}
 		backoff = min(backoff*2, MaxRetryBackoff)
 	}
+}
+
+// startSpan starts the record's consumer span (StartProcess).
+func (c *Consumer) startSpan(ctx context.Context, r *kgo.Record, ev Event, derr error) (context.Context, trace.Span) {
+	m := otel.Message{Topic: r.Topic, Partition: r.Partition, Offset: r.Offset, Group: c.cfg.Group}
+	var tp, ts string
+	if derr == nil {
+		e := ev.Envelope
+		m.EventID, m.EventType, m.AggregateType = ev.EventID.String(), e.GetEventType(), e.GetAggregateType()
+		m.Sequence = int64(e.GetSequence()) // #nosec G115 -- decode refuses sequences above MaxInt64
+		tp, ts = e.GetTrace().GetTraceparent(), e.GetTrace().GetTracestate()
+	}
+	return otel.StartProcess(ctx, c.cfg.TracerProvider, tp, ts, m)
 }
 
 // apply runs inbox_apply and, if the event is next in its stream, the

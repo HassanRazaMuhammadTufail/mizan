@@ -13,11 +13,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	eventsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 // ContentType is the content-type header of every published record.
@@ -59,6 +61,11 @@ type Config struct {
 	DeliveryTimeout time.Duration
 	// Logger defaults to slog.Default().
 	Logger *slog.Logger
+	// TracerProvider, if set, gives each record written with a trace
+	// context a producer span, child of that context, whose own context is
+	// what the record carries. Nil (the default, and otel.Provider's
+	// TracerProvider while tracing is off) sends the stored context as is.
+	TracerProvider trace.TracerProvider
 }
 
 // Stats is a snapshot of one publisher's counters.
@@ -359,10 +366,12 @@ var errMark = errors.New("outbox: mark published")
 // failed event is resent together with everything after it.
 func (p *Publisher) publish(conn *pgx.Conn, client *kgo.Client, rows []row) error {
 	p.batches++
+	spans := p.startSpans(rows)
 	recs := make([]*kgo.Record, len(rows))
 	for i := range rows {
 		rec, err := rows[i].record()
 		if err != nil {
+			endSpans(spans, nil, err)
 			return err
 		}
 		recs[i] = rec
@@ -396,6 +405,9 @@ func (p *Publisher) publish(conn *pgx.Conn, client *kgo.Client, rows []row) erro
 			}
 		}
 	}
+	if spans != nil {
+		endSpans(spans, func(i int) error { return failed[recs[i]] }, nil)
+	}
 	blocked := map[string]bool{}
 	ids := make([]int64, 0, len(rows))
 	for i := range rows {
@@ -420,6 +432,40 @@ func (p *Publisher) publish(conn *pgx.Conn, client *kgo.Client, rows []row) erro
 		return fmt.Errorf("outbox: %d of %d records failed: %w", len(failed), len(recs), firstErr)
 	}
 	return nil
+}
+
+// startSpans starts a producer span for each row that has a trace context
+// and replaces the row's context with the span's. Nil if tracing is off.
+func (p *Publisher) startSpans(rows []row) []trace.Span {
+	tp := p.cfg.TracerProvider
+	if tp == nil {
+		return nil
+	}
+	spans := make([]trace.Span, len(rows))
+	for i := range rows {
+		r := &rows[i]
+		if r.traceparent == "" {
+			continue
+		}
+		ctx, span := otel.StartPublish(context.Background(), tp, r.traceparent, r.tracestate, otel.Message{
+			Topic: r.topic, EventID: r.eventID, EventType: r.evType, AggregateType: r.aggType, Sequence: r.seq,
+		})
+		spans[i] = span
+		r.traceparent, r.tracestate = otel.TraceHeaders(ctx)
+	}
+	return spans
+}
+
+// endSpans ends the spans startSpans began: with each record's error from
+// errOf if given, else with err.
+func endSpans(spans []trace.Span, errOf func(i int) error, err error) {
+	for i, s := range spans {
+		e := err
+		if errOf != nil {
+			e = errOf(i)
+		}
+		otel.EndSpan(s, e)
+	}
 }
 
 func (p *Publisher) mark(conn *pgx.Conn, ids []int64) error {
