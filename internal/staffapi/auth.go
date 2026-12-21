@@ -201,6 +201,8 @@ type (
 	changeTarget   interface{ GetChangeId() string }
 	paymentTarget  interface{ GetPaymentId() string }
 	accountTarget  interface{ GetAccountId() string }
+	alertTarget    interface{ GetAlertId() string }
+	strTarget      interface{ GetStrId() string }
 )
 
 func targets(req any) []any {
@@ -224,6 +226,12 @@ func targets(req any) []any {
 	}
 	if r, ok := req.(accountTarget); ok {
 		add("account_id", r.GetAccountId())
+	}
+	if r, ok := req.(alertTarget); ok {
+		add("alert_id", r.GetAlertId())
+	}
+	if r, ok := req.(strTarget); ok {
+		add("str_id", r.GetStrId())
 	}
 	return out
 }

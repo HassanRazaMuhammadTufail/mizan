@@ -4,8 +4,10 @@ import (
 	"context"
 	"log/slog"
 	"slices"
+	"strings"
 	"time"
 
+	"google.golang.org/genproto/googleapis/rpc/errdetails"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -13,6 +15,7 @@ import (
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	amlv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/aml/v1"
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
@@ -31,6 +34,7 @@ type Backends struct {
 	Customers customersv1.CustomerServiceClient
 	Payments  paymentsv1.PaymentServiceClient
 	Ledger    ledgerv1.LedgerServiceClient
+	Aml       amlv1.AmlServiceClient
 }
 
 // Server implements staffv1.StaffServiceServer. Every handler runs after
@@ -38,14 +42,15 @@ type Backends struct {
 // as the staff API with x-mizan-actor: user:<sub>.
 type Server struct {
 	staffv1.UnimplementedStaffServiceServer
-	b       Backends
-	makers  map[customersv1.ChangeKind][]string
-	timeout time.Duration
+	b          Backends
+	makers     map[customersv1.ChangeKind][]string
+	strReaders []string
+	timeout    time.Duration
 }
 
 // NewServer returns the staff API over b.
 func NewServer(b Backends) *Server {
-	return &Server{b: b, makers: MakerRoles(), timeout: DefaultBackendTimeout}
+	return &Server{b: b, makers: MakerRoles(), strReaders: StrReaders(), timeout: DefaultBackendTimeout}
 }
 
 // SetTimeout sets the per-call backend deadline; zero or less keeps the
@@ -368,4 +373,205 @@ func (s *Server) ListEntries(ctx context.Context, req *staffv1.ListEntriesReques
 		return nil, err
 	}
 	return &staffv1.ListEntriesResponse{Items: r.GetItems(), NextPageToken: r.GetNextPageToken()}, nil
+}
+
+// ListAlerts implements staffv1.StaffServiceServer.
+func (s *Server) ListAlerts(ctx context.Context, req *staffv1.ListAlertsRequest) (*staffv1.ListAlertsResponse, error) {
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.ListAlertsResponse, error) {
+		return s.b.Aml.ListAlerts(c, &amlv1.ListAlertsRequest{
+			Statuses: req.GetStatuses(), Rule: req.GetRule(), CustomerId: req.GetCustomerId(), AssignedTo: req.GetAssignedTo(),
+			PageSize: req.GetPageSize(), PageToken: req.GetPageToken(),
+		})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.ListAlertsResponse{Alerts: r.GetAlerts(), NextPageToken: r.GetNextPageToken()}, nil
+}
+
+// GetAlert implements staffv1.StaffServiceServer.
+func (s *Server) GetAlert(ctx context.Context, req *staffv1.GetAlertRequest) (*staffv1.GetAlertResponse, error) {
+	if err := required("alert_id", req.GetAlertId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.GetAlertResponse, error) {
+		return s.b.Aml.GetAlert(c, &amlv1.GetAlertRequest{AlertId: req.GetAlertId()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.GetAlertResponse{Alert: r.GetAlert(), History: r.GetHistory()}, nil
+}
+
+// AssignAlert implements staffv1.StaffServiceServer.
+func (s *Server) AssignAlert(ctx context.Context, req *staffv1.AssignAlertRequest) (*staffv1.AssignAlertResponse, error) {
+	if err := required("alert_id", req.GetAlertId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.AssignAlertResponse, error) {
+		return s.b.Aml.AssignAlert(c, &amlv1.AssignAlertRequest{AlertId: req.GetAlertId(), Assignee: req.GetAssignee()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.AssignAlertResponse{Alert: r.GetAlert()}, nil
+}
+
+// CloseAlert implements staffv1.StaffServiceServer.
+func (s *Server) CloseAlert(ctx context.Context, req *staffv1.CloseAlertRequest) (*staffv1.CloseAlertResponse, error) {
+	if err := required("alert_id", req.GetAlertId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.CloseAlertResponse, error) {
+		return s.b.Aml.CloseAlert(c, &amlv1.CloseAlertRequest{AlertId: req.GetAlertId(), Reason: req.GetReason()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.CloseAlertResponse{Alert: r.GetAlert()}, nil
+}
+
+// EscalateAlert implements staffv1.StaffServiceServer.
+func (s *Server) EscalateAlert(ctx context.Context, req *staffv1.EscalateAlertRequest) (*staffv1.EscalateAlertResponse, error) {
+	if err := required("alert_id", req.GetAlertId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.EscalateAlertResponse, error) {
+		return s.b.Aml.EscalateAlert(c, &amlv1.EscalateAlertRequest{AlertId: req.GetAlertId()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.EscalateAlertResponse{Alert: r.GetAlert()}, nil
+}
+
+// DraftStr implements staffv1.StaffServiceServer. The narrative goes to the
+// AML service and nowhere else: the audit line has the alert id only.
+func (s *Server) DraftStr(ctx context.Context, req *staffv1.DraftStrRequest) (*staffv1.DraftStrResponse, error) {
+	if err := required("alert_id", req.GetAlertId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.DraftStrResponse, error) {
+		return s.b.Aml.DraftStr(c, &amlv1.DraftStrRequest{AlertId: req.GetAlertId(), Typology: req.GetTypology(), Narrative: req.GetNarrative()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.DraftStrResponse{Str: r.GetStr()}, nil
+}
+
+// readsAllStrs reports whether the caller may read every STR case, not just
+// the ones they drafted.
+func (s *Server) readsAllStrs(ctx context.Context) (Principal, bool) {
+	p, _ := PrincipalFrom(ctx)
+	for _, r := range s.strReaders {
+		if slices.Contains(p.Roles, r) {
+			return p, true
+		}
+	}
+	return p, false
+}
+
+// errStrNotFound is what a person who may not read an STR gets: the same
+// status as for an STR that does not exist, so it is no oracle.
+func errStrNotFound() error {
+	st := status.New(codes.NotFound, "no such STR")
+	if withInfo, err := st.WithDetails(&errdetails.ErrorInfo{
+		Domain: "aml.mizan", Reason: strings.TrimPrefix(amlv1.ErrorReason_ERROR_REASON_STR_NOT_FOUND.String(), "ERROR_REASON_"),
+	}); err == nil {
+		st = withInfo
+	}
+	return st.Err()
+}
+
+// GetStr implements staffv1.StaffServiceServer. Beyond the role table, a
+// person who is not an STR reader sees only cases they drafted.
+func (s *Server) GetStr(ctx context.Context, req *staffv1.GetStrRequest) (*staffv1.GetStrResponse, error) {
+	if err := required("str_id", req.GetStrId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.GetStrResponse, error) {
+		return s.b.Aml.GetStr(c, &amlv1.GetStrRequest{StrId: req.GetStrId()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if p, all := s.readsAllStrs(ctx); !all && r.GetStr().GetDraftedBy() != p.Actor() {
+		noteRefusal(ctx, "str drafted by someone else")
+		return nil, errStrNotFound()
+	}
+	return &staffv1.GetStrResponse{Str: r.GetStr(), Exports: r.GetExports()}, nil
+}
+
+// ListStrs implements staffv1.StaffServiceServer. A person who is not an STR
+// reader gets only the cases they drafted, out of the AML service's page.
+func (s *Server) ListStrs(ctx context.Context, req *staffv1.ListStrsRequest) (*staffv1.ListStrsResponse, error) {
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.ListStrsResponse, error) {
+		return s.b.Aml.ListStrs(c, &amlv1.ListStrsRequest{AlertId: req.GetAlertId(), States: req.GetStates()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	strs := r.GetStrs()
+	if p, all := s.readsAllStrs(ctx); !all {
+		strs = slices.DeleteFunc(slices.Clone(strs), func(c *amlv1.StrCase) bool { return c.GetDraftedBy() != p.Actor() })
+	}
+	return &staffv1.ListStrsResponse{Strs: strs}, nil
+}
+
+// ApproveStr implements staffv1.StaffServiceServer.
+func (s *Server) ApproveStr(ctx context.Context, req *staffv1.ApproveStrRequest) (*staffv1.ApproveStrResponse, error) {
+	if err := required("str_id", req.GetStrId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.ApproveStrResponse, error) {
+		return s.b.Aml.ApproveStr(c, &amlv1.ApproveStrRequest{StrId: req.GetStrId()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.ApproveStrResponse{Str: r.GetStr()}, nil
+}
+
+// RejectStr implements staffv1.StaffServiceServer.
+func (s *Server) RejectStr(ctx context.Context, req *staffv1.RejectStrRequest) (*staffv1.RejectStrResponse, error) {
+	if err := required("str_id", req.GetStrId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.RejectStrResponse, error) {
+		return s.b.Aml.RejectStr(c, &amlv1.RejectStrRequest{StrId: req.GetStrId(), Reason: req.GetReason()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.RejectStrResponse{Str: r.GetStr()}, nil
+}
+
+// WithdrawStr implements staffv1.StaffServiceServer.
+func (s *Server) WithdrawStr(ctx context.Context, req *staffv1.WithdrawStrRequest) (*staffv1.WithdrawStrResponse, error) {
+	if err := required("str_id", req.GetStrId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.WithdrawStrResponse, error) {
+		return s.b.Aml.WithdrawStr(c, &amlv1.WithdrawStrRequest{StrId: req.GetStrId(), Reason: req.GetReason()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.WithdrawStrResponse{Str: r.GetStr()}, nil
+}
+
+// ExportStr implements staffv1.StaffServiceServer. The XML is passed through
+// to the console and not logged.
+func (s *Server) ExportStr(ctx context.Context, req *staffv1.ExportStrRequest) (*staffv1.ExportStrResponse, error) {
+	if err := required("str_id", req.GetStrId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.ExportStrResponse, error) {
+		return s.b.Aml.ExportStr(c, &amlv1.ExportStrRequest{StrId: req.GetStrId()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.ExportStrResponse{Str: r.GetStr(), Xml: r.GetXml(), XmlSha256: r.GetXmlSha256()}, nil
 }

@@ -1,15 +1,22 @@
 // Browser test of the console against test/e2e/mock-server.ts.
 
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
 
 const C1 = "0198c000-0000-7000-8000-0000000000c1";
 const EXPIRED_CHANGE = "0198f100-0000-7000-8000-000000000062";
+const AL_OPEN = "0198aa00-0000-7000-8000-0000000000e1";
+const AL_ESC_ANALYST = "0198aa00-0000-7000-8000-0000000000e3";
+const STR_ANALYST = "0198ab00-0000-7000-8000-0000000000f1";
+const STR_CO = "0198ab00-0000-7000-8000-0000000000f2";
 
 interface Stats {
   authRequests: Record<string, string>[];
   tokenGrants: string[];
   logouts: Record<string, string>[];
   apiCalls: { rpc: string; user: string }[];
+  exports: { strId: string; sha256: string }[];
 }
 
 /** Everything the page logs or is refused, and every URL it requests. */
@@ -116,7 +123,7 @@ test("role-gated actions are hidden or disabled for each role", async ({ page })
   const w = watch(page);
   // analyst: reads the sanctions queue, decides nothing, no approvals queue, no STR approvals.
   await login(page, "analyst1");
-  expect(await nav(page)).toEqual(["Customers", "Screening cases", "Payments", "Ledger", "AML alerts"]);
+  expect(await nav(page)).toEqual(["Customers", "Screening cases", "Payments", "Ledger", "AML alerts", "STRs"]);
   await page.locator("nav button[data-route=screening]").click();
   await expect(page.locator("#screening-result tbody tr")).toHaveCount(1);
   await expect(page.getByRole("button", { name: /Confirm match/ })).toHaveCount(0);
@@ -137,7 +144,7 @@ test("role-gated actions are hidden or disabled for each role", async ({ page })
 
   // compliance: decides cases, cannot approve its own dismissal request, makes freeze lifts only.
   await login(page, "compliance1");
-  expect(await nav(page)).toEqual(["Customers", "Screening cases", "Approvals queue", "Payments", "Ledger", "AML alerts", "STR approvals"]);
+  expect(await nav(page)).toEqual(["Customers", "Screening cases", "Approvals queue", "Payments", "Ledger", "AML alerts", "STRs"]);
   await page.locator("nav button[data-route=screening]").click();
   await expect(page.getByRole("button", { name: "Confirm match (freeze)" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Yes, freeze now" })).toBeDisabled();
@@ -264,15 +271,159 @@ test("attacker-controlled text is shown as text, never run", async ({ page }) =>
   expect(w.problems).toEqual([]);
 });
 
-test("AML alert queue, case view and STR approvals show NOT BUILT, never data", async ({ page }) => {
-  await login(page, "compliance1");
+async function openAlert(page: Page, id: string, filter = "all") {
   await page.locator("nav button[data-route=aml-alerts]").click();
-  await expect(page.locator("[data-state=not-built]")).toContainText("NOT BUILT: AML service API not exposed through the staff API yet");
-  await expect(page.locator("#view table")).toHaveCount(0);
+  await page.locator("#aml-alert-filter").selectOption({ label: filter });
+  await page.locator("#aml-alerts-result tbody tr", { hasText: id }).getByRole("button", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { name: `Alert ${id}` })).toBeVisible();
+}
+
+async function openStr(page: Page, id: string, filter = "all") {
   await page.locator("nav button[data-route=aml-str]").click();
-  await expect(page.locator("[data-state=not-built]")).toContainText("NOT BUILT");
-  await expect(page.getByRole("button", { name: "Approve report" })).toHaveCount(0);
-  await page.screenshot({ path: "test-results/console-aml-not-built.png", fullPage: true });
+  await page.locator("#str-filter").selectOption({ label: filter });
+  await page.locator("#aml-str-result tbody tr", { hasText: id }).getByRole("button", { name: "Open" }).click();
+  await expect(page.getByRole("heading", { name: `Report ${id}` })).toBeVisible();
+}
+
+test("AML roles: operations sees no AML screen, a supervisor sees alerts but no STRs", async ({ page }) => {
+  await login(page, "ops1");
+  expect(await nav(page)).not.toContain("AML alerts");
+  expect(await nav(page)).not.toContain("STRs");
+  await signOut(page);
+  await login(page, "supervisor1");
+  expect(await nav(page)).toContain("AML alerts");
+  expect(await nav(page)).not.toContain("STRs");
+  await openAlert(page, AL_ESC_ANALYST);
+  // No STR panel, no drafting, and no STR call was made for the supervisor.
+  await expect(page.getByRole("heading", { name: "Suspicious transaction report" })).toHaveCount(0);
+  await expect(page.locator("#str-form")).toHaveCount(0);
   const s = await stats(page);
-  expect(s.apiCalls.filter((c) => /aml|str/i.test(c.rpc))).toEqual([]);
+  expect(s.apiCalls.filter((c) => c.user === "supervisor1" && /Str/.test(c.rpc))).toEqual([]);
+});
+
+test("analyst: alert queue, evidence, no agent draft, assign, escalate, draft an STR, sees only own reports", async ({ page }) => {
+  const w = watch(page);
+  await login(page, "analyst1");
+  await page.locator("nav button[data-route=aml-alerts]").click();
+  await expect(page.locator("#aml-alerts-result tbody tr")).toHaveCount(2); // open and under review
+  await openAlert(page, AL_OPEN, "open");
+  await expect(page.locator("#aml-evidence")).toContainText("0198e000-0000-7000-8000-0000000000b1:in");
+  await expect(page.locator("#aml-alert")).toContainText("9 cash deposits between 9,000.00 and 9,999.00 AED in 24h");
+  await expect(page.locator("#aml-agent-draft")).toHaveAttribute("data-state", "none");
+  await expect(page.locator("#aml-agent-draft")).toContainText("No agent draft for this alert.");
+
+  // Close needs a reason, checked before anything is sent.
+  const before = (await stats(page)).apiCalls.length;
+  await page.getByRole("button", { name: "Close with no action" }).click();
+  await expect(page.locator("#aml-close-reason")).toHaveAttribute("aria-invalid", "true");
+  expect((await stats(page)).apiCalls.length).toBe(before);
+
+  await page.getByRole("button", { name: "Assign to me" }).click();
+  await expect(page.locator("#messages .notice")).toHaveText("Alert assigned to you.");
+  await expect(page.locator("#aml-alert")).toContainText("under review");
+  await page.getByRole("button", { name: "Escalate to STR drafting" }).click();
+  await expect(page.locator("#messages .notice")).toContainText("Alert escalated.");
+  await expect(page.locator("#str-form")).toBeVisible();
+
+  // The form checks the narrative before sending.
+  await page.getByRole("button", { name: "Draft STR" }).click();
+  await expect(page.locator("#str-narrative")).toHaveAttribute("aria-invalid", "true");
+  await expect(page.locator("#str-narrative")).toHaveAttribute("maxlength", "3000");
+  await page.locator("#str-typology").fill("STRUCTURING");
+  await page.locator("#str-narrative").fill("Nine cash deposits of 9,000-9,999 AED within 24h.\nNo business reason on file. <b>bold?</b>");
+  await expect(page.locator("#str-narrative-count")).toHaveText(/^\d+ \/ 3000$/);
+  await page.getByRole("button", { name: "Draft STR" }).click();
+  await expect(page.locator("#messages .notice")).toHaveText("STR drafted. A compliance officer who did not draft it must approve it.");
+  await expect(page.locator("#str-form")).toHaveCount(0);
+
+  // The STR screen: own drafts only (not compliance1's), no approve, can withdraw.
+  await page.locator("nav button[data-route=aml-str]").click();
+  await expect(page.locator("#aml-str-result tbody tr")).toHaveCount(2);
+  await expect(page.locator("#aml-str-result")).not.toContainText(STR_CO);
+  await openStr(page, STR_ANALYST, "awaiting decision");
+  await expect(page.getByRole("button", { name: "Approve report" })).toHaveCount(0);
+  await expect(page.getByText("You drafted this report; another compliance officer must decide it.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Withdraw draft" })).toBeVisible();
+  await page.screenshot({ path: "test-results/console-aml-analyst.png", fullPage: true });
+  expect(w.problems).toEqual([]);
+  for (const u of w.urls) {
+    expect(u).not.toContain(AL_OPEN);
+    expect(u).not.toContain(C1);
+  }
+});
+
+test("compliance: the drafter is never offered approve; another officer approves and exports the XML as a file", async ({ page }) => {
+  const w = watch(page);
+  await login(page, "compliance1");
+  await openStr(page, STR_CO, "awaiting decision");
+  await expect(page.getByRole("button", { name: "Approve report" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Reject report" })).toHaveCount(0);
+  await expect(page.getByText("You drafted this report; another compliance officer must decide it.")).toBeVisible();
+  // compliance1 sees everyone's reports, including the analyst's.
+  await expect(page.locator("#aml-str-result tbody tr", { hasText: STR_ANALYST })).toHaveCount(1);
+  await signOut(page);
+
+  await login(page, "compliance2");
+  await openStr(page, STR_CO, "awaiting decision");
+  // Reject needs a reason, checked before anything is sent.
+  const before = (await stats(page)).apiCalls.length;
+  await page.getByRole("button", { name: "Reject report" }).click();
+  await expect(page.locator("#str-reject-reason")).toHaveAttribute("aria-invalid", "true");
+  expect((await stats(page)).apiCalls.length).toBe(before);
+
+  await page.getByRole("button", { name: "Approve report" }).click();
+  await expect(page.locator("#messages .notice")).toHaveText("Report approved. Export it to file it.");
+  await expect(page.locator("#aml-str")).toContainText("approved");
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export goAML XML" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe(`str-${STR_CO}.xml`);
+  const bytes = readFileSync((await file.path())!);
+  const recorded = (await stats(page)).exports.at(-1)!;
+  expect(recorded.strId).toBe(STR_CO);
+  expect(createHash("sha256").update(bytes).digest("hex")).toBe(recorded.sha256);
+  expect(bytes.toString("utf8")).toContain("<report_code>STR</report_code>");
+  await expect(page.locator("#messages .notice")).toContainText(`SHA-256 ${recorded.sha256}`);
+  await expect(page.locator("#aml-str")).toContainText("exported");
+  await expect(page.getByRole("button", { name: "Export again (same file)" })).toBeVisible();
+  await page.screenshot({ path: "test-results/console-aml-str.png", fullPage: true });
+
+  expect(w.problems).toEqual([]);
+  // Neither the report, its id, nor the alert travel in a URL (the export is a POST body and a blob).
+  for (const u of w.urls) {
+    expect(u).not.toContain(STR_CO);
+    expect(u).not.toMatch(/^blob:.*report/);
+  }
+});
+
+test("a narrative with markup is shown as text and nothing runs", async ({ page }) => {
+  const w = watch(page);
+  await login(page, "compliance2");
+  await openStr(page, STR_ANALYST, "awaiting decision");
+  const pre = page.locator("#str-narrative-text");
+  await expect(pre).toContainText(`<img src=x onerror="document.title='pwned'"><script>document.title='pwned'</script>`);
+  await expect(page.locator("#aml-str img, #aml-str script")).toHaveCount(0);
+  expect(await page.title()).toBe("Mizan operations console");
+  // A different officer may decide the analyst's draft.
+  await expect(page.getByRole("button", { name: "Approve report" })).toBeVisible();
+  expect(w.problems).toEqual([]);
+});
+
+test("a refusal from the AML service surfaces with its reason", async ({ page }) => {
+  await login(page, "analyst1");
+  // The alert already has a live STR (the analyst's own draft): closing is refused by the AML service.
+  await openAlert(page, AL_ESC_ANALYST, "escalated");
+  await page.locator("#aml-close-reason").selectOption({ label: "false positive" });
+  await page.getByRole("button", { name: "Close with no action" }).click();
+  const alert = page.locator("#messages [role=alert]");
+  await expect(alert).toContainText("Refused (failed_precondition, ALERT_HAS_LIVE_STR)");
+  await expect(alert).toHaveAttribute("data-reason", "ALERT_HAS_LIVE_STR");
+  // The analyst withdraws their draft; then the form to draft again appears.
+  await page.locator("#aml-alert").getByRole("button", { name: "Open report" }).click();
+  await expect(page.getByRole("heading", { name: `Report ${STR_ANALYST}` })).toBeVisible();
+  await page.locator("#str-withdraw-reason").selectOption({ label: "needs rework" });
+  await page.getByRole("button", { name: "Withdraw draft" }).click();
+  await expect(page.locator("#messages .notice")).toHaveText("Draft withdrawn.");
+  await expect(page.locator("#aml-str")).toContainText("withdrawn");
 });

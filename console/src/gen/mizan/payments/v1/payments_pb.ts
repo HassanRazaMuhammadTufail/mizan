@@ -2,8 +2,10 @@
 //
 // Only other Mizan services call it, over mutual TLS; Kong never exposes it.
 // The calling service comes from the client certificate and the person or
-// job from the `x-mizan-actor` metadata header (`customer:<id>`,
-// `user:<id>` or `system:<job>`). A customer-facing caller (`api`) also sends
+// job from the `x-mizan-actor` metadata header (`customer:<sub>`,
+// `user:<id>` or `system:<job>`). A customer's `<sub>` is their login
+// subject, not a customer id; payments asks the customers service which
+// customer it is bound to before acting. A customer-facing caller (`api`) also sends
 // `x-mizan-client-id`, the API client Kong authenticated, which scopes
 // idempotency keys. None of these is ever a request field.
 //
@@ -29,7 +31,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mizan/payments/v1/payments.proto.
  */
 export const file_mizan_payments_v1_payments: GenFile = /*@__PURE__*/
-  fileDesc("CiBtaXphbi9wYXltZW50cy92MS9wYXltZW50cy5wcm90bxIRbWl6YW4ucGF5bWVudHMudjEiqgUKB1BheW1lbnQSCgoCaWQYASABKAkSLAoEa2luZBgCIAEoDjIeLm1pemFuLnBheW1lbnRzLnYxLlBheW1lbnRLaW5kEi4KBXN0YXRlGAMgASgOMh8ubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudFN0YXRlEhQKDGFtb3VudF9taW5vchgEIAEoAxIQCghjdXJyZW5jeRgFIAEoCRITCgtjdXN0b21lcl9pZBgGIAEoCRIZChFkZWJ0b3JfYWNjb3VudF9pZBgHIAEoCRIbChNjcmVkaXRvcl9hY2NvdW50X2lkGAggASgJEhEKCXJlZmVyZW5jZRgJIAEoCRIdChVsZWRnZXJfdHJhbnNhY3Rpb25faWQYCiABKAkSFQoNcmVqZWN0X3JlYXNvbhgLIAEoCRIuCgpjcmVhdGVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghwYXllZV9pZBgOIAEoCRIgChhjb3VudGVycGFydHlfaWJhbl9tYXNrZWQYDyABKAkSIAoYY291bnRlcnBhcnR5X25hbWVfbWFza2VkGBAgASgJEh4KFmNvdW50ZXJwYXJ0eV9hZ2VudF9iaWMYESABKAkSDAoEdWV0chgSIAEoCRIVCg1lbmRfdG9fZW5kX2lkGBMgASgJEjIKC3JhaWxfc3RhdHVzGBQgASgOMh0ubWl6YW4ucGF5bWVudHMudjEuUmFpbFN0YXR1cxIYChByYWlsX3JlYXNvbl9jb2RlGBUgASgJEhYKDmxlZGdlcl9ob2xkX2lkGBYgASgJEhYKDmxlZGdlcl92b2lkX2lkGBcgASgJIucBCh1DcmVhdGVJbnRlcm5hbFRyYW5zZmVyUmVxdWVzdBIXCg9pZGVtcG90ZW5jeV9rZXkYASABKAkSEwoLY3VzdG9tZXJfaWQYAiABKAkSGQoRZGVidG9yX2FjY291bnRfaWQYAyABKAkSHQoTY3JlZGl0b3JfYWNjb3VudF9pZBgEIAEoCUgAEhcKDWNyZWRpdG9yX2liYW4YBSABKAlIABIUCgxhbW91bnRfbWlub3IYBiABKAMSEAoIY3VycmVuY3kYByABKAkSEQoJcmVmZXJlbmNlGAggASgJQgoKCGNyZWRpdG9yIl8KHkNyZWF0ZUludGVybmFsVHJhbnNmZXJSZXNwb25zZRIrCgdwYXltZW50GAEgASgLMhoubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudBIQCghyZXBsYXllZBgCIAEoCCK0AQocQ3JlYXRlT3V0Ym91bmRQYXltZW50UmVxdWVzdBIXCg9pZGVtcG90ZW5jeV9rZXkYASABKAkSEwoLY3VzdG9tZXJfaWQYAiABKAkSGQoRZGVidG9yX2FjY291bnRfaWQYAyABKAkSEAoIcGF5ZWVfaWQYBCABKAkSFAoMYW1vdW50X21pbm9yGAUgASgDEhAKCGN1cnJlbmN5GAYgASgJEhEKCXJlZmVyZW5jZRgHIAEoCSJeCh1DcmVhdGVPdXRib3VuZFBheW1lbnRSZXNwb25zZRIrCgdwYXltZW50GAEgASgLMhoubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudBIQCghyZXBsYXllZBgCIAEoCCInChFHZXRQYXltZW50UmVxdWVzdBISCgpwYXltZW50X2lkGAEgASgJIkEKEkdldFBheW1lbnRSZXNwb25zZRIrCgdwYXltZW50GAEgASgLMhoubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudCJRChNMaXN0UGF5bWVudHNSZXF1ZXN0EhMKC2N1c3RvbWVyX2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIl0KFExpc3RQYXltZW50c1Jlc3BvbnNlEiwKCHBheW1lbnRzGAEgAygLMhoubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkqlAEKC1BheW1lbnRLaW5kEhwKGFBBWU1FTlRfS0lORF9VTlNQRUNJRklFRBAAEhkKFVBBWU1FTlRfS0lORF9JTlRFUk5BTBABEhkKFVBBWU1FTlRfS0lORF9PVVRCT1VORBACEhgKFFBBWU1FTlRfS0lORF9JTkJPVU5EEAMSFwoTUEFZTUVOVF9LSU5EX1JFVFVSThAEKoACCgxQYXltZW50U3RhdGUSHQoZUEFZTUVOVF9TVEFURV9VTlNQRUNJRklFRBAAEhkKFVBBWU1FTlRfU1RBVEVfQ1JFQVRFRBABEhYKElBBWU1FTlRfU1RBVEVfSEVMRBACEhYKElBBWU1FTlRfU1RBVEVfU0VOVBADEhkKFVBBWU1FTlRfU1RBVEVfVU5LTk9XThAEEhkKFVBBWU1FTlRfU1RBVEVfU0VUVExFRBAFEhoKFlBBWU1FTlRfU1RBVEVfUkVKRUNURUQQBhIYChRQQVlNRU5UX1NUQVRFX1ZPSURFRBAHEhoKFlBBWU1FTlRfU1RBVEVfUkVUVVJORUQQCCr1BgoLRXJyb3JSZWFzb24SHAoYRVJST1JfUkVBU09OX1VOU1BFQ0lGSUVEEAASIAocRVJST1JfUkVBU09OX0lOVkFMSURfUkVRVUVTVBABEiEKHUVSUk9SX1JFQVNPTl9JREVOVElUWV9NSVNTSU5HEAISIAocRVJST1JfUkVBU09OX1JQQ19OT1RfQUxMT1dFRBADEiIKHkVSUk9SX1JFQVNPTl9DVVNUT01FUl9NSVNNQVRDSBAEEicKI0VSUk9SX1JFQVNPTl9JREVNUE9URU5DWV9LRVlfUkVVU0VEEAUSLAooRVJST1JfUkVBU09OX0lERU1QT1RFTkNZX0tFWV9JTl9QUk9HUkVTUxAGEiIKHkVSUk9SX1JFQVNPTl9QQVlNRU5UX05PVF9GT1VORBAHEiMKH0VSUk9SX1JFQVNPTl9DVVNUT01FUl9OT1RfRk9VTkQQCBIhCh1FUlJPUl9SRUFTT05fS1lDX05PVF9WRVJJRklFRBAJEiMKH0VSUk9SX1JFQVNPTl9DVVNUT01FUl9TVVNQRU5ERUQQChIgChxFUlJPUl9SRUFTT05fQ1VTVE9NRVJfQ0xPU0VEEAsSIgoeRVJST1JfUkVBU09OX0FDQ09VTlRfTk9UX0ZPVU5EEAwSIwofRVJST1JfUkVBU09OX0FDQ09VTlRfTk9UX0FDVElWRRANEiIKHkVSUk9SX1JFQVNPTl9DVVJSRU5DWV9NSVNNQVRDSBAOEh8KG0VSUk9SX1JFQVNPTl9MSU1JVF9FWENFRURFRBAPEiMKH0VSUk9SX1JFQVNPTl9JTlNVRkZJQ0lFTlRfRlVORFMQEBInCiNFUlJPUl9SRUFTT05fREVQRU5ERU5DWV9VTkFWQUlMQUJMRRAREhkKFUVSUk9SX1JFQVNPTl9JTlRFUk5BTBASEiEKHUVSUk9SX1JFQVNPTl9OT1RfQV9NSVpBTl9JQkFOEBMSLAooRVJST1JfUkVBU09OX0NSRURJVE9SX0lCQU5fTk9UX1NVUFBPUlRFRBAUEiAKHEVSUk9SX1JFQVNPTl9QQVlFRV9OT1RfRk9VTkQQFRIjCh9FUlJPUl9SRUFTT05fUEFZRUVfTk9UX1NDUkVFTkVEEBYSJAogRVJST1JfUkVBU09OX1JBSUxfTk9UX0NPTkZJR1VSRUQQFyqBAQoKUmFpbFN0YXR1cxIbChdSQUlMX1NUQVRVU19VTlNQRUNJRklFRBAAEhQKEFJBSUxfU1RBVFVTX0FDQ1AQARIUChBSQUlMX1NUQVRVU19QRE5HEAISFAoQUkFJTF9TVEFUVVNfQUNTQxADEhQKEFJBSUxfU1RBVFVTX1JKQ1QQBDLHAwoOUGF5bWVudFNlcnZpY2USfQoWQ3JlYXRlSW50ZXJuYWxUcmFuc2ZlchIwLm1pemFuLnBheW1lbnRzLnYxLkNyZWF0ZUludGVybmFsVHJhbnNmZXJSZXF1ZXN0GjEubWl6YW4ucGF5bWVudHMudjEuQ3JlYXRlSW50ZXJuYWxUcmFuc2ZlclJlc3BvbnNlEnoKFUNyZWF0ZU91dGJvdW5kUGF5bWVudBIvLm1pemFuLnBheW1lbnRzLnYxLkNyZWF0ZU91dGJvdW5kUGF5bWVudFJlcXVlc3QaMC5taXphbi5wYXltZW50cy52MS5DcmVhdGVPdXRib3VuZFBheW1lbnRSZXNwb25zZRJZCgpHZXRQYXltZW50EiQubWl6YW4ucGF5bWVudHMudjEuR2V0UGF5bWVudFJlcXVlc3QaJS5taXphbi5wYXltZW50cy52MS5HZXRQYXltZW50UmVzcG9uc2USXwoMTGlzdFBheW1lbnRzEiYubWl6YW4ucGF5bWVudHMudjEuTGlzdFBheW1lbnRzUmVxdWVzdBonLm1pemFuLnBheW1lbnRzLnYxLkxpc3RQYXltZW50c1Jlc3BvbnNlQkxaSmdpdGh1Yi5jb20vSGFzc2FuUmF6YU11aGFtbWFkVHVmYWlsL21pemFuL2dlbi9taXphbi9wYXltZW50cy92MTtwYXltZW50c3YxYgZwcm90bzM", [file_google_protobuf_timestamp]);
+  fileDesc("CiBtaXphbi9wYXltZW50cy92MS9wYXltZW50cy5wcm90bxIRbWl6YW4ucGF5bWVudHMudjEiqQYKB1BheW1lbnQSCgoCaWQYASABKAkSLAoEa2luZBgCIAEoDjIeLm1pemFuLnBheW1lbnRzLnYxLlBheW1lbnRLaW5kEi4KBXN0YXRlGAMgASgOMh8ubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudFN0YXRlEhQKDGFtb3VudF9taW5vchgEIAEoAxIQCghjdXJyZW5jeRgFIAEoCRITCgtjdXN0b21lcl9pZBgGIAEoCRIZChFkZWJ0b3JfYWNjb3VudF9pZBgHIAEoCRIbChNjcmVkaXRvcl9hY2NvdW50X2lkGAggASgJEhEKCXJlZmVyZW5jZRgJIAEoCRIdChVsZWRnZXJfdHJhbnNhY3Rpb25faWQYCiABKAkSFQoNcmVqZWN0X3JlYXNvbhgLIAEoCRIuCgpjcmVhdGVkX2F0GAwgASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIuCgp1cGRhdGVkX2F0GA0gASgLMhouZ29vZ2xlLnByb3RvYnVmLlRpbWVzdGFtcBIQCghwYXllZV9pZBgOIAEoCRIgChhjb3VudGVycGFydHlfaWJhbl9tYXNrZWQYDyABKAkSIAoYY291bnRlcnBhcnR5X25hbWVfbWFza2VkGBAgASgJEh4KFmNvdW50ZXJwYXJ0eV9hZ2VudF9iaWMYESABKAkSDAoEdWV0chgSIAEoCRIVCg1lbmRfdG9fZW5kX2lkGBMgASgJEjIKC3JhaWxfc3RhdHVzGBQgASgOMh0ubWl6YW4ucGF5bWVudHMudjEuUmFpbFN0YXR1cxIYChByYWlsX3JlYXNvbl9jb2RlGBUgASgJEhYKDmxlZGdlcl9ob2xkX2lkGBYgASgJEhYKDmxlZGdlcl92b2lkX2lkGBcgASgJEhsKE29yaWdpbmFsX3BheW1lbnRfaWQYGCABKAkSGgoScmV0dXJuX3JlYXNvbl9jb2RlGBkgASgJEhwKFGNyZWRpdG9yX2liYW5fbWFza2VkGBogASgJEiYKHmxlZGdlcl9zdXNwZW5zZV90cmFuc2FjdGlvbl9pZBgbIAEoCSL9AQoFUGF5ZWUSCgoCaWQYASABKAkSEwoLY3VzdG9tZXJfaWQYAiABKAkSEwoLaWJhbl9tYXNrZWQYAyABKAkSEwoLbmFtZV9tYXNrZWQYBCABKAkSEQoJYWdlbnRfYmljGAUgASgJEjQKCXNjcmVlbmluZxgGIAEoDjIhLm1pemFuLnBheW1lbnRzLnYxLlBheWVlU2NyZWVuaW5nEi4KCmNyZWF0ZWRfYXQYByABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEjAKDGF2YWlsYWJsZV9hdBgIIAEoCzIaLmdvb2dsZS5wcm90b2J1Zi5UaW1lc3RhbXAinwIKHUNyZWF0ZUludGVybmFsVHJhbnNmZXJSZXF1ZXN0EhcKD2lkZW1wb3RlbmN5X2tleRgBIAEoCRITCgtjdXN0b21lcl9pZBgCIAEoCRIZChFkZWJ0b3JfYWNjb3VudF9pZBgDIAEoCRIdChNjcmVkaXRvcl9hY2NvdW50X2lkGAQgASgJSAASFwoNY3JlZGl0b3JfaWJhbhgFIAEoCUgAEhQKDGFtb3VudF9taW5vchgGIAEoAxIQCghjdXJyZW5jeRgHIAEoCRIRCglyZWZlcmVuY2UYCCABKAkSNgoHc3RlcF91cBgJIAEoCzIlLm1pemFuLnBheW1lbnRzLnYxLlN0ZXBVcENvbmZpcm1hdGlvbkIKCghjcmVkaXRvciJfCh5DcmVhdGVJbnRlcm5hbFRyYW5zZmVyUmVzcG9uc2USKwoHcGF5bWVudBgBIAEoCzIaLm1pemFuLnBheW1lbnRzLnYxLlBheW1lbnQSEAoIcmVwbGF5ZWQYAiABKAgi7AEKHENyZWF0ZU91dGJvdW5kUGF5bWVudFJlcXVlc3QSFwoPaWRlbXBvdGVuY3lfa2V5GAEgASgJEhMKC2N1c3RvbWVyX2lkGAIgASgJEhkKEWRlYnRvcl9hY2NvdW50X2lkGAMgASgJEhAKCHBheWVlX2lkGAQgASgJEhQKDGFtb3VudF9taW5vchgFIAEoAxIQCghjdXJyZW5jeRgGIAEoCRIRCglyZWZlcmVuY2UYByABKAkSNgoHc3RlcF91cBgIIAEoCzIlLm1pemFuLnBheW1lbnRzLnYxLlN0ZXBVcENvbmZpcm1hdGlvbiJQChJTdGVwVXBDb25maXJtYXRpb24SEgoKcGF5bWVudF9pZBgBIAEoCRIUCgxjaGFsbGVuZ2VfaWQYAiABKAkSEAoIcmVzcG9uc2UYAyABKAkiXgodQ3JlYXRlT3V0Ym91bmRQYXltZW50UmVzcG9uc2USKwoHcGF5bWVudBgBIAEoCzIaLm1pemFuLnBheW1lbnRzLnYxLlBheW1lbnQSEAoIcmVwbGF5ZWQYAiABKAgibgoPQWRkUGF5ZWVSZXF1ZXN0EhcKD2lkZW1wb3RlbmN5X2tleRgBIAEoCRITCgtjdXN0b21lcl9pZBgCIAEoCRIMCgRpYmFuGAMgASgJEgwKBG5hbWUYBCABKAkSEQoJYWdlbnRfYmljGAUgASgJIk0KEEFkZFBheWVlUmVzcG9uc2USJwoFcGF5ZWUYASABKAsyGC5taXphbi5wYXltZW50cy52MS5QYXllZRIQCghyZXBsYXllZBgCIAEoCCIoChFMaXN0UGF5ZWVzUmVxdWVzdBITCgtjdXN0b21lcl9pZBgBIAEoCSI+ChJMaXN0UGF5ZWVzUmVzcG9uc2USKAoGcGF5ZWVzGAEgAygLMhgubWl6YW4ucGF5bWVudHMudjEuUGF5ZWUiOwoSRGVsZXRlUGF5ZWVSZXF1ZXN0EhMKC2N1c3RvbWVyX2lkGAEgASgJEhAKCHBheWVlX2lkGAIgASgJIj4KE0RlbGV0ZVBheWVlUmVzcG9uc2USJwoFcGF5ZWUYASABKAsyGC5taXphbi5wYXltZW50cy52MS5QYXllZSInChFHZXRQYXltZW50UmVxdWVzdBISCgpwYXltZW50X2lkGAEgASgJIkEKEkdldFBheW1lbnRSZXNwb25zZRIrCgdwYXltZW50GAEgASgLMhoubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudCJRChNMaXN0UGF5bWVudHNSZXF1ZXN0EhMKC2N1c3RvbWVyX2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIl0KFExpc3RQYXltZW50c1Jlc3BvbnNlEiwKCHBheW1lbnRzGAEgAygLMhoubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkicQokTGlzdFBheW1lbnRzRm9yUmVjb25jaWxpYXRpb25SZXF1ZXN0Eg0KBXVldHJzGAEgAygJEhMKC3BheW1lbnRfaWRzGAIgAygJEhEKCXBhZ2Vfc2l6ZRgDIAEoBRISCgpwYWdlX3Rva2VuGAQgASgJInMKJUxpc3RQYXltZW50c0ZvclJlY29uY2lsaWF0aW9uUmVzcG9uc2USMQoIcGF5bWVudHMYASADKAsyHy5taXphbi5wYXltZW50cy52MS5SZWNvblBheW1lbnQSFwoPbmV4dF9wYWdlX3Rva2VuGAIgASgJIrkDCgxSZWNvblBheW1lbnQSCgoCaWQYASABKAkSLAoEa2luZBgCIAEoDjIeLm1pemFuLnBheW1lbnRzLnYxLlBheW1lbnRLaW5kEi4KBXN0YXRlGAMgASgOMh8ubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudFN0YXRlEhQKDGFtb3VudF9taW5vchgEIAEoAxIQCghjdXJyZW5jeRgFIAEoCRIMCgR1ZXRyGAYgASgJEhUKDWVuZF90b19lbmRfaWQYByABKAkSGwoTb3JpZ2luYWxfcGF5bWVudF9pZBgIIAEoCRIWCg5sZWRnZXJfaG9sZF9pZBgJIAEoCRIdChVsZWRnZXJfdHJhbnNhY3Rpb25faWQYCiABKAkSFgoObGVkZ2VyX3ZvaWRfaWQYCyABKAkSJgoebGVkZ2VyX3N1c3BlbnNlX3RyYW5zYWN0aW9uX2lkGAwgASgJEi4KCmNyZWF0ZWRfYXQYDSABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wEi4KCnNldHRsZWRfYXQYDiABKAsyGi5nb29nbGUucHJvdG9idWYuVGltZXN0YW1wKpQBCgtQYXltZW50S2luZBIcChhQQVlNRU5UX0tJTkRfVU5TUEVDSUZJRUQQABIZChVQQVlNRU5UX0tJTkRfSU5URVJOQUwQARIZChVQQVlNRU5UX0tJTkRfT1VUQk9VTkQQAhIYChRQQVlNRU5UX0tJTkRfSU5CT1VORBADEhcKE1BBWU1FTlRfS0lORF9SRVRVUk4QBCqAAgoMUGF5bWVudFN0YXRlEh0KGVBBWU1FTlRfU1RBVEVfVU5TUEVDSUZJRUQQABIZChVQQVlNRU5UX1NUQVRFX0NSRUFURUQQARIWChJQQVlNRU5UX1NUQVRFX0hFTEQQAhIWChJQQVlNRU5UX1NUQVRFX1NFTlQQAxIZChVQQVlNRU5UX1NUQVRFX1VOS05PV04QBBIZChVQQVlNRU5UX1NUQVRFX1NFVFRMRUQQBRIaChZQQVlNRU5UX1NUQVRFX1JFSkVDVEVEEAYSGAoUUEFZTUVOVF9TVEFURV9WT0lERUQQBxIaChZQQVlNRU5UX1NUQVRFX1JFVFVSTkVEEAgqwAkKC0Vycm9yUmVhc29uEhwKGEVSUk9SX1JFQVNPTl9VTlNQRUNJRklFRBAAEiAKHEVSUk9SX1JFQVNPTl9JTlZBTElEX1JFUVVFU1QQARIhCh1FUlJPUl9SRUFTT05fSURFTlRJVFlfTUlTU0lORxACEiAKHEVSUk9SX1JFQVNPTl9SUENfTk9UX0FMTE9XRUQQAxIiCh5FUlJPUl9SRUFTT05fQ1VTVE9NRVJfTUlTTUFUQ0gQBBInCiNFUlJPUl9SRUFTT05fSURFTVBPVEVOQ1lfS0VZX1JFVVNFRBAFEiwKKEVSUk9SX1JFQVNPTl9JREVNUE9URU5DWV9LRVlfSU5fUFJPR1JFU1MQBhIiCh5FUlJPUl9SRUFTT05fUEFZTUVOVF9OT1RfRk9VTkQQBxIjCh9FUlJPUl9SRUFTT05fQ1VTVE9NRVJfTk9UX0ZPVU5EEAgSIQodRVJST1JfUkVBU09OX0tZQ19OT1RfVkVSSUZJRUQQCRIjCh9FUlJPUl9SRUFTT05fQ1VTVE9NRVJfU1VTUEVOREVEEAoSIAocRVJST1JfUkVBU09OX0NVU1RPTUVSX0NMT1NFRBALEiIKHkVSUk9SX1JFQVNPTl9BQ0NPVU5UX05PVF9GT1VORBAMEiMKH0VSUk9SX1JFQVNPTl9BQ0NPVU5UX05PVF9BQ1RJVkUQDRIiCh5FUlJPUl9SRUFTT05fQ1VSUkVOQ1lfTUlTTUFUQ0gQDhIfChtFUlJPUl9SRUFTT05fTElNSVRfRVhDRUVERUQQDxIjCh9FUlJPUl9SRUFTT05fSU5TVUZGSUNJRU5UX0ZVTkRTEBASJwojRVJST1JfUkVBU09OX0RFUEVOREVOQ1lfVU5BVkFJTEFCTEUQERIZChVFUlJPUl9SRUFTT05fSU5URVJOQUwQEhIhCh1FUlJPUl9SRUFTT05fTk9UX0FfTUlaQU5fSUJBThATEiwKKEVSUk9SX1JFQVNPTl9DUkVESVRPUl9JQkFOX05PVF9TVVBQT1JURUQQFBIgChxFUlJPUl9SRUFTT05fUEFZRUVfTk9UX0ZPVU5EEBUSIwofRVJST1JfUkVBU09OX1BBWUVFX05PVF9TQ1JFRU5FRBAWEiQKIEVSUk9SX1JFQVNPTl9SQUlMX05PVF9DT05GSUdVUkVEEBcSJQohRVJST1JfUkVBU09OX1BBWUVFX0FMUkVBRFlfRVhJU1RTEBgSHgoaRVJST1JfUkVBU09OX1BBWUVFX1JFRlVTRUQQGRIiCh5FUlJPUl9SRUFTT05fUEFZRUVfQ09PTElOR19PRkYQGhIpCiVFUlJPUl9SRUFTT05fU0NSRUVOSU5HX05PVF9DT05GSUdVUkVEEBsSJwojRVJST1JfUkVBU09OX0ZSQVVEX1NURVBfVVBfUkVRVUlSRUQQHBIdChlFUlJPUl9SRUFTT05fRlJBVURfUkVWSUVXEB0SHgoaRVJST1JfUkVBU09OX0ZSQVVEX0JMT0NLRUQQHhImCiJFUlJPUl9SRUFTT05fRlJBVURfU1RFUF9VUF9JTlZBTElEEB8SIwofRVJST1JfUkVBU09OX0ZSQVVEX0NIRUNLX0ZBSUxFRBAgKpIBCg5QYXllZVNjcmVlbmluZxIfChtQQVlFRV9TQ1JFRU5JTkdfVU5TUEVDSUZJRUQQABIgChxQQVlFRV9TQ1JFRU5JTkdfTk9UX1NDUkVFTkVEEAESGQoVUEFZRUVfU0NSRUVOSU5HX0NMRUFSEAISIgoeUEFZRUVfU0NSRUVOSU5HX1BFTkRJTkdfUkVWSUVXEAMqgQEKClJhaWxTdGF0dXMSGwoXUkFJTF9TVEFUVVNfVU5TUEVDSUZJRUQQABIUChBSQUlMX1NUQVRVU19BQ0NQEAESFAoQUkFJTF9TVEFUVVNfUERORxACEhQKEFJBSUxfU1RBVFVTX0FDU0MQAxIUChBSQUlMX1NUQVRVU19SSkNUEAQy6gYKDlBheW1lbnRTZXJ2aWNlEn0KFkNyZWF0ZUludGVybmFsVHJhbnNmZXISMC5taXphbi5wYXltZW50cy52MS5DcmVhdGVJbnRlcm5hbFRyYW5zZmVyUmVxdWVzdBoxLm1pemFuLnBheW1lbnRzLnYxLkNyZWF0ZUludGVybmFsVHJhbnNmZXJSZXNwb25zZRJ6ChVDcmVhdGVPdXRib3VuZFBheW1lbnQSLy5taXphbi5wYXltZW50cy52MS5DcmVhdGVPdXRib3VuZFBheW1lbnRSZXF1ZXN0GjAubWl6YW4ucGF5bWVudHMudjEuQ3JlYXRlT3V0Ym91bmRQYXltZW50UmVzcG9uc2USWQoKR2V0UGF5bWVudBIkLm1pemFuLnBheW1lbnRzLnYxLkdldFBheW1lbnRSZXF1ZXN0GiUubWl6YW4ucGF5bWVudHMudjEuR2V0UGF5bWVudFJlc3BvbnNlEl8KDExpc3RQYXltZW50cxImLm1pemFuLnBheW1lbnRzLnYxLkxpc3RQYXltZW50c1JlcXVlc3QaJy5taXphbi5wYXltZW50cy52MS5MaXN0UGF5bWVudHNSZXNwb25zZRJTCghBZGRQYXllZRIiLm1pemFuLnBheW1lbnRzLnYxLkFkZFBheWVlUmVxdWVzdBojLm1pemFuLnBheW1lbnRzLnYxLkFkZFBheWVlUmVzcG9uc2USWQoKTGlzdFBheWVlcxIkLm1pemFuLnBheW1lbnRzLnYxLkxpc3RQYXllZXNSZXF1ZXN0GiUubWl6YW4ucGF5bWVudHMudjEuTGlzdFBheWVlc1Jlc3BvbnNlElwKC0RlbGV0ZVBheWVlEiUubWl6YW4ucGF5bWVudHMudjEuRGVsZXRlUGF5ZWVSZXF1ZXN0GiYubWl6YW4ucGF5bWVudHMudjEuRGVsZXRlUGF5ZWVSZXNwb25zZRKSAQodTGlzdFBheW1lbnRzRm9yUmVjb25jaWxpYXRpb24SNy5taXphbi5wYXltZW50cy52MS5MaXN0UGF5bWVudHNGb3JSZWNvbmNpbGlhdGlvblJlcXVlc3QaOC5taXphbi5wYXltZW50cy52MS5MaXN0UGF5bWVudHNGb3JSZWNvbmNpbGlhdGlvblJlc3BvbnNlQkxaSmdpdGh1Yi5jb20vSGFzc2FuUmF6YU11aGFtbWFkVHVmYWlsL21pemFuL2dlbi9taXphbi9wYXltZW50cy92MTtwYXltZW50c3YxYgZwcm90bzM", [file_google_protobuf_timestamp]);
 
 /**
  * Payment is one money movement. Counterparty details are masked; full
@@ -181,12 +183,38 @@ export type Payment = Message<"mizan.payments.v1.Payment"> & {
   ledgerHoldId: string;
 
   /**
-   * Field numbers 24 to 29 are left for inbound and return details, such as
-   * a return's original payment and reason code.
-   *
    * @generated from field: string ledger_void_id = 23;
    */
   ledgerVoidId: string;
+
+  /**
+   * RETURN: the payment returned, and the pacs.004 reason code.
+   *
+   * @generated from field: string original_payment_id = 24;
+   */
+  originalPaymentId: string;
+
+  /**
+   * @generated from field: string return_reason_code = 25;
+   */
+  returnReasonCode: string;
+
+  /**
+   * INBOUND: the Mizan account the payment was sent to, masked.
+   *
+   * @generated from field: string creditor_iban_masked = 26;
+   */
+  creditorIbanMasked: string;
+
+  /**
+   * INBOUND: the posting into the suspense account while compliance
+   * reviews it (state HELD).
+   *
+   * Field numbers 28 and 29 are free.
+   *
+   * @generated from field: string ledger_suspense_transaction_id = 27;
+   */
+  ledgerSuspenseTransactionId: string;
 };
 
 /**
@@ -195,6 +223,65 @@ export type Payment = Message<"mizan.payments.v1.Payment"> & {
  */
 export const PaymentSchema: GenMessage<Payment> = /*@__PURE__*/
   messageDesc(file_mizan_payments_v1_payments, 0);
+
+/**
+ * Payee is a customer's saved beneficiary at another bank. The IBAN and
+ * name are masked; the full values never leave the service.
+ *
+ * @generated from message mizan.payments.v1.Payee
+ */
+export type Payee = Message<"mizan.payments.v1.Payee"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: string customer_id = 2;
+   */
+  customerId: string;
+
+  /**
+   * "AE07****3456" and "M*** A*** H***".
+   *
+   * @generated from field: string iban_masked = 3;
+   */
+  ibanMasked: string;
+
+  /**
+   * @generated from field: string name_masked = 4;
+   */
+  nameMasked: string;
+
+  /**
+   * @generated from field: string agent_bic = 5;
+   */
+  agentBic: string;
+
+  /**
+   * @generated from field: mizan.payments.v1.PayeeScreening screening = 6;
+   */
+  screening: PayeeScreening;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 7;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * When the cooling-off period ends and the payee can first be paid.
+   *
+   * @generated from field: google.protobuf.Timestamp available_at = 8;
+   */
+  availableAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message mizan.payments.v1.Payee.
+ * Use `create(PayeeSchema)` to create a new message.
+ */
+export const PayeeSchema: GenMessage<Payee> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 1);
 
 /**
  * @generated from message mizan.payments.v1.CreateInternalTransferRequest
@@ -266,6 +353,14 @@ export type CreateInternalTransferRequest = Message<"mizan.payments.v1.CreateInt
    * @generated from field: string reference = 8;
    */
   reference: string;
+
+  /**
+   * Set only to answer an earlier FRAUD_STEP_UP_REQUIRED refusal of this
+   * same payment.
+   *
+   * @generated from field: mizan.payments.v1.StepUpConfirmation step_up = 9;
+   */
+  stepUp?: StepUpConfirmation | undefined;
 };
 
 /**
@@ -273,7 +368,7 @@ export type CreateInternalTransferRequest = Message<"mizan.payments.v1.CreateInt
  * Use `create(CreateInternalTransferRequestSchema)` to create a new message.
  */
 export const CreateInternalTransferRequestSchema: GenMessage<CreateInternalTransferRequest> = /*@__PURE__*/
-  messageDesc(file_mizan_payments_v1_payments, 1);
+  messageDesc(file_mizan_payments_v1_payments, 2);
 
 /**
  * @generated from message mizan.payments.v1.CreateInternalTransferResponse
@@ -300,7 +395,7 @@ export type CreateInternalTransferResponse = Message<"mizan.payments.v1.CreateIn
  * Use `create(CreateInternalTransferResponseSchema)` to create a new message.
  */
 export const CreateInternalTransferResponseSchema: GenMessage<CreateInternalTransferResponse> = /*@__PURE__*/
-  messageDesc(file_mizan_payments_v1_payments, 2);
+  messageDesc(file_mizan_payments_v1_payments, 3);
 
 /**
  * @generated from message mizan.payments.v1.CreateOutboundPaymentRequest
@@ -358,6 +453,14 @@ export type CreateOutboundPaymentRequest = Message<"mizan.payments.v1.CreateOutb
    * @generated from field: string reference = 7;
    */
   reference: string;
+
+  /**
+   * Set only to answer an earlier FRAUD_STEP_UP_REQUIRED refusal of this
+   * same payment.
+   *
+   * @generated from field: mizan.payments.v1.StepUpConfirmation step_up = 8;
+   */
+  stepUp?: StepUpConfirmation | undefined;
 };
 
 /**
@@ -365,7 +468,46 @@ export type CreateOutboundPaymentRequest = Message<"mizan.payments.v1.CreateOutb
  * Use `create(CreateOutboundPaymentRequestSchema)` to create a new message.
  */
 export const CreateOutboundPaymentRequestSchema: GenMessage<CreateOutboundPaymentRequest> = /*@__PURE__*/
-  messageDesc(file_mizan_payments_v1_payments, 3);
+  messageDesc(file_mizan_payments_v1_payments, 4);
+
+/**
+ * StepUpConfirmation answers a FRAUD_STEP_UP_REQUIRED refusal. It is valid
+ * only for a request with the same customer, debtor account, creditor or
+ * payee, amount and currency as the refused one, from the same API client,
+ * within a few minutes of it, and only once.
+ *
+ * @generated from message mizan.payments.v1.StepUpConfirmation
+ */
+export type StepUpConfirmation = Message<"mizan.payments.v1.StepUpConfirmation"> & {
+  /**
+   * The refused payment (the refusal's metadata `payment_id`).
+   *
+   * @generated from field: string payment_id = 1;
+   */
+  paymentId: string;
+
+  /**
+   * The refusal's metadata `challenge_id`.
+   *
+   * @generated from field: string challenge_id = 2;
+   */
+  challengeId: string;
+
+  /**
+   * The customer's answer to the challenge (a one-time code). Never stored
+   * or logged.
+   *
+   * @generated from field: string response = 3;
+   */
+  response: string;
+};
+
+/**
+ * Describes the message mizan.payments.v1.StepUpConfirmation.
+ * Use `create(StepUpConfirmationSchema)` to create a new message.
+ */
+export const StepUpConfirmationSchema: GenMessage<StepUpConfirmation> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 5);
 
 /**
  * @generated from message mizan.payments.v1.CreateOutboundPaymentResponse
@@ -392,7 +534,158 @@ export type CreateOutboundPaymentResponse = Message<"mizan.payments.v1.CreateOut
  * Use `create(CreateOutboundPaymentResponseSchema)` to create a new message.
  */
 export const CreateOutboundPaymentResponseSchema: GenMessage<CreateOutboundPaymentResponse> = /*@__PURE__*/
-  messageDesc(file_mizan_payments_v1_payments, 4);
+  messageDesc(file_mizan_payments_v1_payments, 6);
+
+/**
+ * @generated from message mizan.payments.v1.AddPayeeRequest
+ */
+export type AddPayeeRequest = Message<"mizan.payments.v1.AddPayeeRequest"> & {
+  /**
+   * The caller's key for this request: 1 to 128 of A-Z a-z 0-9 _ . : -
+   *
+   * @generated from field: string idempotency_key = 1;
+   */
+  idempotencyKey: string;
+
+  /**
+   * The customer saving the payee. A customer actor may only name
+   * themselves.
+   *
+   * @generated from field: string customer_id = 2;
+   */
+  customerId: string;
+
+  /**
+   * A UAE IBAN, with or without spaces.
+   *
+   * @generated from field: string iban = 3;
+   */
+  iban: string;
+
+  /**
+   * The account holder's name, 1 to 140 characters.
+   *
+   * @generated from field: string name = 4;
+   */
+  name: string;
+
+  /**
+   * The payee's bank's BIC (8 or 11 characters).
+   *
+   * @generated from field: string agent_bic = 5;
+   */
+  agentBic: string;
+};
+
+/**
+ * Describes the message mizan.payments.v1.AddPayeeRequest.
+ * Use `create(AddPayeeRequestSchema)` to create a new message.
+ */
+export const AddPayeeRequestSchema: GenMessage<AddPayeeRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 7);
+
+/**
+ * @generated from message mizan.payments.v1.AddPayeeResponse
+ */
+export type AddPayeeResponse = Message<"mizan.payments.v1.AddPayeeResponse"> & {
+  /**
+   * @generated from field: mizan.payments.v1.Payee payee = 1;
+   */
+  payee?: Payee | undefined;
+
+  /**
+   * True if this is the answer to an earlier request with the same key.
+   *
+   * @generated from field: bool replayed = 2;
+   */
+  replayed: boolean;
+};
+
+/**
+ * Describes the message mizan.payments.v1.AddPayeeResponse.
+ * Use `create(AddPayeeResponseSchema)` to create a new message.
+ */
+export const AddPayeeResponseSchema: GenMessage<AddPayeeResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 8);
+
+/**
+ * @generated from message mizan.payments.v1.ListPayeesRequest
+ */
+export type ListPayeesRequest = Message<"mizan.payments.v1.ListPayeesRequest"> & {
+  /**
+   * A customer actor may only name themselves.
+   *
+   * @generated from field: string customer_id = 1;
+   */
+  customerId: string;
+};
+
+/**
+ * Describes the message mizan.payments.v1.ListPayeesRequest.
+ * Use `create(ListPayeesRequestSchema)` to create a new message.
+ */
+export const ListPayeesRequestSchema: GenMessage<ListPayeesRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 9);
+
+/**
+ * @generated from message mizan.payments.v1.ListPayeesResponse
+ */
+export type ListPayeesResponse = Message<"mizan.payments.v1.ListPayeesResponse"> & {
+  /**
+   * Live payees, newest first.
+   *
+   * @generated from field: repeated mizan.payments.v1.Payee payees = 1;
+   */
+  payees: Payee[];
+};
+
+/**
+ * Describes the message mizan.payments.v1.ListPayeesResponse.
+ * Use `create(ListPayeesResponseSchema)` to create a new message.
+ */
+export const ListPayeesResponseSchema: GenMessage<ListPayeesResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 10);
+
+/**
+ * @generated from message mizan.payments.v1.DeletePayeeRequest
+ */
+export type DeletePayeeRequest = Message<"mizan.payments.v1.DeletePayeeRequest"> & {
+  /**
+   * A customer actor may only name themselves.
+   *
+   * @generated from field: string customer_id = 1;
+   */
+  customerId: string;
+
+  /**
+   * @generated from field: string payee_id = 2;
+   */
+  payeeId: string;
+};
+
+/**
+ * Describes the message mizan.payments.v1.DeletePayeeRequest.
+ * Use `create(DeletePayeeRequestSchema)` to create a new message.
+ */
+export const DeletePayeeRequestSchema: GenMessage<DeletePayeeRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 11);
+
+/**
+ * @generated from message mizan.payments.v1.DeletePayeeResponse
+ */
+export type DeletePayeeResponse = Message<"mizan.payments.v1.DeletePayeeResponse"> & {
+  /**
+   * @generated from field: mizan.payments.v1.Payee payee = 1;
+   */
+  payee?: Payee | undefined;
+};
+
+/**
+ * Describes the message mizan.payments.v1.DeletePayeeResponse.
+ * Use `create(DeletePayeeResponseSchema)` to create a new message.
+ */
+export const DeletePayeeResponseSchema: GenMessage<DeletePayeeResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 12);
 
 /**
  * @generated from message mizan.payments.v1.GetPaymentRequest
@@ -409,7 +702,7 @@ export type GetPaymentRequest = Message<"mizan.payments.v1.GetPaymentRequest"> &
  * Use `create(GetPaymentRequestSchema)` to create a new message.
  */
 export const GetPaymentRequestSchema: GenMessage<GetPaymentRequest> = /*@__PURE__*/
-  messageDesc(file_mizan_payments_v1_payments, 5);
+  messageDesc(file_mizan_payments_v1_payments, 13);
 
 /**
  * @generated from message mizan.payments.v1.GetPaymentResponse
@@ -426,7 +719,7 @@ export type GetPaymentResponse = Message<"mizan.payments.v1.GetPaymentResponse">
  * Use `create(GetPaymentResponseSchema)` to create a new message.
  */
 export const GetPaymentResponseSchema: GenMessage<GetPaymentResponse> = /*@__PURE__*/
-  messageDesc(file_mizan_payments_v1_payments, 6);
+  messageDesc(file_mizan_payments_v1_payments, 14);
 
 /**
  * @generated from message mizan.payments.v1.ListPaymentsRequest
@@ -460,7 +753,7 @@ export type ListPaymentsRequest = Message<"mizan.payments.v1.ListPaymentsRequest
  * Use `create(ListPaymentsRequestSchema)` to create a new message.
  */
 export const ListPaymentsRequestSchema: GenMessage<ListPaymentsRequest> = /*@__PURE__*/
-  messageDesc(file_mizan_payments_v1_payments, 7);
+  messageDesc(file_mizan_payments_v1_payments, 15);
 
 /**
  * @generated from message mizan.payments.v1.ListPaymentsResponse
@@ -486,7 +779,167 @@ export type ListPaymentsResponse = Message<"mizan.payments.v1.ListPaymentsRespon
  * Use `create(ListPaymentsResponseSchema)` to create a new message.
  */
 export const ListPaymentsResponseSchema: GenMessage<ListPaymentsResponse> = /*@__PURE__*/
-  messageDesc(file_mizan_payments_v1_payments, 8);
+  messageDesc(file_mizan_payments_v1_payments, 16);
+
+/**
+ * @generated from message mizan.payments.v1.ListPaymentsForReconciliationRequest
+ */
+export type ListPaymentsForReconciliationRequest = Message<"mizan.payments.v1.ListPaymentsForReconciliationRequest"> & {
+  /**
+   * UETRs seen on the rail's statements (lower-case UUIDs). At most 500.
+   *
+   * @generated from field: repeated string uetrs = 1;
+   */
+  uetrs: string[];
+
+  /**
+   * Payment ids seen as the ledger's external_ref. At most 500. Values that
+   * are not UUIDs are ignored: they cannot name a payment.
+   *
+   * @generated from field: repeated string payment_ids = 2;
+   */
+  paymentIds: string[];
+
+  /**
+   * Page size. Defaults to 200, at most 500.
+   *
+   * @generated from field: int32 page_size = 3;
+   */
+  pageSize: number;
+
+  /**
+   * The next_page_token of the previous response, sent with the same uetrs
+   * and payment_ids. Empty for the first page.
+   *
+   * @generated from field: string page_token = 4;
+   */
+  pageToken: string;
+};
+
+/**
+ * Describes the message mizan.payments.v1.ListPaymentsForReconciliationRequest.
+ * Use `create(ListPaymentsForReconciliationRequestSchema)` to create a new message.
+ */
+export const ListPaymentsForReconciliationRequestSchema: GenMessage<ListPaymentsForReconciliationRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 17);
+
+/**
+ * @generated from message mizan.payments.v1.ListPaymentsForReconciliationResponse
+ */
+export type ListPaymentsForReconciliationResponse = Message<"mizan.payments.v1.ListPaymentsForReconciliationResponse"> & {
+  /**
+   * In id order; every payment at most once across all pages.
+   *
+   * @generated from field: repeated mizan.payments.v1.ReconPayment payments = 1;
+   */
+  payments: ReconPayment[];
+
+  /**
+   * Pass as page_token to get the next page. Empty on the last page.
+   *
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * Describes the message mizan.payments.v1.ListPaymentsForReconciliationResponse.
+ * Use `create(ListPaymentsForReconciliationResponseSchema)` to create a new message.
+ */
+export const ListPaymentsForReconciliationResponseSchema: GenMessage<ListPaymentsForReconciliationResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 18);
+
+/**
+ * ReconPayment is what reconciliation may know of a payment. Adding a field
+ * here is a privacy decision: it must not identify a person or carry
+ * payer-written text.
+ *
+ * @generated from message mizan.payments.v1.ReconPayment
+ */
+export type ReconPayment = Message<"mizan.payments.v1.ReconPayment"> & {
+  /**
+   * @generated from field: string id = 1;
+   */
+  id: string;
+
+  /**
+   * @generated from field: mizan.payments.v1.PaymentKind kind = 2;
+   */
+  kind: PaymentKind;
+
+  /**
+   * @generated from field: mizan.payments.v1.PaymentState state = 3;
+   */
+  state: PaymentState;
+
+  /**
+   * @generated from field: int64 amount_minor = 4;
+   */
+  amountMinor: bigint;
+
+  /**
+   * @generated from field: string currency = 5;
+   */
+  currency: string;
+
+  /**
+   * Outbound and inbound.
+   *
+   * @generated from field: string uetr = 6;
+   */
+  uetr: string;
+
+  /**
+   * @generated from field: string end_to_end_id = 7;
+   */
+  endToEndId: string;
+
+  /**
+   * Return: the payment it returns.
+   *
+   * @generated from field: string original_payment_id = 8;
+   */
+  originalPaymentId: string;
+
+  /**
+   * @generated from field: string ledger_hold_id = 9;
+   */
+  ledgerHoldId: string;
+
+  /**
+   * @generated from field: string ledger_transaction_id = 10;
+   */
+  ledgerTransactionId: string;
+
+  /**
+   * @generated from field: string ledger_void_id = 11;
+   */
+  ledgerVoidId: string;
+
+  /**
+   * @generated from field: string ledger_suspense_transaction_id = 12;
+   */
+  ledgerSuspenseTransactionId: string;
+
+  /**
+   * @generated from field: google.protobuf.Timestamp created_at = 13;
+   */
+  createdAt?: Timestamp | undefined;
+
+  /**
+   * When the payment first became SETTLED; unset if it never did.
+   *
+   * @generated from field: google.protobuf.Timestamp settled_at = 14;
+   */
+  settledAt?: Timestamp | undefined;
+};
+
+/**
+ * Describes the message mizan.payments.v1.ReconPayment.
+ * Use `create(ReconPaymentSchema)` to create a new message.
+ */
+export const ReconPaymentSchema: GenMessage<ReconPayment> = /*@__PURE__*/
+  messageDesc(file_mizan_payments_v1_payments, 19);
 
 /**
  * PaymentKind is what kind of money movement a payment is.
@@ -538,7 +991,9 @@ export const PaymentKindSchema: GenEnum<PaymentKind> = /*@__PURE__*/
  * PaymentState is where a payment is. An INTERNAL payment goes from CREATED
  * to SETTLED or REJECTED. An OUTBOUND payment goes CREATED, HELD, SENT and
  * then SETTLED (the rail's ACSC) or VOIDED (its RJCT); UNKNOWN in between
- * means the rail's answer was lost and the money stays held.
+ * means the rail's answer was lost and the money stays held. An INBOUND
+ * payment is SETTLED (credited), REJECTED (returned to the sender's bank
+ * with a pacs.004, nothing credited) or HELD (in suspense).
  *
  * @generated from enum mizan.payments.v1.PaymentState
  */
@@ -556,7 +1011,8 @@ export enum PaymentState {
   CREATED = 1,
 
   /**
-   * Outbound: money held in the ledger.
+   * Outbound: money held in the ledger. Inbound: the money is in the
+   * suspense account while compliance reviews the sender.
    *
    * @generated from enum value: PAYMENT_STATE_HELD = 2;
    */
@@ -650,7 +1106,8 @@ export enum ErrorReason {
 
   /**
    * PERMISSION_DENIED. The actor is a customer other than the one the
-   * request names.
+   * request names (as the customers service resolves the actor), or the
+   * customer-facing api service called without a customer actor.
    *
    * @generated from enum value: ERROR_REASON_CUSTOMER_MISMATCH = 4;
    */
@@ -680,7 +1137,8 @@ export enum ErrorReason {
   PAYMENT_NOT_FOUND = 7,
 
   /**
-   * NOT_FOUND. The customers service has no such customer.
+   * NOT_FOUND. The customers service has no such customer, or the calling
+   * customer actor's login subject is bound to no customer (not onboarded).
    *
    * @generated from enum value: ERROR_REASON_CUSTOMER_NOT_FOUND = 8;
    */
@@ -803,11 +1261,94 @@ export enum ErrorReason {
    * FAILED_PRECONDITION. This deployment has no connection to the rail, so
    * it cannot send outbound payments. Nothing was recorded.
    *
-   * Values from 24 are for later RPCs: returns and fraud rules.
-   *
    * @generated from enum value: ERROR_REASON_RAIL_NOT_CONFIGURED = 23;
    */
   RAIL_NOT_CONFIGURED = 23,
+
+  /**
+   * ALREADY_EXISTS. The customer already has a live payee with this IBAN.
+   * Metadata `payee_id` names it.
+   *
+   * @generated from enum value: ERROR_REASON_PAYEE_ALREADY_EXISTS = 24;
+   */
+  PAYEE_ALREADY_EXISTS = 24,
+
+  /**
+   * FAILED_PRECONDITION. The payee cannot be added. No further detail is
+   * given.
+   *
+   * @generated from enum value: ERROR_REASON_PAYEE_REFUSED = 25;
+   */
+  PAYEE_REFUSED = 25,
+
+  /**
+   * FAILED_PRECONDITION. The payee was added too recently to be paid.
+   * Metadata `available_at` (RFC 3339) says when it can be.
+   *
+   * @generated from enum value: ERROR_REASON_PAYEE_COOLING_OFF = 26;
+   */
+  PAYEE_COOLING_OFF = 26,
+
+  /**
+   * FAILED_PRECONDITION. This deployment has no sanctions list loaded, so
+   * it cannot add payees. Nothing was recorded.
+   *
+   * @generated from enum value: ERROR_REASON_SCREENING_NOT_CONFIGURED = 27;
+   */
+  SCREENING_NOT_CONFIGURED = 27,
+
+  /**
+   * FAILED_PRECONDITION. The fraud rules (P3.8) ask the customer to confirm
+   * this payment with an extra authentication. Nothing moved; the payment is
+   * REJECTED. Metadata `payment_id` names it and `challenge_id` is the
+   * challenge to answer (absent if this deployment cannot verify a
+   * step-up). Send the same payment again with a new idempotency key and
+   * `step_up` set to the payment id, the challenge id and the customer's
+   * answer.
+   *
+   * @generated from enum value: ERROR_REASON_FRAUD_STEP_UP_REQUIRED = 28;
+   */
+  FRAUD_STEP_UP_REQUIRED = 28,
+
+  /**
+   * FAILED_PRECONDITION. The fraud rules hold this payment for review by a
+   * fraud analyst. Nothing moved; the payment is REJECTED. The customer can
+   * pay again once the bank has cleared them. Metadata `payment_id`.
+   *
+   * @generated from enum value: ERROR_REASON_FRAUD_REVIEW = 29;
+   */
+  FRAUD_REVIEW = 29,
+
+  /**
+   * FAILED_PRECONDITION. The fraud rules refuse this payment, for example
+   * past the cap on what may be paid to new payees in a day. Nothing moved;
+   * the payment is REJECTED. Metadata `payment_id` only: which rule refused
+   * it is not told.
+   *
+   * @generated from enum value: ERROR_REASON_FRAUD_BLOCKED = 30;
+   */
+  FRAUD_BLOCKED = 30,
+
+  /**
+   * FAILED_PRECONDITION. The step-up confirmation does not answer a step-up
+   * refusal of this same payment (customer, amount, accounts, payee), is
+   * wrong or expired, or was already used. Nothing moved; the payment is
+   * REJECTED. Metadata `payment_id`.
+   *
+   * @generated from enum value: ERROR_REASON_FRAUD_STEP_UP_INVALID = 31;
+   */
+  FRAUD_STEP_UP_INVALID = 31,
+
+  /**
+   * INTERNAL. The fraud rules could not judge this payment, and a payment is
+   * never allowed without them. Nothing moved; the payment is REJECTED.
+   * Metadata `payment_id`. (When their inputs only did not answer, the
+   * error is DEPENDENCY_UNAVAILABLE instead, and the same request can be
+   * retried.)
+   *
+   * @generated from enum value: ERROR_REASON_FRAUD_CHECK_FAILED = 32;
+   */
+  FRAUD_CHECK_FAILED = 32,
 }
 
 /**
@@ -815,6 +1356,45 @@ export enum ErrorReason {
  */
 export const ErrorReasonSchema: GenEnum<ErrorReason> = /*@__PURE__*/
   enumDesc(file_mizan_payments_v1_payments, 2);
+
+/**
+ * PayeeScreening is where a payee stands with sanctions screening.
+ *
+ * @generated from enum mizan.payments.v1.PayeeScreening
+ */
+export enum PayeeScreening {
+  /**
+   * @generated from enum value: PAYEE_SCREENING_UNSPECIFIED = 0;
+   */
+  UNSPECIFIED = 0,
+
+  /**
+   * Not screened yet: cannot be paid.
+   *
+   * @generated from enum value: PAYEE_SCREENING_NOT_SCREENED = 1;
+   */
+  NOT_SCREENED = 1,
+
+  /**
+   * Screened clear: can be paid (after the cooling-off period).
+   *
+   * @generated from enum value: PAYEE_SCREENING_CLEAR = 2;
+   */
+  CLEAR = 2,
+
+  /**
+   * Under review by compliance: cannot be paid.
+   *
+   * @generated from enum value: PAYEE_SCREENING_PENDING_REVIEW = 3;
+   */
+  PENDING_REVIEW = 3,
+}
+
+/**
+ * Describes the enum mizan.payments.v1.PayeeScreening.
+ */
+export const PayeeScreeningSchema: GenEnum<PayeeScreening> = /*@__PURE__*/
+  enumDesc(file_mizan_payments_v1_payments, 3);
 
 /**
  * RailStatus is the last pacs.002 transaction status the rail reported for
@@ -861,17 +1441,17 @@ export enum RailStatus {
  * Describes the enum mizan.payments.v1.RailStatus.
  */
 export const RailStatusSchema: GenEnum<RailStatus> = /*@__PURE__*/
-  enumDesc(file_mizan_payments_v1_payments, 3);
+  enumDesc(file_mizan_payments_v1_payments, 4);
 
 /**
- * PaymentService owns payments: internal transfers and outbound payments
- * now; inbound payments and returns, payees and fraud rules in later versions
- * of this file (added RPCs, never changed ones):
+ * PaymentService owns payments: internal transfers, outbound payments and
+ * saved payees; fraud rules come in a later version of this file (added
+ * RPCs, never changed ones):
  *
- *   - P3.6 inbound pacs.008 and pacs.004 come from the rail adapter, not from
+ *   - inbound pacs.008 and pacs.004 (P3.6) come from the rail, not from
  *     clients; they appear here only as payments of kind INBOUND and RETURN
- *   - P3.7 AddPayee, ListPayees, DeletePayee
- *   - P3.8 fraud rules refuse with their own ErrorReason values
+ *   - P3.8 fraud rules refuse with their own ErrorReason values (FRAUD_*)
+ *     before anything is held or posted
  *
  * Every money-moving RPC is idempotent per (calling service, API client,
  * idempotency_key): the same request with the same key returns the first
@@ -942,6 +1522,61 @@ export const PaymentService: GenService<{
     methodKind: "unary";
     input: typeof ListPaymentsRequestSchema;
     output: typeof ListPaymentsResponseSchema;
+  },
+  /**
+   * AddPayee saves a beneficiary at another UAE bank for a customer. The
+   * IBAN must be a valid UAE IBAN that is not a Mizan one (pay those with an
+   * internal transfer). The name is screened against the sanctions list
+   * before anything is saved: clear, the payee can be paid once its
+   * cooling-off period has passed (available_at); a potential match, it is
+   * saved PENDING_REVIEW and cannot be paid until compliance clears it; a
+   * match, nothing usable is saved and the call fails with PAYEE_REFUSED.
+   * Idempotent per key, like the payment RPCs.
+   *
+   * @generated from rpc mizan.payments.v1.PaymentService.AddPayee
+   */
+  addPayee: {
+    methodKind: "unary";
+    input: typeof AddPayeeRequestSchema;
+    output: typeof AddPayeeResponseSchema;
+  },
+  /**
+   * ListPayees lists a customer's saved payees, newest first. Customers see
+   * their own; staff read any customer's.
+   *
+   * @generated from rpc mizan.payments.v1.PaymentService.ListPayees
+   */
+  listPayees: {
+    methodKind: "unary";
+    input: typeof ListPayeesRequestSchema;
+    output: typeof ListPayeesResponseSchema;
+  },
+  /**
+   * DeletePayee removes a saved payee. Payments already made keep it.
+   * Deleting a payee that is already deleted returns it again.
+   *
+   * @generated from rpc mizan.payments.v1.PaymentService.DeletePayee
+   */
+  deletePayee: {
+    methodKind: "unary";
+    input: typeof DeletePayeeRequestSchema;
+    output: typeof DeletePayeeResponseSchema;
+  },
+  /**
+   * ListPaymentsForReconciliation is reconciliation's read of payments
+   * (docs/design/reconciliation.md): the payments with the given UETRs or
+   * ids, the payments those return, and the returns of those payments, in
+   * id order, one page at a time. Only the `recon` service may call it.
+   * Each payment carries only what matching needs: ids, kind, state,
+   * amount, rail references, ledger ids, times and return linkage; never a
+   * name, IBAN, customer, account or reference text.
+   *
+   * @generated from rpc mizan.payments.v1.PaymentService.ListPaymentsForReconciliation
+   */
+  listPaymentsForReconciliation: {
+    methodKind: "unary";
+    input: typeof ListPaymentsForReconciliationRequestSchema;
+    output: typeof ListPaymentsForReconciliationResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_mizan_payments_v1_payments, 0);

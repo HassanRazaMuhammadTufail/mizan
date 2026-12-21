@@ -7,12 +7,13 @@
 // itself (signature, issuer, audience, expiry, lifetime) and decides from
 // the token's realm roles whether the person may call the RPC; it never
 // takes a person or a role from any other header. It then calls the
-// customers, payments and ledger services over mutual TLS as itself, with
-// `x-mizan-actor: user:<the token's subject>`.
+// customers, payments, ledger and AML services over mutual TLS as itself,
+// with `x-mizan-actor: user:<the token's subject>`.
 //
 // Responses carry the backends' own messages unchanged: personal data is
-// masked there (customers) or absent (payments, ledger). This contract has
-// no RPC that returns personal data in full.
+// masked there (customers) or absent (payments, ledger, AML). This contract
+// has no RPC that returns personal data in full. The one free text staff
+// type is an STR's narrative; it is never logged.
 //
 // Errors are gRPC statuses. The staff API's own refusals are
 // UNAUTHENTICATED (no, or a bad, token) and PERMISSION_DENIED (the person's
@@ -57,6 +58,18 @@ const (
 	StaffService_ListPayments_FullMethodName              = "/mizan.staff.v1.StaffService/ListPayments"
 	StaffService_GetAccount_FullMethodName                = "/mizan.staff.v1.StaffService/GetAccount"
 	StaffService_ListEntries_FullMethodName               = "/mizan.staff.v1.StaffService/ListEntries"
+	StaffService_ListAlerts_FullMethodName                = "/mizan.staff.v1.StaffService/ListAlerts"
+	StaffService_GetAlert_FullMethodName                  = "/mizan.staff.v1.StaffService/GetAlert"
+	StaffService_AssignAlert_FullMethodName               = "/mizan.staff.v1.StaffService/AssignAlert"
+	StaffService_CloseAlert_FullMethodName                = "/mizan.staff.v1.StaffService/CloseAlert"
+	StaffService_EscalateAlert_FullMethodName             = "/mizan.staff.v1.StaffService/EscalateAlert"
+	StaffService_DraftStr_FullMethodName                  = "/mizan.staff.v1.StaffService/DraftStr"
+	StaffService_GetStr_FullMethodName                    = "/mizan.staff.v1.StaffService/GetStr"
+	StaffService_ListStrs_FullMethodName                  = "/mizan.staff.v1.StaffService/ListStrs"
+	StaffService_ApproveStr_FullMethodName                = "/mizan.staff.v1.StaffService/ApproveStr"
+	StaffService_RejectStr_FullMethodName                 = "/mizan.staff.v1.StaffService/RejectStr"
+	StaffService_WithdrawStr_FullMethodName               = "/mizan.staff.v1.StaffService/WithdrawStr"
+	StaffService_ExportStr_FullMethodName                 = "/mizan.staff.v1.StaffService/ExportStr"
 )
 
 // StaffServiceClient is the client API for StaffService service.
@@ -99,6 +112,39 @@ type StaffServiceClient interface {
 	GetAccount(ctx context.Context, in *GetAccountRequest, opts ...grpc.CallOption) (*GetAccountResponse, error)
 	// ListEntries returns a ledger account's entries, newest first.
 	ListEntries(ctx context.Context, in *ListEntriesRequest, opts ...grpc.CallOption) (*ListEntriesResponse, error)
+	// ListAlerts is the AML alert queue, newest first, one page at a time.
+	ListAlerts(ctx context.Context, in *ListAlertsRequest, opts ...grpc.CallOption) (*ListAlertsResponse, error)
+	// GetAlert returns one AML alert with its history.
+	GetAlert(ctx context.Context, in *GetAlertRequest, opts ...grpc.CallOption) (*GetAlertResponse, error)
+	// AssignAlert gives an OPEN or UNDER_REVIEW alert to an analyst (default:
+	// the caller) and puts it UNDER_REVIEW.
+	AssignAlert(ctx context.Context, in *AssignAlertRequest, opts ...grpc.CallOption) (*AssignAlertResponse, error)
+	// CloseAlert closes an alert with no further action, with a reason code.
+	CloseAlert(ctx context.Context, in *CloseAlertRequest, opts ...grpc.CallOption) (*CloseAlertResponse, error)
+	// EscalateAlert sends an alert to suspicious transaction report drafting.
+	EscalateAlert(ctx context.Context, in *EscalateAlertRequest, opts ...grpc.CallOption) (*EscalateAlertResponse, error)
+	// DraftStr drafts a suspicious transaction report from an escalated
+	// alert. The narrative is typed by the member of staff.
+	DraftStr(ctx context.Context, in *DraftStrRequest, opts ...grpc.CallOption) (*DraftStrResponse, error)
+	// GetStr returns one STR case with its exports. A person without the
+	// compliance-officer role sees only cases they drafted (NOT_FOUND
+	// otherwise, as for a case that does not exist).
+	GetStr(ctx context.Context, in *GetStrRequest, opts ...grpc.CallOption) (*GetStrResponse, error)
+	// ListStrs lists STR cases, newest first, at most 200. A person without
+	// the compliance-officer role gets only the cases they drafted among them.
+	ListStrs(ctx context.Context, in *ListStrsRequest, opts ...grpc.CallOption) (*ListStrsResponse, error)
+	// ApproveStr approves a drafted STR. The AML service refuses the drafter
+	// (SEPARATION_OF_DUTIES) and anyone not in its compliance officer
+	// register (NOT_COMPLIANCE_OFFICER).
+	ApproveStr(ctx context.Context, in *ApproveStrRequest, opts ...grpc.CallOption) (*ApproveStrResponse, error)
+	// RejectStr rejects a drafted STR, with a reason code; as ApproveStr.
+	RejectStr(ctx context.Context, in *RejectStrRequest, opts ...grpc.CallOption) (*RejectStrResponse, error)
+	// WithdrawStr withdraws a drafted STR (its drafter) or an approved one (a
+	// compliance officer), with a reason code.
+	WithdrawStr(ctx context.Context, in *WithdrawStrRequest, opts ...grpc.CallOption) (*WithdrawStrResponse, error)
+	// ExportStr returns the goAML-style XML of an approved or exported STR,
+	// for the console to save as a file.
+	ExportStr(ctx context.Context, in *ExportStrRequest, opts ...grpc.CallOption) (*ExportStrResponse, error)
 }
 
 type staffServiceClient struct {
@@ -249,6 +295,126 @@ func (c *staffServiceClient) ListEntries(ctx context.Context, in *ListEntriesReq
 	return out, nil
 }
 
+func (c *staffServiceClient) ListAlerts(ctx context.Context, in *ListAlertsRequest, opts ...grpc.CallOption) (*ListAlertsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListAlertsResponse)
+	err := c.cc.Invoke(ctx, StaffService_ListAlerts_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) GetAlert(ctx context.Context, in *GetAlertRequest, opts ...grpc.CallOption) (*GetAlertResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetAlertResponse)
+	err := c.cc.Invoke(ctx, StaffService_GetAlert_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) AssignAlert(ctx context.Context, in *AssignAlertRequest, opts ...grpc.CallOption) (*AssignAlertResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(AssignAlertResponse)
+	err := c.cc.Invoke(ctx, StaffService_AssignAlert_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) CloseAlert(ctx context.Context, in *CloseAlertRequest, opts ...grpc.CallOption) (*CloseAlertResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CloseAlertResponse)
+	err := c.cc.Invoke(ctx, StaffService_CloseAlert_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) EscalateAlert(ctx context.Context, in *EscalateAlertRequest, opts ...grpc.CallOption) (*EscalateAlertResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(EscalateAlertResponse)
+	err := c.cc.Invoke(ctx, StaffService_EscalateAlert_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) DraftStr(ctx context.Context, in *DraftStrRequest, opts ...grpc.CallOption) (*DraftStrResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DraftStrResponse)
+	err := c.cc.Invoke(ctx, StaffService_DraftStr_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) GetStr(ctx context.Context, in *GetStrRequest, opts ...grpc.CallOption) (*GetStrResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetStrResponse)
+	err := c.cc.Invoke(ctx, StaffService_GetStr_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) ListStrs(ctx context.Context, in *ListStrsRequest, opts ...grpc.CallOption) (*ListStrsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListStrsResponse)
+	err := c.cc.Invoke(ctx, StaffService_ListStrs_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) ApproveStr(ctx context.Context, in *ApproveStrRequest, opts ...grpc.CallOption) (*ApproveStrResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ApproveStrResponse)
+	err := c.cc.Invoke(ctx, StaffService_ApproveStr_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) RejectStr(ctx context.Context, in *RejectStrRequest, opts ...grpc.CallOption) (*RejectStrResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RejectStrResponse)
+	err := c.cc.Invoke(ctx, StaffService_RejectStr_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) WithdrawStr(ctx context.Context, in *WithdrawStrRequest, opts ...grpc.CallOption) (*WithdrawStrResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(WithdrawStrResponse)
+	err := c.cc.Invoke(ctx, StaffService_WithdrawStr_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *staffServiceClient) ExportStr(ctx context.Context, in *ExportStrRequest, opts ...grpc.CallOption) (*ExportStrResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ExportStrResponse)
+	err := c.cc.Invoke(ctx, StaffService_ExportStr_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // StaffServiceServer is the server API for StaffService service.
 // All implementations must embed UnimplementedStaffServiceServer
 // for forward compatibility.
@@ -289,6 +455,39 @@ type StaffServiceServer interface {
 	GetAccount(context.Context, *GetAccountRequest) (*GetAccountResponse, error)
 	// ListEntries returns a ledger account's entries, newest first.
 	ListEntries(context.Context, *ListEntriesRequest) (*ListEntriesResponse, error)
+	// ListAlerts is the AML alert queue, newest first, one page at a time.
+	ListAlerts(context.Context, *ListAlertsRequest) (*ListAlertsResponse, error)
+	// GetAlert returns one AML alert with its history.
+	GetAlert(context.Context, *GetAlertRequest) (*GetAlertResponse, error)
+	// AssignAlert gives an OPEN or UNDER_REVIEW alert to an analyst (default:
+	// the caller) and puts it UNDER_REVIEW.
+	AssignAlert(context.Context, *AssignAlertRequest) (*AssignAlertResponse, error)
+	// CloseAlert closes an alert with no further action, with a reason code.
+	CloseAlert(context.Context, *CloseAlertRequest) (*CloseAlertResponse, error)
+	// EscalateAlert sends an alert to suspicious transaction report drafting.
+	EscalateAlert(context.Context, *EscalateAlertRequest) (*EscalateAlertResponse, error)
+	// DraftStr drafts a suspicious transaction report from an escalated
+	// alert. The narrative is typed by the member of staff.
+	DraftStr(context.Context, *DraftStrRequest) (*DraftStrResponse, error)
+	// GetStr returns one STR case with its exports. A person without the
+	// compliance-officer role sees only cases they drafted (NOT_FOUND
+	// otherwise, as for a case that does not exist).
+	GetStr(context.Context, *GetStrRequest) (*GetStrResponse, error)
+	// ListStrs lists STR cases, newest first, at most 200. A person without
+	// the compliance-officer role gets only the cases they drafted among them.
+	ListStrs(context.Context, *ListStrsRequest) (*ListStrsResponse, error)
+	// ApproveStr approves a drafted STR. The AML service refuses the drafter
+	// (SEPARATION_OF_DUTIES) and anyone not in its compliance officer
+	// register (NOT_COMPLIANCE_OFFICER).
+	ApproveStr(context.Context, *ApproveStrRequest) (*ApproveStrResponse, error)
+	// RejectStr rejects a drafted STR, with a reason code; as ApproveStr.
+	RejectStr(context.Context, *RejectStrRequest) (*RejectStrResponse, error)
+	// WithdrawStr withdraws a drafted STR (its drafter) or an approved one (a
+	// compliance officer), with a reason code.
+	WithdrawStr(context.Context, *WithdrawStrRequest) (*WithdrawStrResponse, error)
+	// ExportStr returns the goAML-style XML of an approved or exported STR,
+	// for the console to save as a file.
+	ExportStr(context.Context, *ExportStrRequest) (*ExportStrResponse, error)
 	mustEmbedUnimplementedStaffServiceServer()
 }
 
@@ -340,6 +539,42 @@ func (UnimplementedStaffServiceServer) GetAccount(context.Context, *GetAccountRe
 }
 func (UnimplementedStaffServiceServer) ListEntries(context.Context, *ListEntriesRequest) (*ListEntriesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListEntries not implemented")
+}
+func (UnimplementedStaffServiceServer) ListAlerts(context.Context, *ListAlertsRequest) (*ListAlertsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListAlerts not implemented")
+}
+func (UnimplementedStaffServiceServer) GetAlert(context.Context, *GetAlertRequest) (*GetAlertResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetAlert not implemented")
+}
+func (UnimplementedStaffServiceServer) AssignAlert(context.Context, *AssignAlertRequest) (*AssignAlertResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method AssignAlert not implemented")
+}
+func (UnimplementedStaffServiceServer) CloseAlert(context.Context, *CloseAlertRequest) (*CloseAlertResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CloseAlert not implemented")
+}
+func (UnimplementedStaffServiceServer) EscalateAlert(context.Context, *EscalateAlertRequest) (*EscalateAlertResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method EscalateAlert not implemented")
+}
+func (UnimplementedStaffServiceServer) DraftStr(context.Context, *DraftStrRequest) (*DraftStrResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DraftStr not implemented")
+}
+func (UnimplementedStaffServiceServer) GetStr(context.Context, *GetStrRequest) (*GetStrResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetStr not implemented")
+}
+func (UnimplementedStaffServiceServer) ListStrs(context.Context, *ListStrsRequest) (*ListStrsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListStrs not implemented")
+}
+func (UnimplementedStaffServiceServer) ApproveStr(context.Context, *ApproveStrRequest) (*ApproveStrResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ApproveStr not implemented")
+}
+func (UnimplementedStaffServiceServer) RejectStr(context.Context, *RejectStrRequest) (*RejectStrResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RejectStr not implemented")
+}
+func (UnimplementedStaffServiceServer) WithdrawStr(context.Context, *WithdrawStrRequest) (*WithdrawStrResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method WithdrawStr not implemented")
+}
+func (UnimplementedStaffServiceServer) ExportStr(context.Context, *ExportStrRequest) (*ExportStrResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ExportStr not implemented")
 }
 func (UnimplementedStaffServiceServer) mustEmbedUnimplementedStaffServiceServer() {}
 func (UnimplementedStaffServiceServer) testEmbeddedByValue()                      {}
@@ -614,6 +849,222 @@ func _StaffService_ListEntries_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _StaffService_ListAlerts_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListAlertsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).ListAlerts(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_ListAlerts_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).ListAlerts(ctx, req.(*ListAlertsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_GetAlert_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetAlertRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).GetAlert(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_GetAlert_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).GetAlert(ctx, req.(*GetAlertRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_AssignAlert_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AssignAlertRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).AssignAlert(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_AssignAlert_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).AssignAlert(ctx, req.(*AssignAlertRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_CloseAlert_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CloseAlertRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).CloseAlert(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_CloseAlert_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).CloseAlert(ctx, req.(*CloseAlertRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_EscalateAlert_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(EscalateAlertRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).EscalateAlert(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_EscalateAlert_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).EscalateAlert(ctx, req.(*EscalateAlertRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_DraftStr_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DraftStrRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).DraftStr(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_DraftStr_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).DraftStr(ctx, req.(*DraftStrRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_GetStr_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetStrRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).GetStr(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_GetStr_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).GetStr(ctx, req.(*GetStrRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_ListStrs_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListStrsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).ListStrs(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_ListStrs_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).ListStrs(ctx, req.(*ListStrsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_ApproveStr_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ApproveStrRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).ApproveStr(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_ApproveStr_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).ApproveStr(ctx, req.(*ApproveStrRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_RejectStr_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RejectStrRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).RejectStr(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_RejectStr_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).RejectStr(ctx, req.(*RejectStrRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_WithdrawStr_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(WithdrawStrRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).WithdrawStr(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_WithdrawStr_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).WithdrawStr(ctx, req.(*WithdrawStrRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _StaffService_ExportStr_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ExportStrRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).ExportStr(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_ExportStr_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).ExportStr(ctx, req.(*ExportStrRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // StaffService_ServiceDesc is the grpc.ServiceDesc for StaffService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -676,6 +1127,54 @@ var StaffService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ListEntries",
 			Handler:    _StaffService_ListEntries_Handler,
+		},
+		{
+			MethodName: "ListAlerts",
+			Handler:    _StaffService_ListAlerts_Handler,
+		},
+		{
+			MethodName: "GetAlert",
+			Handler:    _StaffService_GetAlert_Handler,
+		},
+		{
+			MethodName: "AssignAlert",
+			Handler:    _StaffService_AssignAlert_Handler,
+		},
+		{
+			MethodName: "CloseAlert",
+			Handler:    _StaffService_CloseAlert_Handler,
+		},
+		{
+			MethodName: "EscalateAlert",
+			Handler:    _StaffService_EscalateAlert_Handler,
+		},
+		{
+			MethodName: "DraftStr",
+			Handler:    _StaffService_DraftStr_Handler,
+		},
+		{
+			MethodName: "GetStr",
+			Handler:    _StaffService_GetStr_Handler,
+		},
+		{
+			MethodName: "ListStrs",
+			Handler:    _StaffService_ListStrs_Handler,
+		},
+		{
+			MethodName: "ApproveStr",
+			Handler:    _StaffService_ApproveStr_Handler,
+		},
+		{
+			MethodName: "RejectStr",
+			Handler:    _StaffService_RejectStr_Handler,
+		},
+		{
+			MethodName: "WithdrawStr",
+			Handler:    _StaffService_WithdrawStr_Handler,
+		},
+		{
+			MethodName: "ExportStr",
+			Handler:    _StaffService_ExportStr_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

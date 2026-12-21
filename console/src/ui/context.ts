@@ -1,12 +1,13 @@
 import type { StaffClient } from "../api/client.ts";
-import type { AmlApi } from "../api/aml.ts";
+import type { AgentDrafts } from "../api/aml.ts";
 import type { Staff } from "../auth/oidc.ts";
 import type { Permission } from "../roles.ts";
 
 /** What every screen gets from the shell. */
 export interface Ctx {
   api: StaffClient;
-  aml: AmlApi;
+  /** The triage agent's drafts (none until P5.4 offers a read RPC). */
+  aml: AgentDrafts;
   staff(): Staff;
   can(p: Permission): boolean;
   /** Show a call's failure (escaped, with the server's reason). */

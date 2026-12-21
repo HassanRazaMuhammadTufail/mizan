@@ -50,11 +50,32 @@ func (p RolePolicy) Granting(method string, held []string) []string {
 //	ListPayments                  x         x           x           x
 //	GetAccount                    x         x           x           x
 //	ListEntries                   x         x           x           x
+//	ListAlerts                    x         x           -           x
+//	GetAlert                      x         x           -           x
+//	AssignAlert                   x         x           -           x
+//	CloseAlert                    x         x           -           x
+//	EscalateAlert                 x         x           -           x
+//	DraftStr                      x         x           -           -
+//	GetStr                        x+        x           -           -
+//	ListStrs                      x+        x           -           -
+//	ApproveStr                    -         x           -           -
+//	RejectStr                     -         x           -           -
+//	WithdrawStr                   x         x           -           -
+//	ExportStr                     -         x           -           -
 //
 // * by kind, MakerRoles: operations makes limit, tier and contact changes;
 // compliance makes freeze lifts and EDD clears. Approval is the
 // supervisor's alone, so every change needs two people in two roles (the
 // customers service separately refuses the maker as checker).
+//
+// + only the STRs the person drafted (StrReaders): ADR-007 keeps STRs to the
+// compliance role; an analyst sees their own draft and nothing else.
+//
+// Operations has no AML row at all (tipping-off: it talks to customers and
+// has no AML decision to make). STR decisions and the export are the
+// compliance officer's alone; the AML service separately refuses the
+// drafter (SEPARATION_OF_DUTIES) and anyone not in its compliance officer
+// register (NOT_COMPLIANCE_OFFICER), so the check is made twice.
 //
 // Adding an RPC to the contract means adding a row here:
 // TestPolicyCoversEveryRPC fails until it is there.
@@ -80,7 +101,29 @@ func StaffPolicy() RolePolicy {
 		staffv1.StaffService_ListPayments_FullMethodName: all,
 		staffv1.StaffService_GetAccount_FullMethodName:   all,
 		staffv1.StaffService_ListEntries_FullMethodName:  all,
+
+		// AML alerts: not operations (tipping-off).
+		staffv1.StaffService_ListAlerts_FullMethodName:    {Analyst, Compliance, Supervisor},
+		staffv1.StaffService_GetAlert_FullMethodName:      {Analyst, Compliance, Supervisor},
+		staffv1.StaffService_AssignAlert_FullMethodName:   {Analyst, Compliance, Supervisor},
+		staffv1.StaffService_CloseAlert_FullMethodName:    {Analyst, Compliance, Supervisor},
+		staffv1.StaffService_EscalateAlert_FullMethodName: {Analyst, Compliance, Supervisor},
+
+		// STRs: the compliance role, and analysts for their own drafts.
+		staffv1.StaffService_DraftStr_FullMethodName:    {Analyst, Compliance},
+		staffv1.StaffService_GetStr_FullMethodName:      {Analyst, Compliance},
+		staffv1.StaffService_ListStrs_FullMethodName:    {Analyst, Compliance},
+		staffv1.StaffService_ApproveStr_FullMethodName:  {Compliance},
+		staffv1.StaffService_RejectStr_FullMethodName:   {Compliance},
+		staffv1.StaffService_WithdrawStr_FullMethodName: {Analyst, Compliance},
+		staffv1.StaffService_ExportStr_FullMethodName:   {Compliance},
 	}
+}
+
+// StrReaders may read every STR case. Anyone else the role table lets call
+// GetStr or ListStrs sees only the cases they drafted themselves.
+func StrReaders() []string {
+	return []string{Compliance}
 }
 
 // MakerRoles is who may request each kind of customer change. A kind with
