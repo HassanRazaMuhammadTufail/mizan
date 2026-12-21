@@ -1,0 +1,268 @@
+// Command recon reconciles Mizan's rail position for one closed business
+// date, and lets staff explain or resolve what it finds. See
+// docs/design/reconciliation.md.
+//
+//	recon run -date YYYY-MM-DD
+//	recon show -date YYYY-MM-DD
+//	recon explain|resolve|reopen -id <break id> -actor user:<id> -reason TEXT
+//
+// run reads the rail's camt.053 statements, the payments records and the
+// ledger's settlement account for the date, stores the report (unless the
+// latest one for the date is identical) and prints it as JSON. Breaks are a
+// result: run exits 0 with breaks, non-zero only if it could not reconcile.
+// show prints the latest report and the date's breaks with their status.
+// explain, resolve and reopen move one break and write the audit log.
+//
+// Configuration (environment):
+//
+//	RECON_DATABASE_URL(_FILE)     recon's database, a member of mizan_recon_app (required)
+//	PAYMENTS_DATABASE_URL(_FILE)  payments as a member of mizan_payments_reader (run only)
+//	LEDGER_ADDR, LEDGER_SERVER_NAME (default "ledger"), TLS_CERT_FILE, TLS_KEY_FILE,
+//	TLS_CA_FILE                   the ledger and this job's certificate, named "recon" (run only)
+//	RAIL_URL, RAIL_SERVER_NAME (default "simulators"), RAIL_TLS_CERT_FILE,
+//	RAIL_TLS_KEY_FILE, RAIL_TLS_CA_FILE
+//	                              the rail and Mizan's participant certificate (run only)
+//	RAIL_STATEMENT_ACCOUNTS       comma-separated IBANs whose camt.053 to read (run only)
+//	RAIL_SETTLEMENT_ACCOUNT_ID    the ledger id of settlement:aani:AED (run only)
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/google/uuid"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+
+	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/recon"
+)
+
+type lookupFunc func(string) (string, bool)
+
+type runConfig struct {
+	ReconURL, PaymentsURL    string
+	LedgerAddr, LedgerServer string
+	LedgerTLS                mtls.Files
+	RailURL, RailServer      string
+	RailTLS                  mtls.Files
+	Accounts                 []string
+	SettlementAccountID      string
+}
+
+func loadConfig(lookup lookupFunc, readFile func(string) ([]byte, error), forRun bool) (runConfig, error) {
+	l := config.NewLoader(lookup, readFile)
+	c := runConfig{ReconURL: l.Secret("RECON_DATABASE_URL")}
+	if !forRun {
+		return c, l.Err()
+	}
+	c.PaymentsURL = l.Secret("PAYMENTS_DATABASE_URL")
+	c.LedgerAddr = l.Required("LEDGER_ADDR")
+	c.LedgerServer = l.Optional("LEDGER_SERVER_NAME", "ledger")
+	c.LedgerTLS = mtls.LoadFiles(l)
+	c.RailURL = l.Required("RAIL_URL")
+	c.RailServer = l.Optional("RAIL_SERVER_NAME", "simulators")
+	c.RailTLS = mtls.Files{Cert: l.Required("RAIL_TLS_CERT_FILE"), Key: l.Required("RAIL_TLS_KEY_FILE"), CA: l.Required("RAIL_TLS_CA_FILE")}
+	c.SettlementAccountID = l.Required("RAIL_SETTLEMENT_ACCOUNT_ID")
+	accts := l.Required("RAIL_STATEMENT_ACCOUNTS")
+	var errs []error
+	if err := l.Err(); err != nil {
+		errs = append(errs, err)
+	}
+	for _, a := range strings.Split(accts, ",") {
+		if a = strings.TrimSpace(a); a == "" {
+			continue
+		}
+		i, err := iban.Parse(a)
+		if err != nil {
+			// Never echo the value: it is an account number.
+			errs = append(errs, errors.New("RAIL_STATEMENT_ACCOUNTS: an entry is not a valid IBAN"))
+			continue
+		}
+		c.Accounts = append(c.Accounts, i.Electronic())
+	}
+	if c.SettlementAccountID != "" {
+		if _, err := uuid.Parse(c.SettlementAccountID); err != nil {
+			errs = append(errs, errors.New("RAIL_SETTLEMENT_ACCOUNT_ID: not a uuid"))
+		}
+	}
+	return c, errors.Join(errs...)
+}
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err := run(ctx, os.Args[1:], os.LookupEnv, os.ReadFile, os.Stdout)
+	stop()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "recon:", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, args []string, lookup lookupFunc, readFile func(string) ([]byte, error), stdout io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: recon run|show|explain|resolve|reopen ... (see the package comment)")
+	}
+	switch args[0] {
+	case "run":
+		return runDate(ctx, args[1:], lookup, readFile, stdout)
+	case "show":
+		return show(ctx, args[1:], lookup, readFile, stdout)
+	case "explain", "resolve", "reopen":
+		return setStatus(ctx, args[0], args[1:], lookup, readFile, stdout)
+	}
+	return fmt.Errorf("unknown command %q", args[0])
+}
+
+func parseDate(cmd string, args []string) (time.Time, error) {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	d := fs.String("date", "", "business date, YYYY-MM-DD")
+	if err := fs.Parse(args); err != nil {
+		return time.Time{}, err
+	}
+	t, err := time.Parse(time.DateOnly, *d)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%s: -date %q, want YYYY-MM-DD", cmd, *d)
+	}
+	return t, nil
+}
+
+type statusArgs struct{ id, to, actor, reason string }
+
+func parseStatus(cmd string, args []string) (statusArgs, error) {
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var s statusArgs
+	fs.StringVar(&s.id, "id", "", "break id")
+	fs.StringVar(&s.actor, "actor", "", "who: user:<staff id>")
+	fs.StringVar(&s.reason, "reason", "", "why, for the audit log; no personal data")
+	if err := fs.Parse(args); err != nil {
+		return s, err
+	}
+	if s.id == "" || s.actor == "" || s.reason == "" {
+		return s, fmt.Errorf("%s needs -id, -actor and -reason", cmd)
+	}
+	s.to = map[string]string{"explain": recon.StatusExplained, "resolve": recon.StatusResolved, "reopen": recon.StatusOpen}[cmd]
+	return s, nil
+}
+
+func setStatus(ctx context.Context, cmd string, args []string, lookup lookupFunc, readFile func(string) ([]byte, error), stdout io.Writer) error {
+	s, err := parseStatus(cmd, args)
+	if err != nil {
+		return err
+	}
+	cfg, err := loadConfig(lookup, readFile, false)
+	if err != nil {
+		return err
+	}
+	pool, err := db.Open(ctx, db.Config{DSN: cfg.ReconURL, MaxConns: 2})
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	if err := (recon.PGStore{Pool: pool}).SetStatus(ctx, s.id, s.to, s.actor, s.reason); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "break %s %s by %s, audited\n", s.id, s.to, s.actor)
+	return err
+}
+
+func show(ctx context.Context, args []string, lookup lookupFunc, readFile func(string) ([]byte, error), stdout io.Writer) error {
+	d, err := parseDate("show", args)
+	if err != nil {
+		return err
+	}
+	cfg, err := loadConfig(lookup, readFile, false)
+	if err != nil {
+		return err
+	}
+	pool, err := db.Open(ctx, db.Config{DSN: cfg.ReconURL, MaxConns: 2})
+	if err != nil {
+		return err
+	}
+	defer pool.Close()
+	st := recon.PGStore{Pool: pool}
+	rep, v, err := st.Latest(ctx, d)
+	if err != nil {
+		return err
+	}
+	breaks, err := st.Breaks(ctx, d)
+	if err != nil {
+		return err
+	}
+	out := map[string]any{"business_date": d.Format(time.DateOnly), "report_version": v, "breaks": breaks}
+	if rep != nil {
+		out["report"] = json.RawMessage(rep)
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetIndent("", "  ")
+	return enc.Encode(out)
+}
+
+func runDate(ctx context.Context, args []string, lookup lookupFunc, readFile func(string) ([]byte, error), stdout io.Writer) error {
+	d, err := parseDate("run", args)
+	if err != nil {
+		return err
+	}
+	cfg, err := loadConfig(lookup, readFile, true)
+	if err != nil {
+		return err
+	}
+	reconPool, err := db.Open(ctx, db.Config{DSN: cfg.ReconURL, MaxConns: 2})
+	if err != nil {
+		return err
+	}
+	defer reconPool.Close()
+	payPool, err := db.Open(ctx, db.Config{DSN: cfg.PaymentsURL, MaxConns: 2})
+	if err != nil {
+		return err
+	}
+	defer payPool.Close()
+	ltc, err := mtls.ClientConfig(cfg.LedgerTLS, cfg.LedgerServer)
+	if err != nil {
+		return err
+	}
+	conn, err := grpc.NewClient(cfg.LedgerAddr, grpc.WithTransportCredentials(credentials.NewTLS(ltc)))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = conn.Close() }()
+	rtc, err := mtls.ClientConfig(cfg.RailTLS, cfg.RailServer)
+	if err != nil {
+		return err
+	}
+	rc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: rtc}}
+	r := &recon.Reconciler{
+		Rail:                recon.RailStatements{BaseURL: cfg.RailURL, Client: rc, Accounts: cfg.Accounts},
+		Ledger:              recon.GRPCLedger{Client: ledgerv1.NewLedgerServiceClient(conn), SettlementAccountID: cfg.SettlementAccountID},
+		Payments:            recon.PGPayments{Pool: payPool},
+		Store:               recon.PGStore{Pool: reconPool},
+		SettlementAccountID: cfg.SettlementAccountID,
+		Logger:              logging.New(os.Stderr, recon.Service, slog.LevelInfo),
+	}
+	cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
+	defer cancel()
+	res, err := r.Run(cctx, d)
+	if err != nil {
+		return err
+	}
+	_, err = stdout.Write(res.JSON)
+	return err
+}
