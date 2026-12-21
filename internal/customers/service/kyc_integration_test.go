@@ -133,7 +133,7 @@ func (e *kycEnv) newCustomer(t *testing.T) uuid.UUID {
 	n := e.n.Add(1)
 	req := validRequest(fmt.Sprintf("create-%d", n))
 	req.EmiratesId = fmt.Sprintf("784-1990-%07d-1", n)
-	r, err := e.client.CreateCustomer(e.as(Onboarding, "system:onboarding"), req)
+	r, err := e.client.CreateCustomer(e.as(Prove, "system:prove"), req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,7 +141,7 @@ func (e *kycEnv) newCustomer(t *testing.T) uuid.UUID {
 }
 
 func (e *kycEnv) submit(key string, cid uuid.UUID, expires *date.Date) (*customersv1.SubmitKycResponse, error) {
-	return e.client.SubmitKyc(e.as(Onboarding, "system:onboarding"), &customersv1.SubmitKycRequest{
+	return e.client.SubmitKyc(e.as(Prove, "system:prove"), &customersv1.SubmitKycRequest{
 		IdempotencyKey: key, CustomerId: cid.String(), Method: customersv1.KycMethod_KYC_METHOD_EMIRATES_ID_MOCK,
 		DocumentExpiresOn: expires})
 }
@@ -443,7 +443,7 @@ func TestOnboardingAndKyc(t *testing.T) {
 		if _, err := e.d.Super.Exec(ctx, `UPDATE customers.customers SET tier = 'premium' WHERE id = $1`, cid); err != nil {
 			t.Fatal(err)
 		}
-		l, err := e.client.GetCustomerLimits(e.as(Onboarding, "system:onboarding"), &customersv1.GetCustomerLimitsRequest{CustomerId: cid.String()})
+		l, err := e.client.GetCustomerLimits(e.as(Prove, "system:prove"), &customersv1.GetCustomerLimitsRequest{CustomerId: cid.String()})
 		if err != nil || l.GetTier() != "premium" {
 			t.Fatalf("%v %v", l, err)
 		}
@@ -458,7 +458,7 @@ func TestOnboardingAndKyc(t *testing.T) {
 		cid := e.newCustomer(t)
 		_, err := e.client.SubmitKyc(e.as(Payments, "system:payments"), &customersv1.SubmitKycRequest{CustomerId: cid.String()})
 		wantStatus(t, err, codes.PermissionDenied, "RPC_NOT_ALLOWED")
-		_, err = e.client.GetKycStatus(e.as(Onboarding, "system:onboarding"), &customersv1.GetKycStatusRequest{CustomerId: cid.String()})
+		_, err = e.client.GetKycStatus(e.as(Prove, "system:prove"), &customersv1.GetKycStatusRequest{CustomerId: cid.String()})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -46,7 +46,7 @@ var (
 func (e *kycEnv) person(t *testing.T, name string, dob *date.Date) (uuid.UUID, *customersv1.Customer) {
 	t.Helper()
 	n := e.n.Add(1)
-	r, err := e.client.CreateCustomer(e.as(Onboarding, "system:onboarding"), &customersv1.CreateCustomerRequest{
+	r, err := e.client.CreateCustomer(e.customerAs(fmt.Sprintf("scr-sub-%d", n)), &customersv1.CreateCustomerRequest{
 		IdempotencyKey: fmt.Sprintf("scr-%d", n), FullName: name, DateOfBirth: dob, Nationality: "AE",
 		Mobile: testMobile, Email: testEmail, EmiratesId: fmt.Sprintf("784-1990-%07d-1", n)})
 	if err != nil {
@@ -333,7 +333,7 @@ func TestScreening(t *testing.T) {
 	})
 
 	t.Run("a name in Arabic script is refused, not left unscreened", func(t *testing.T) {
-		_, err := e.client.CreateCustomer(e.as(Onboarding, "system:onboarding"), &customersv1.CreateCustomerRequest{
+		_, err := e.client.CreateCustomer(e.as(Prove, "system:prove"), &customersv1.CreateCustomerRequest{
 			IdempotencyKey: "arabic", FullName: nameArabic, DateOfBirth: dobOrd, Nationality: "AE",
 			Mobile: testMobile, Email: testEmail, EmiratesId: "784-1990-7654321-1"})
 		wantStatus(t, err, codes.InvalidArgument, "INVALID_REQUEST")

@@ -47,6 +47,8 @@ type PiiStore interface {
 	// PaymentOriginator reads a payment's originator and audits the read
 	// (issue #128).
 	PaymentOriginator(ctx context.Context, id db.Identity, r store.OriginatorRead) (store.Originator, error)
+	// AuditOriginatorRefusal records a refusal decided before any read.
+	AuditOriginatorRefusal(ctx context.Context, id db.Identity, r store.OriginatorRead, outcome string) error
 }
 
 var _ PiiStore = (*store.Store)(nil)
@@ -158,6 +160,9 @@ func New(d Deps) (*Service, error) {
 func (s *Service) CreateCustomer(ctx context.Context, req *customersv1.CreateCustomerRequest) (*customersv1.CreateCustomerResponse, error) {
 	id, err := s.identity.Identity(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := onboardingActor(id); err != nil {
 		return nil, err
 	}
 	in, err := validateCreate(req, s.now())
@@ -317,6 +322,9 @@ func (s *Service) replay(ctx context.Context, id db.Identity, req *customersv1.C
 func (s *Service) GetCustomer(ctx context.Context, req *customersv1.GetCustomerRequest) (*customersv1.GetCustomerResponse, error) {
 	id, err := s.identity.Identity(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := onboardingActor(id); err != nil {
 		return nil, err
 	}
 	cid, err := parseID("customer_id", req.GetCustomerId())

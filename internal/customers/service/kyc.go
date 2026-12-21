@@ -96,6 +96,9 @@ func (s *Service) SubmitKyc(ctx context.Context, req *customersv1.SubmitKycReque
 	if err != nil {
 		return nil, err
 	}
+	if err := onboardingActor(id); err != nil {
+		return nil, err
+	}
 	if !idempotencyKeyPattern.MatchString(req.GetIdempotencyKey()) {
 		return nil, invalid("idempotency_key", "1 to 128 of A-Z a-z 0-9 _ . : -")
 	}
@@ -294,6 +297,9 @@ func (s *Service) GetKycStatus(ctx context.Context, req *customersv1.GetKycStatu
 	if err != nil {
 		return nil, err
 	}
+	if err := onboardingActor(id); err != nil {
+		return nil, err
+	}
 	cid, err := parseID("customer_id", req.GetCustomerId())
 	if err != nil {
 		return nil, err
@@ -333,6 +339,9 @@ func (s *Service) GetKycStatus(ctx context.Context, req *customersv1.GetKycStatu
 func (s *Service) GetCustomerLimits(ctx context.Context, req *customersv1.GetCustomerLimitsRequest) (*customersv1.GetCustomerLimitsResponse, error) {
 	id, err := s.identity.Identity(ctx)
 	if err != nil {
+		return nil, err
+	}
+	if err := onboardingActor(id); err != nil {
 		return nil, err
 	}
 	cid, err := parseID("customer_id", req.GetCustomerId())

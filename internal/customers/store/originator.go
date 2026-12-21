@@ -33,6 +33,10 @@ const (
 	OriginatorCustomerSuspended = "customer_suspended"
 	OriginatorCustomerFrozen    = "customer_frozen"
 	OriginatorCustomerClosed    = "customer_closed"
+	// OriginatorActorMismatch: a customer actor named a customer that is not
+	// theirs. Nothing about the named customer is read; the caller is
+	// answered as for one that does not exist.
+	OriginatorActorMismatch = "actor_mismatch"
 )
 
 // OriginatorRead is one GetPaymentOriginator call.
@@ -86,6 +90,20 @@ func (s *Store) PaymentOriginator(ctx context.Context, id db.Identity, r Origina
 		return Originator{}, err
 	}
 	return out, nil
+}
+
+// AuditOriginatorRefusal records a refusal decided before any read (the
+// customer actor named another customer) as the same pii.payment_originator
+// row, with the given outcome. Ids and the outcome only.
+func (s *Store) AuditOriginatorRefusal(ctx context.Context, id db.Identity, r OriginatorRead, outcome string) error {
+	return s.run(ctx, id, func(tx pgx.Tx, _ *sqlcgen.Queries) error {
+		return s.audit.Record(ctx, tx, ActionPaymentOriginator, r.CustomerID.String(), map[string]any{
+			"purpose":           PurposePaymentOriginator,
+			"payment_id":        r.PaymentID.String(),
+			"ledger_account_id": r.AccountID.String(),
+			"outcome":           outcome,
+		})
+	})
 }
 
 func readOriginator(ctx context.Context, q *sqlcgen.Queries, r OriginatorRead) (Originator, error) {

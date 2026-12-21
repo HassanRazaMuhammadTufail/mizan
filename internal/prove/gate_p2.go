@@ -40,9 +40,8 @@ var (
 )
 
 const (
-	actorOnboarding = "system:onboarding"
-	staffMaker      = "user:prove-maker"
-	staffChecker    = "user:prove-checker"
+	staffMaker   = "user:prove-maker"
+	staffChecker = "user:prove-checker"
 )
 
 func (sv *Services) cctx(ctx context.Context, caller, actor string) (customersv1.CustomerServiceClient, context.Context) {
@@ -91,7 +90,9 @@ func kycReq(key string, cid uuid.UUID) *customersv1.SubmitKycRequest {
 }
 
 func (sv *Services) submitKyc(ctx context.Context, key string, cid uuid.UUID) (*customersv1.SubmitKycResponse, error) {
-	c, cx := sv.cctx(ctx, "onboarding", actorOnboarding)
+	// As the customer, as Kong relays it: onboarding acts only for a
+	// customer actor (#169 item 3).
+	c, cx := sv.cctx(ctx, "onboarding", sv.customerActor(cid))
 	return c.SubmitKyc(cx, kycReq(key, cid))
 }
 

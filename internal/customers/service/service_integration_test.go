@@ -79,7 +79,7 @@ func TestCustomersEndToEnd(t *testing.T) {
 	as := func(svc, actor string) context.Context {
 		return metadata.AppendToOutgoingContext(ctx, ServiceHeader, svc, ActorHeader, actor)
 	}
-	onboarding := as(Onboarding, "system:onboarding")
+	onboarding := as(Prove, "system:prove")
 
 	first, err := client.CreateCustomer(onboarding, validRequest("onb-1"))
 	if err != nil {
@@ -215,7 +215,7 @@ func TestCustomersEndToEnd(t *testing.T) {
 		var customers, audits int
 		if err := d.Super.QueryRow(ctx, `SELECT (SELECT count(*) FROM customers.customers),
 			(SELECT count(*) FROM customers.audit_log WHERE action = 'customer.created'
-			   AND service = 'onboarding' AND actor = 'system:onboarding')`).Scan(&customers, &audits); err != nil {
+			   AND service = 'prove' AND actor = 'system:prove')`).Scan(&customers, &audits); err != nil {
 			t.Fatal(err)
 		}
 		if customers != audits || customers != 3 {
