@@ -49,6 +49,15 @@
         <ValDt>
           <Dt>2026-03-14</Dt>
         </ValDt>
+        <BkTxCd>
+          <Domn>
+            <Cd>PMNT</Cd>
+            <Fmly>
+              <Cd>ICDT</Cd>
+              <SubFmlyCd>DMCT</SubFmlyCd>
+            </Fmly>
+          </Domn>
+        </BkTxCd>
         <NtryDtls>
           <TxDtls>
             <Refs>
@@ -70,6 +79,15 @@
         <ValDt>
           <Dt>2026-03-14</Dt>
         </ValDt>
+        <BkTxCd>
+          <Domn>
+            <Cd>PMNT</Cd>
+            <Fmly>
+              <Cd>RCDT</Cd>
+              <SubFmlyCd>DMCT</SubFmlyCd>
+            </Fmly>
+          </Domn>
+        </BkTxCd>
       </Ntry>
     </Stmt>
   </BkToCstmrStmt>

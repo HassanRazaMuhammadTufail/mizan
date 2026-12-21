@@ -120,12 +120,41 @@ type ntryDtlsXML struct {
 	TxDtls txDtlsXML `xml:"TxDtls"`
 }
 
+// bkTxCdXML is Ntry/BkTxCd, which camt.053.001.08 requires on every entry
+// (ReportEntry10). Only the ISO domain form (Domn/Cd, Fmly/Cd, Fmly/SubFmlyCd)
+// is written.
+type bkTxCdXML struct {
+	Domn struct {
+		Cd   string `xml:"Cd"`
+		Fmly struct {
+			Cd        string `xml:"Cd"`
+			SubFmlyCd string `xml:"SubFmlyCd"`
+		} `xml:"Fmly"`
+	} `xml:"Domn"`
+}
+
+// entryBankTxCode is the ISO bank transaction code of a booked entry: every
+// entry Mizan reports is a domestic credit transfer (PMNT/xCDT/DMCT),
+// received (RCDT) when it credits the account and issued (ICDT) when it
+// debits it.
+func entryBankTxCode(ind CreditDebit) *bkTxCdXML {
+	b := &bkTxCdXML{}
+	b.Domn.Cd = "PMNT"
+	b.Domn.Fmly.Cd = "ICDT"
+	if ind == Credit {
+		b.Domn.Fmly.Cd = "RCDT"
+	}
+	b.Domn.Fmly.SubFmlyCd = "DMCT"
+	return b
+}
+
 type camtNtry struct {
 	Amt       amtXML       `xml:"Amt"`
 	CdtDbtInd string       `xml:"CdtDbtInd"`
 	Sts       cdXML        `xml:"Sts"`
 	BookgDt   dateXML      `xml:"BookgDt"`
 	ValDt     dateXML      `xml:"ValDt"`
+	BkTxCd    *bkTxCdXML   `xml:"BkTxCd"`
 	NtryDtls  *ntryDtlsXML `xml:"NtryDtls,omitempty"`
 }
 
@@ -240,6 +269,7 @@ func BuildStatement(m Statement) ([]byte, error) {
 			Sts:       cdXML{Cd: "BOOK"},
 			BookgDt:   dateXML{Dt: e.BookingDate.Format(layoutDate)},
 			ValDt:     dateXML{Dt: e.ValueDate.Format(layoutDate)},
+			BkTxCd:    entryBankTxCode(e.Indicator),
 		}
 		if e.EndToEndID != "" || e.UETR != "" {
 			n.NtryDtls = &ntryDtlsXML{TxDtls: txDtlsXML{Refs: refsXML{EndToEndID: e.EndToEndID, UETR: e.UETR}}}
