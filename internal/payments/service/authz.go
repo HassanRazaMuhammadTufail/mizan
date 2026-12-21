@@ -51,6 +51,7 @@ const (
 //
 //	RPC                      api  console  prove
 //	CreateInternalTransfer    x      -       x
+//	CreateOutboundPayment     x      -       x
 //	GetPayment                x      x       x
 //	ListPayments              x      x       x
 //	grpc.health.v1.Health/*  any client with a verified certificate
@@ -62,6 +63,7 @@ const (
 func PaymentsPolicy() Policy {
 	return Policy{
 		paymentsv1.PaymentService_CreateInternalTransfer_FullMethodName: {API, Prove},
+		paymentsv1.PaymentService_CreateOutboundPayment_FullMethodName:  {API, Prove},
 		paymentsv1.PaymentService_GetPayment_FullMethodName:             {API, Console, Prove},
 		paymentsv1.PaymentService_ListPayments_FullMethodName:           {API, Console, Prove},
 

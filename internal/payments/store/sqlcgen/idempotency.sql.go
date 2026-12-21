@@ -129,6 +129,53 @@ func (q *Queries) GetIdempotencyKey(ctx context.Context, arg GetIdempotencyKeyPa
 	return i, err
 }
 
+const listStaleKeys = `-- name: ListStaleKeys :many
+SELECT service, client_id, key, operation, request_hash, state, payment_id, response_code, response_body, created_at, locked_at, completed_at FROM payments.idempotency_keys
+WHERE state = 'in_progress' AND locked_at < $1
+ORDER BY locked_at
+LIMIT $2
+`
+
+type ListStaleKeysParams struct {
+	StaleBefore pgtype.Timestamptz
+	MaxRows     int32
+}
+
+// Saga recovery: keys of any service still in progress whose attempt has
+// held them since before stale_before, oldest first.
+func (q *Queries) ListStaleKeys(ctx context.Context, arg ListStaleKeysParams) ([]PaymentsIdempotencyKey, error) {
+	rows, err := q.db.Query(ctx, listStaleKeys, arg.StaleBefore, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []PaymentsIdempotencyKey{}
+	for rows.Next() {
+		var i PaymentsIdempotencyKey
+		if err := rows.Scan(
+			&i.Service,
+			&i.ClientID,
+			&i.Key,
+			&i.Operation,
+			&i.RequestHash,
+			&i.State,
+			&i.PaymentID,
+			&i.ResponseCode,
+			&i.ResponseBody,
+			&i.CreatedAt,
+			&i.LockedAt,
+			&i.CompletedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const reapIdempotencyKeys = `-- name: ReapIdempotencyKeys :execrows
 DELETE FROM payments.idempotency_keys
 WHERE state <> 'in_progress' AND completed_at < $1

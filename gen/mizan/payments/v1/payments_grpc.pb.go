@@ -37,6 +37,7 @@ const _ = grpc.SupportPackageIsVersion9
 
 const (
 	PaymentService_CreateInternalTransfer_FullMethodName = "/mizan.payments.v1.PaymentService/CreateInternalTransfer"
+	PaymentService_CreateOutboundPayment_FullMethodName  = "/mizan.payments.v1.PaymentService/CreateOutboundPayment"
 	PaymentService_GetPayment_FullMethodName             = "/mizan.payments.v1.PaymentService/GetPayment"
 	PaymentService_ListPayments_FullMethodName           = "/mizan.payments.v1.PaymentService/ListPayments"
 )
@@ -45,11 +46,10 @@ const (
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// PaymentService owns payments: internal transfers now; outbound payments,
-// inbound payments and returns, payees and fraud rules in later versions of
-// this file (added RPCs, never changed ones):
+// PaymentService owns payments: internal transfers and outbound payments
+// now; inbound payments and returns, payees and fraud rules in later versions
+// of this file (added RPCs, never changed ones):
 //
-//   - P3.5 CreateOutboundPayment (to a saved payee, over the rail)
 //   - P3.6 inbound pacs.008 and pacs.004 come from the rail adapter, not from
 //     clients; they appear here only as payments of kind INBOUND and RETURN
 //   - P3.7 AddPayee, ListPayees, DeletePayee
@@ -68,6 +68,22 @@ type PaymentServiceClient interface {
 	// the payment (`payment_id`); retrying with the same key returns the same
 	// refusal.
 	CreateInternalTransfer(ctx context.Context, in *CreateInternalTransferRequest, opts ...grpc.CallOption) (*CreateInternalTransferResponse, error)
+	// CreateOutboundPayment pays a saved payee at another bank over the
+	// instant rail. The debtor is checked as for an internal transfer (KYC,
+	// status, account, limits) and the payee must be the customer's own, live
+	// and screened clear. A refusal at that stage, or not enough available
+	// balance for the hold, records the payment as REJECTED and returns an
+	// error naming it, as CreateInternalTransfer does; nothing reaches the
+	// rail.
+	//
+	// Otherwise the money is held in the ledger and the payment is sent, and
+	// the call answers with the payment as it stands then: usually SENT; or
+	// UNKNOWN if the rail's answer was lost (the hold is kept until the rail
+	// says what happened); or VOIDED if the rail refused the message outright
+	// (the hold is released). The rail's status report then moves it to
+	// SETTLED or VOIDED; read it with GetPayment. Retrying with the same key
+	// returns this first answer, never a second payment.
+	CreateOutboundPayment(ctx context.Context, in *CreateOutboundPaymentRequest, opts ...grpc.CallOption) (*CreateOutboundPaymentResponse, error)
 	// GetPayment returns one payment. A customer caller sees only payments
 	// they made or received; anything else is PAYMENT_NOT_FOUND.
 	GetPayment(ctx context.Context, in *GetPaymentRequest, opts ...grpc.CallOption) (*GetPaymentResponse, error)
@@ -88,6 +104,16 @@ func (c *paymentServiceClient) CreateInternalTransfer(ctx context.Context, in *C
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(CreateInternalTransferResponse)
 	err := c.cc.Invoke(ctx, PaymentService_CreateInternalTransfer_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *paymentServiceClient) CreateOutboundPayment(ctx context.Context, in *CreateOutboundPaymentRequest, opts ...grpc.CallOption) (*CreateOutboundPaymentResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateOutboundPaymentResponse)
+	err := c.cc.Invoke(ctx, PaymentService_CreateOutboundPayment_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -118,11 +144,10 @@ func (c *paymentServiceClient) ListPayments(ctx context.Context, in *ListPayment
 // All implementations must embed UnimplementedPaymentServiceServer
 // for forward compatibility.
 //
-// PaymentService owns payments: internal transfers now; outbound payments,
-// inbound payments and returns, payees and fraud rules in later versions of
-// this file (added RPCs, never changed ones):
+// PaymentService owns payments: internal transfers and outbound payments
+// now; inbound payments and returns, payees and fraud rules in later versions
+// of this file (added RPCs, never changed ones):
 //
-//   - P3.5 CreateOutboundPayment (to a saved payee, over the rail)
 //   - P3.6 inbound pacs.008 and pacs.004 come from the rail adapter, not from
 //     clients; they appear here only as payments of kind INBOUND and RETURN
 //   - P3.7 AddPayee, ListPayees, DeletePayee
@@ -141,6 +166,22 @@ type PaymentServiceServer interface {
 	// the payment (`payment_id`); retrying with the same key returns the same
 	// refusal.
 	CreateInternalTransfer(context.Context, *CreateInternalTransferRequest) (*CreateInternalTransferResponse, error)
+	// CreateOutboundPayment pays a saved payee at another bank over the
+	// instant rail. The debtor is checked as for an internal transfer (KYC,
+	// status, account, limits) and the payee must be the customer's own, live
+	// and screened clear. A refusal at that stage, or not enough available
+	// balance for the hold, records the payment as REJECTED and returns an
+	// error naming it, as CreateInternalTransfer does; nothing reaches the
+	// rail.
+	//
+	// Otherwise the money is held in the ledger and the payment is sent, and
+	// the call answers with the payment as it stands then: usually SENT; or
+	// UNKNOWN if the rail's answer was lost (the hold is kept until the rail
+	// says what happened); or VOIDED if the rail refused the message outright
+	// (the hold is released). The rail's status report then moves it to
+	// SETTLED or VOIDED; read it with GetPayment. Retrying with the same key
+	// returns this first answer, never a second payment.
+	CreateOutboundPayment(context.Context, *CreateOutboundPaymentRequest) (*CreateOutboundPaymentResponse, error)
 	// GetPayment returns one payment. A customer caller sees only payments
 	// they made or received; anything else is PAYMENT_NOT_FOUND.
 	GetPayment(context.Context, *GetPaymentRequest) (*GetPaymentResponse, error)
@@ -159,6 +200,9 @@ type UnimplementedPaymentServiceServer struct{}
 
 func (UnimplementedPaymentServiceServer) CreateInternalTransfer(context.Context, *CreateInternalTransferRequest) (*CreateInternalTransferResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CreateInternalTransfer not implemented")
+}
+func (UnimplementedPaymentServiceServer) CreateOutboundPayment(context.Context, *CreateOutboundPaymentRequest) (*CreateOutboundPaymentResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateOutboundPayment not implemented")
 }
 func (UnimplementedPaymentServiceServer) GetPayment(context.Context, *GetPaymentRequest) (*GetPaymentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetPayment not implemented")
@@ -201,6 +245,24 @@ func _PaymentService_CreateInternalTransfer_Handler(srv interface{}, ctx context
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(PaymentServiceServer).CreateInternalTransfer(ctx, req.(*CreateInternalTransferRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _PaymentService_CreateOutboundPayment_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateOutboundPaymentRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PaymentServiceServer).CreateOutboundPayment(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PaymentService_CreateOutboundPayment_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PaymentServiceServer).CreateOutboundPayment(ctx, req.(*CreateOutboundPaymentRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -251,6 +313,10 @@ var PaymentService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CreateInternalTransfer",
 			Handler:    _PaymentService_CreateInternalTransfer_Handler,
+		},
+		{
+			MethodName: "CreateOutboundPayment",
+			Handler:    _PaymentService_CreateOutboundPayment_Handler,
 		},
 		{
 			MethodName: "GetPayment",

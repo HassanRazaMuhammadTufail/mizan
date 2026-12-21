@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -51,11 +52,20 @@ type transferIn struct {
 	currency, reference          string
 }
 
+// bicPattern is a BIC8 or BIC11.
+var bicPattern = regexp.MustCompile(`^[A-Z0-9]{4}[A-Z]{2}[A-Z0-9]{2}([A-Z0-9]{3})?$`)
+
+func validKey(k string) error {
+	if k == "" || len(k) > maxKeyLen || strings.IndexFunc(k, func(r rune) bool { return r > 255 || !keyChars[r] }) >= 0 {
+		return invalid("idempotency_key", "must be 1 to 128 of A-Z a-z 0-9 _ . : -")
+	}
+	return nil
+}
+
 func validateTransfer(req *paymentsv1.CreateInternalTransferRequest) (transferIn, error) {
 	var in transferIn
-	k := req.GetIdempotencyKey()
-	if k == "" || len(k) > maxKeyLen || strings.IndexFunc(k, func(r rune) bool { return r > 255 || !keyChars[r] }) >= 0 {
-		return in, invalid("idempotency_key", "must be 1 to 128 of A-Z a-z 0-9 _ . : -")
+	if err := validKey(req.GetIdempotencyKey()); err != nil {
+		return in, err
 	}
 	var err error
 	if in.customerID, err = parseID("customer_id", req.GetCustomerId()); err != nil {
@@ -197,8 +207,7 @@ func (s *Service) takeOver(ctx context.Context, who Caller, ref store.KeyRef, ha
 		if b.Outcome == store.Replay {
 			return s.replay(ctx, b.Key)
 		}
-		return nil, paymentserr.New(codes.Aborted, paymentsv1.ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_IN_PROGRESS,
-			"another attempt with this idempotency key is in progress; retry later")
+		return nil, errKeyInProgress()
 	}
 	if err != nil {
 		return nil, s.internal(ctx, "reclaim", err)
@@ -217,22 +226,31 @@ func (s *Service) takeOver(ctx context.Context, who Caller, ref store.KeyRef, ha
 // replay returns the answer stored on a final key: the response, marked
 // replayed, or the stored error.
 func (s *Service) replay(ctx context.Context, k store.IdempotencyKey) (*paymentsv1.CreateInternalTransferResponse, error) {
+	var resp paymentsv1.CreateInternalTransferResponse
+	if err := s.replayInto(ctx, k, &resp); err != nil {
+		return nil, err
+	}
+	resp.Replayed = true
+	return &resp, nil
+}
+
+// replayInto decodes the response stored on a final key into resp, or
+// returns the stored error.
+func (s *Service) replayInto(ctx context.Context, k store.IdempotencyKey, resp proto.Message) error {
 	if !k.ResponseCode.Valid {
-		return nil, s.internal(ctx, "replay", errors.New("final key without a response"))
+		return s.internal(ctx, "replay", errors.New("final key without a response"))
 	}
 	if k.ResponseCode.Int32 != 0 {
 		var st spb.Status
 		if err := proto.Unmarshal(k.ResponseBody, &st); err != nil {
-			return nil, s.internal(ctx, "replay error", err)
+			return s.internal(ctx, "replay error", err)
 		}
-		return nil, status.ErrorProto(&st)
+		return status.ErrorProto(&st)
 	}
-	var resp paymentsv1.CreateInternalTransferResponse
-	if err := proto.Unmarshal(k.ResponseBody, &resp); err != nil {
-		return nil, s.internal(ctx, "replay response", err)
+	if err := proto.Unmarshal(k.ResponseBody, resp); err != nil {
+		return s.internal(ctx, "replay response", err)
 	}
-	resp.Replayed = true
-	return &resp, nil
+	return nil
 }
 
 // refusal is a decision not to move the money: the reason code recorded on
@@ -354,7 +372,13 @@ func (s *Service) decide(ctx context.Context, id db.Identity, p store.Payment) (
 		return r, nil
 	}
 
-	lim, err := s.customers.Limits(ctx, id.Actor, customerID)
+	return s.approve(ctx, id, p)
+}
+
+// approve reads the debtor's limits and records the approval, which the
+// database grants only within them.
+func (s *Service) approve(ctx context.Context, id db.Identity, p store.Payment) (*refusal, error) {
+	lim, err := s.customers.Limits(ctx, id.Actor, uuid.UUID(p.CustomerID.Bytes))
 	if err != nil {
 		return s.customersError(ctx, p, err)
 	}
@@ -512,15 +536,20 @@ func (s *Service) reject(ctx context.Context, id db.Identity, ref store.KeyRef, 
 			Reason: pgtype.Text{String: r.reason, Valid: true}},
 		&store.Finish{KeyRef: ref, Failed: true, Response: store.Response{Code: int32(r.code), Body: body}}) //nolint:gosec // gRPC codes are 0 to 16
 	if err != nil {
-		if _, ferr := s.finishError(ctx, id, p, err); ferr != nil {
-			return ferr
+		if errors.Is(err, store.ErrStaleState) || errors.Is(err, store.ErrIdempotencyKeyNotInProgress) {
+			if k, kerr := s.store.KeyForPayment(ctx, id, p.ID); kerr == nil && k.State != store.KeyInProgress {
+				if k.ResponseCode.Valid && k.ResponseCode.Int32 != 0 {
+					return s.replayInto(ctx, k, &spb.Status{})
+				}
+				// Another worker finished it first; its answer is the
+				// answer, but this call cannot return a response from here.
+				return paymentserr.New(codes.Aborted, paymentsv1.ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_IN_PROGRESS,
+					"the payment was finished by another attempt; retry to read its answer")
+			}
 		}
-		// Another worker settled it first; its answer is the answer, but
-		// this call cannot return a response from here.
-		return paymentserr.New(codes.Aborted, paymentsv1.ErrorReason_ERROR_REASON_IDEMPOTENCY_KEY_IN_PROGRESS,
-			"the payment was finished by another attempt; retry to read its answer")
+		return s.internal(ctx, "record refusal", err)
 	}
-	s.log.InfoContext(ctx, "transfer rejected", "payment_id", p.ID.String(), "reason", r.reason)
+	s.log.InfoContext(ctx, "payment rejected", "payment_id", p.ID.String(), "kind", string(p.Kind), "reason", r.reason)
 	return st.Err()
 }
 
