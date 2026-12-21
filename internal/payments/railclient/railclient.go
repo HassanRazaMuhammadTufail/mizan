@@ -87,7 +87,7 @@ func New(baseURL string, tlsCfg *tls.Config, timeout time.Duration) (*Client, er
 		return nil, errors.New("railclient: the timeout must be positive")
 	}
 	return &Client{
-		http: &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tlsCfg.Clone(), ForceAttemptHTTP2: true}},
+		http:      &http.Client{Timeout: timeout, Transport: &http.Transport{TLSClientConfig: tlsCfg.Clone(), ForceAttemptHTTP2: true}},
 		url:       strings.TrimSuffix(u.String(), "/") + "/v1/pacs008",
 		returnURL: strings.TrimSuffix(u.String(), "/") + "/v1/pacs004",
 	}, nil

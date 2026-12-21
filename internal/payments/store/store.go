@@ -860,11 +860,11 @@ func (s *Store) AddPayeeOnce(ctx context.Context, id db.Identity, c Claim, p New
 		payee Payee
 	)
 	err := s.run(ctx, id, func(tx pgx.Tx, q *sqlcgen.Queries) error {
-		k, err := q.ClaimIdempotencyKey(ctx, sqlcgen.ClaimIdempotencyKeyParams{
+		_, err := q.ClaimIdempotencyKey(ctx, sqlcgen.ClaimIdempotencyKeyParams{
 			ClientID: c.ClientID, Key: c.Key, Operation: c.Operation, RequestHash: c.RequestHash,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
-			k, err = q.GetIdempotencyKey(ctx, sqlcgen.GetIdempotencyKeyParams{ClientID: c.ClientID, Key: c.Key})
+			k, err := q.GetIdempotencyKey(ctx, sqlcgen.GetIdempotencyKeyParams{ClientID: c.ClientID, Key: c.Key})
 			if err != nil {
 				return err
 			}
@@ -916,7 +916,7 @@ func (s *Store) AddPayeeOnce(ctx context.Context, id db.Identity, c Claim, p New
 		if r.Code != 0 {
 			state = KeyFailed
 		}
-		k, err = s.finish(ctx, q, c.KeyRef, state, r)
+		k, err := s.finish(ctx, q, c.KeyRef, state, r)
 		out = Begun{Outcome: Claimed, Key: k}
 		return err
 	})

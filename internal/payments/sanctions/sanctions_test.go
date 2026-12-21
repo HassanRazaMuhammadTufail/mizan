@@ -31,10 +31,10 @@ func TestScreenName(t *testing.T) {
 		name string
 		want sanctions.Outcome
 	}{
-		{"Mohammed Tarvekh Belqadir", sanctions.Match},  // listed, every token
-		{"Mohamed Tarvekh Belqadir", sanctions.Match},   // a spelling variant
-		{"Mohammed Belqadir", sanctions.Potential},      // one of three tokens missing
-		{"Omar Payeename Sample", sanctions.Clear},      // shares only a first name
+		{"Mohammed Tarvekh Belqadir", sanctions.Match}, // listed, every token
+		{"Mohamed Tarvekh Belqadir", sanctions.Match},  // a spelling variant
+		{"Mohammed Belqadir", sanctions.Potential},     // one of three tokens missing
+		{"Omar Payeename Sample", sanctions.Clear},     // shares only a first name
 		{"Fatima Rahmani Customer", sanctions.Clear},
 	} {
 		r, err := l.ScreenName(c.name)

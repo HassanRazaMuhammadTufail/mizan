@@ -26,7 +26,7 @@ func TestInboundRules(t *testing.T) {
 	}
 	sys := db.Identity{Service: "payments", Actor: "system:rail"}
 	cust, acct := uuid.New(), uuid.New()
-	clear := store.Screening{Status: sqlcgen.PaymentsScreeningStatusClear, ListVersion: "un-test"}
+	clearSc := store.Screening{Status: sqlcgen.PaymentsScreeningStatusClear, ListVersion: "un-test"}
 	potential := store.Screening{Status: sqlcgen.PaymentsScreeningStatusPotentialMatch, ListVersion: "un-test"}
 	n := 0
 	newInbound := func(t *testing.T) store.Payment {
@@ -66,7 +66,7 @@ func TestInboundRules(t *testing.T) {
 			t.Fatal(err)
 		}
 		wantErr(t, settle(p), store.ErrInboundRule)
-		_, err := st.RecordInboundDecision(ctx, sys, p.ID, store.InboundDecision{CustomerID: cust, AccountID: acct, Screening: clear})
+		_, err := st.RecordInboundDecision(ctx, sys, p.ID, store.InboundDecision{CustomerID: cust, AccountID: acct, Screening: clearSc})
 		wantErr(t, err, store.ErrStaleState)
 		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET screening_status = 'clear' WHERE id = $1`, p.ID), "MP008")
 		// A potential match is held in suspense instead.
@@ -90,7 +90,7 @@ func TestInboundRules(t *testing.T) {
 
 		c := newInbound(t)
 		if _, err := st.RecordInboundDecision(ctx, sys, c.ID, store.InboundDecision{CustomerID: cust, AccountID: acct,
-			Screening: clear}); err != nil {
+			Screening: clearSc}); err != nil {
 			t.Fatal(err)
 		}
 		if err := settle(c); err != nil {
@@ -140,20 +140,20 @@ func TestInboundRules(t *testing.T) {
 		c := store.Claim{KeyRef: store.KeyRef{ClientID: "app", Key: "payee-1"}, Operation: "add_payee", RequestHash: hash(1)}
 		ok := func(store.Payee) (store.Response, error) { return store.Response{Body: []byte("ok")}, nil }
 		np := store.NewPayee{ID: uuid.New(), CustomerID: cust, Iban: mustIBAN(t, "1111111111111111"), Name: "Omar Test", AgentBic: testBIC}
-		b, p, err := st.AddPayeeOnce(ctx, api, c, np, clear, ok)
+		b, p, err := st.AddPayeeOnce(ctx, api, c, np, clearSc, ok)
 		if err != nil || b.Outcome != store.Claimed || b.Key.State != store.KeyCompleted ||
 			p.ScreeningStatus != sqlcgen.PaymentsScreeningStatusClear {
 			t.Fatalf("%+v %+v %v", b, p, err)
 		}
 		np2 := np
 		np2.ID = uuid.New()
-		b, _, err = st.AddPayeeOnce(ctx, api, c, np2, clear, ok)
+		b, _, err = st.AddPayeeOnce(ctx, api, c, np2, clearSc, ok)
 		if err != nil || b.Outcome != store.Replay || string(b.Key.ResponseBody) != "ok" {
 			t.Fatalf("%+v %v", b, err)
 		}
 		c2 := c
 		c2.Key = "payee-2"
-		_, _, err = st.AddPayeeOnce(ctx, api, c2, np2, clear, ok)
+		_, _, err = st.AddPayeeOnce(ctx, api, c2, np2, clearSc, ok)
 		wantErr(t, err, store.ErrDuplicatePayee)
 		if _, err := st.Reclaim(ctx, api, c2.KeyRef, p.CreatedAt.Time.Add(1e12)); err == nil {
 			t.Fatal("the refused attempt left its key behind")
