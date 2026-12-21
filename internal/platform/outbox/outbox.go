@@ -58,6 +58,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/anypb"
+
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 //go:embed outbox.sql.tmpl
@@ -169,7 +171,9 @@ type Event struct {
 	SchemaVersion uint32
 	// Payload is the event body: ids only, never personal data.
 	Payload proto.Message
-	// TraceParent and TraceState are the W3C trace context, if any.
+	// TraceParent and TraceState are the W3C trace context, if any. When
+	// both are empty, Write takes them from the span in its ctx, if there is
+	// one (there is none while tracing is off).
 	TraceParent, TraceState string
 }
 
@@ -211,6 +215,10 @@ func Write(ctx context.Context, tx pgx.Tx, schema string, ev Event) (Written, er
 	if version > 1<<31-1 {
 		return Written{}, errors.New("outbox: schema version too large")
 	}
+	traceparent, tracestate := ev.TraceParent, ev.TraceState
+	if traceparent == "" && tracestate == "" {
+		traceparent, tracestate = otel.TraceHeaders(ctx)
+	}
 	body, err := anypb.New(ev.Payload)
 	if err != nil {
 		return Written{}, fmt.Errorf("outbox: encode payload: %w", err)
@@ -218,7 +226,7 @@ func Write(ctx context.Context, tx pgx.Tx, schema string, ev Event) (Written, er
 	var seq int64
 	err = tx.QueryRow(ctx, "SELECT "+schema+".outbox_write($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
 		id, ev.Topic, ev.AggregateType, ev.AggregateID, ev.Type, int32(version), // #nosec G115 -- bounded above
-		body.GetTypeUrl(), body.GetValue(), ev.TraceParent, ev.TraceState).Scan(&seq)
+		body.GetTypeUrl(), body.GetValue(), traceparent, tracestate).Scan(&seq)
 	if err != nil {
 		return Written{}, fmt.Errorf("outbox: write %s: %w", ev.Type, err)
 	}
