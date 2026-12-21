@@ -172,6 +172,7 @@ SHA-256):
 | a citation not among the listed E references, or repeated | `unknown_evidence` |
 | a reference in a point's text (`C1`, `E2`, `X3`, `P4`) that the prompt does not have | `unknown_reference` |
 | a personal-data pattern in a point | `pii_in_output` |
+| a URL, `www.` host, markdown link or `javascript:`/`data:`/`vbscript:` URI in a point | `link_in_output` |
 | high risk with a close action, or low risk with escalate | `incoherent` |
 
 Other refusal codes: `prompt_guard` (above), `unknown_rule` (no
@@ -268,5 +269,7 @@ first run.
 ## Not done here
 
 - Compose service, image and Kafka-free wiring for `cmd/amltriage`.
-- The evaluation suite and prompt-injection numbers (P5.5).
 - Console display of the draft (phase 6).
+
+The evaluation suite and prompt-injection tests (P5.5) are in
+[aml-triage-eval.md](aml-triage-eval.md).
