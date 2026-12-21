@@ -47,9 +47,15 @@ jobs:
       - run: make lint GOLANGCI="$HOME/.mizan-tools/golangci-lint"
       - run: make vuln GOVULN="$HOME/.mizan-tools/govulncheck"
 
-  test:
-    name: test (race detector)
+  # The tests in three shards, balanced by measured package times
+  # (scripts/test-shard.sh); every package lands in exactly one shard.
+  test-shard:
+    name: test (race detector) ${{ matrix.shard }}/3
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -57,7 +63,16 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
-      - run: make test
+      - run: make test-shard SHARD=${{ matrix.shard }} SHARDS=3
+
+  # One status for all the shards, whatever their number.
+  test:
+    name: test (race detector)
+    needs: test-shard
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.test-shard.result }}" = success
 
   secrets:
     name: secret scan (full history)

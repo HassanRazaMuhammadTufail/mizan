@@ -59,6 +59,9 @@ lint: ## golangci-lint, including gosec
 test: ## Unit tests with the race detector
 	go test -race -count=1 ./...
 
+test-shard: ## One CI test shard: make test-shard SHARD=1 SHARDS=3 (same flags as test)
+	go test -race -count=1 $$(scripts/test-shard.sh $(SHARD) $(SHARDS))
+
 vuln: ## Known vulnerabilities in reachable code
 	$(GOVULN) ./...
 
