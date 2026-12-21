@@ -260,6 +260,7 @@ SMOKE_BASE = docker run --rm --network "container:$$(docker compose --profile co
 	  -v "$(CURDIR)/.secrets/payments_database_url:/run/secrets/payments_database_url:ro" \
 	  -v "$(CURDIR)/.secrets/cards_database_url:/run/secrets/cards_database_url:ro" \
 	  -v "$(CURDIR)/.secrets/openbao_cards_token:/run/secrets/openbao_cards_token:ro" \
+	  -v "$(CURDIR)/.secrets/customer_idp_rsa.key:/run/secrets/demo/customer_idp_rsa.key:ro" \
 	  -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build \
 	  --env-file .secrets/payments.env --env-file .secrets/cards.env \
 	  -e PAYEE_COOLING_OFF=$(PAYEE_COOLING_OFF) -e LEDGER_DAY_CLOSE_EVERY -e GOFLAGS=-buildvcs=false
@@ -561,7 +562,7 @@ demo: ledger-protoset ## Ledger demo over mutual TLS: accounts, transfer, hold, 
 # Keycloak passwords and TOTP secrets with the scripted-check client's
 # secret (staff tokens). Between the two halves, the eod and recon jobs for
 # the business day it paid in, as in make smoke.
-DEMO_SECRETS := customer_idp_rsa.key kong_key_mobile_app keycloak_edge_check_secret \
+DEMO_SECRETS := kong_key_mobile_app keycloak_edge_check_secret \
 	$(foreach u,analyst1 compliance1 ops1 supervisor1,keycloak_$(u)_password keycloak_$(u)_totp)
 DEMO = $(SMOKE_BASE) $(foreach f,$(DEMO_SECRETS),-v "$(CURDIR)/.secrets/$(f):/run/secrets/demo/$(f):ro") \
 	  $(GO_IMAGE) go run ./deploy/smoke
