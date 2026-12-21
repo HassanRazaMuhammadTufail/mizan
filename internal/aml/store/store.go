@@ -7,10 +7,14 @@
 //     and alert upserts, in the engine's transaction (Engine);
 //   - the staff side: listing, reading, assigning, closing and escalating
 //     alerts, each in one transaction carrying the analyst's identity and
-//     its audit row (audit.Recorder, schema "aml").
+//     its audit row (audit.Recorder, schema "aml");
+//   - STR cases (strs.go): draft, approve, reject, withdraw and export,
+//     with the state machine and their audit rows in the database's
+//     triggers.
 //
 // Everything stored is ids, amounts, codes and rule numbers; nothing here
-// can hold a name (ADR-007). Postgres errors come back as the sentinel
+// can hold a name (ADR-007), except an STR's narrative (strs.go), which
+// is never logged or audited. Postgres errors come back as the sentinel
 // errors below; anything else is returned as is.
 //
 // The queries live in queries/*.sql and are compiled by sqlc into sqlcgen.
@@ -139,6 +143,20 @@ func MapErr(err error) error {
 		return fmt.Errorf("%w (%s)", ErrInvalid, pe.Constraint)
 	case "MA001":
 		return ErrStatus
+	case "MA006":
+		return fmt.Errorf("%w: %s", ErrStrState, pe.Message)
+	case "MA007":
+		return ErrLiveStr
+	case "MA008":
+		return ErrSeparation
+	case "MA009":
+		return ErrNotOfficer
+	case "MA010":
+		return ErrExportDiffers
+	case "23505":
+		if pe.Constraint == "strs_one_live_per_alert" {
+			return ErrLiveStr
+		}
 	case "MA002", "MA004", "MA005":
 		return fmt.Errorf("%w: %s", ErrImmutable, pe.Message)
 	}

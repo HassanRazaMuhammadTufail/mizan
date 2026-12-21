@@ -192,6 +192,11 @@ func TestRequiredFields(t *testing.T) {
 		{"nocountry", "report/transaction[1]/t_from_my_client/country", func(r *Report) { r.Transactions[0].From.Country = "" }},
 		{"noparty", "report/transaction[1]/t_to", func(r *Report) { r.Transactions[0].To.Account = nil }},
 		{"badiban", "report/transaction[1]/t_to/account/iban", func(r *Report) { r.Transactions[0].To.Account.IBAN = "AE000000000000000000000" }},
+		{"noibannoref", "report/transaction[1]/t_to/account", func(r *Report) { r.Transactions[0].To.Account.IBAN = "" }},
+		{"badref", "report/transaction[1]/t_to/account", func(r *Report) {
+			r.Transactions[0].To.Account.IBAN, r.Transactions[0].To.Account.Ref = "", "a b"
+		}},
+		{"ibanandref", "report/transaction[1]/t_to/account", func(r *Report) { r.Transactions[0].To.Account.Ref = "acct-1" }},
 		{"noinst", "report/transaction[1]/t_to/account/institution_name", func(r *Report) { r.Transactions[0].To.Account.InstitutionName = "" }},
 		{"nolast", "report/transaction[1]/t_to/person/last_name", func(r *Report) { r.Transactions[0].To.Person = &Person{FirstName: "A"} }},
 	}
@@ -292,5 +297,20 @@ func TestDraftValidatesEarlyAndCopiesInput(t *testing.T) {
 	ev.Transactions[0].Number = "CHANGED"
 	if d.Report.Transactions[0].Number == "CHANGED" {
 		t.Error("draft aliases caller slice")
+	}
+}
+
+// TestAccountByReference: a party not yet resolved to an IBAN is written
+// with its reference as the account and no iban element.
+func TestAccountByReference(t *testing.T) {
+	r := base(t)
+	r.Transactions[0].To.Account = &Account{InstitutionName: "UNRESOLVED", Ref: "ext:9f2c", CurrencyCode: "AED"}
+	out, err := Build(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(out)
+	if !strings.Contains(s, "<account>ext:9f2c</account>") || strings.Count(s, "<iban>") != 1 {
+		t.Fatalf("reference party:\n%s", s)
 	}
 }

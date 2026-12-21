@@ -35,6 +35,129 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// StrState is where a suspicious transaction report case is.
+type StrState int32
+
+const (
+	StrState_STR_STATE_UNSPECIFIED StrState = 0
+	// Awaiting a compliance officer's decision.
+	StrState_STR_STATE_DRAFTED StrState = 1
+	// Approved by a compliance officer other than the drafter.
+	StrState_STR_STATE_APPROVED StrState = 2
+	// Rejected by a compliance officer. Final.
+	StrState_STR_STATE_REJECTED StrState = 3
+	// Withdrawn. Final.
+	StrState_STR_STATE_WITHDRAWN StrState = 4
+	// Exported at least once. Final; it can be exported again, identically.
+	StrState_STR_STATE_EXPORTED StrState = 5
+)
+
+// Enum value maps for StrState.
+var (
+	StrState_name = map[int32]string{
+		0: "STR_STATE_UNSPECIFIED",
+		1: "STR_STATE_DRAFTED",
+		2: "STR_STATE_APPROVED",
+		3: "STR_STATE_REJECTED",
+		4: "STR_STATE_WITHDRAWN",
+		5: "STR_STATE_EXPORTED",
+	}
+	StrState_value = map[string]int32{
+		"STR_STATE_UNSPECIFIED": 0,
+		"STR_STATE_DRAFTED":     1,
+		"STR_STATE_APPROVED":    2,
+		"STR_STATE_REJECTED":    3,
+		"STR_STATE_WITHDRAWN":   4,
+		"STR_STATE_EXPORTED":    5,
+	}
+)
+
+func (x StrState) Enum() *StrState {
+	p := new(StrState)
+	*p = x
+	return p
+}
+
+func (x StrState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (StrState) Descriptor() protoreflect.EnumDescriptor {
+	return file_mizan_aml_v1_aml_proto_enumTypes[0].Descriptor()
+}
+
+func (StrState) Type() protoreflect.EnumType {
+	return &file_mizan_aml_v1_aml_proto_enumTypes[0]
+}
+
+func (x StrState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use StrState.Descriptor instead.
+func (StrState) EnumDescriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{0}
+}
+
+// StrEndReason is why an STR was rejected or withdrawn. Codes only.
+type StrEndReason int32
+
+const (
+	StrEndReason_STR_END_REASON_UNSPECIFIED           StrEndReason = 0
+	StrEndReason_STR_END_REASON_INSUFFICIENT_EVIDENCE StrEndReason = 1
+	StrEndReason_STR_END_REASON_NOT_SUSPICIOUS        StrEndReason = 2
+	StrEndReason_STR_END_REASON_NEEDS_REWORK          StrEndReason = 3
+	StrEndReason_STR_END_REASON_DUPLICATE             StrEndReason = 4
+	StrEndReason_STR_END_REASON_DRAFTED_IN_ERROR      StrEndReason = 5
+)
+
+// Enum value maps for StrEndReason.
+var (
+	StrEndReason_name = map[int32]string{
+		0: "STR_END_REASON_UNSPECIFIED",
+		1: "STR_END_REASON_INSUFFICIENT_EVIDENCE",
+		2: "STR_END_REASON_NOT_SUSPICIOUS",
+		3: "STR_END_REASON_NEEDS_REWORK",
+		4: "STR_END_REASON_DUPLICATE",
+		5: "STR_END_REASON_DRAFTED_IN_ERROR",
+	}
+	StrEndReason_value = map[string]int32{
+		"STR_END_REASON_UNSPECIFIED":           0,
+		"STR_END_REASON_INSUFFICIENT_EVIDENCE": 1,
+		"STR_END_REASON_NOT_SUSPICIOUS":        2,
+		"STR_END_REASON_NEEDS_REWORK":          3,
+		"STR_END_REASON_DUPLICATE":             4,
+		"STR_END_REASON_DRAFTED_IN_ERROR":      5,
+	}
+)
+
+func (x StrEndReason) Enum() *StrEndReason {
+	p := new(StrEndReason)
+	*p = x
+	return p
+}
+
+func (x StrEndReason) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (StrEndReason) Descriptor() protoreflect.EnumDescriptor {
+	return file_mizan_aml_v1_aml_proto_enumTypes[1].Descriptor()
+}
+
+func (StrEndReason) Type() protoreflect.EnumType {
+	return &file_mizan_aml_v1_aml_proto_enumTypes[1]
+}
+
+func (x StrEndReason) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use StrEndReason.Descriptor instead.
+func (StrEndReason) EnumDescriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{1}
+}
+
 // AlertStatus is where an alert is in review.
 type AlertStatus int32
 
@@ -79,11 +202,11 @@ func (x AlertStatus) String() string {
 }
 
 func (AlertStatus) Descriptor() protoreflect.EnumDescriptor {
-	return file_mizan_aml_v1_aml_proto_enumTypes[0].Descriptor()
+	return file_mizan_aml_v1_aml_proto_enumTypes[2].Descriptor()
 }
 
 func (AlertStatus) Type() protoreflect.EnumType {
-	return &file_mizan_aml_v1_aml_proto_enumTypes[0]
+	return &file_mizan_aml_v1_aml_proto_enumTypes[2]
 }
 
 func (x AlertStatus) Number() protoreflect.EnumNumber {
@@ -92,7 +215,7 @@ func (x AlertStatus) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AlertStatus.Descriptor instead.
 func (AlertStatus) EnumDescriptor() ([]byte, []int) {
-	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{0}
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{2}
 }
 
 // CloseReason is why an alert was closed with no action. Codes only: a
@@ -140,11 +263,11 @@ func (x CloseReason) String() string {
 }
 
 func (CloseReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_mizan_aml_v1_aml_proto_enumTypes[1].Descriptor()
+	return file_mizan_aml_v1_aml_proto_enumTypes[3].Descriptor()
 }
 
 func (CloseReason) Type() protoreflect.EnumType {
-	return &file_mizan_aml_v1_aml_proto_enumTypes[1]
+	return &file_mizan_aml_v1_aml_proto_enumTypes[3]
 }
 
 func (x CloseReason) Number() protoreflect.EnumNumber {
@@ -153,7 +276,7 @@ func (x CloseReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use CloseReason.Descriptor instead.
 func (CloseReason) EnumDescriptor() ([]byte, []int) {
-	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{1}
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{3}
 }
 
 // AlertEventKind is what happened to an alert.
@@ -204,11 +327,11 @@ func (x AlertEventKind) String() string {
 }
 
 func (AlertEventKind) Descriptor() protoreflect.EnumDescriptor {
-	return file_mizan_aml_v1_aml_proto_enumTypes[2].Descriptor()
+	return file_mizan_aml_v1_aml_proto_enumTypes[4].Descriptor()
 }
 
 func (AlertEventKind) Type() protoreflect.EnumType {
-	return &file_mizan_aml_v1_aml_proto_enumTypes[2]
+	return &file_mizan_aml_v1_aml_proto_enumTypes[4]
 }
 
 func (x AlertEventKind) Number() protoreflect.EnumNumber {
@@ -217,7 +340,7 @@ func (x AlertEventKind) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use AlertEventKind.Descriptor instead.
 func (AlertEventKind) EnumDescriptor() ([]byte, []int) {
-	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{2}
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{4}
 }
 
 // ErrorReason is the `reason` in the google.rpc.ErrorInfo of every error the
@@ -243,29 +366,62 @@ const (
 	ErrorReason_ERROR_REASON_ALERT_STATUS ErrorReason = 6
 	// INTERNAL. Not caused by the caller.
 	ErrorReason_ERROR_REASON_INTERNAL ErrorReason = 7
+	// NOT_FOUND. No such STR.
+	ErrorReason_ERROR_REASON_STR_NOT_FOUND ErrorReason = 8
+	// FAILED_PRECONDITION. The STR's state does not allow this (for example
+	// exporting a draft).
+	ErrorReason_ERROR_REASON_STR_STATE ErrorReason = 9
+	// PERMISSION_DENIED. Separation of duties: the drafter may not approve or
+	// reject the STR, and only the drafter withdraws a draft.
+	ErrorReason_ERROR_REASON_SEPARATION_OF_DUTIES ErrorReason = 10
+	// PERMISSION_DENIED. The caller is not a registered compliance officer.
+	ErrorReason_ERROR_REASON_NOT_COMPLIANCE_OFFICER ErrorReason = 11
+	// FAILED_PRECONDITION. The alert has a live (drafted, approved or
+	// exported) STR.
+	ErrorReason_ERROR_REASON_ALERT_HAS_LIVE_STR ErrorReason = 12
+	// FAILED_PRECONDITION. The alert's evidence cannot be reported (for
+	// example a movement not in AED). Metadata `field` names the report field.
+	ErrorReason_ERROR_REASON_EVIDENCE_NOT_REPORTABLE ErrorReason = 13
+	// FAILED_PRECONDITION. The service has no reporting entity id configured,
+	// so it cannot export.
+	ErrorReason_ERROR_REASON_REPORTING_NOT_CONFIGURED ErrorReason = 14
 )
 
 // Enum value maps for ErrorReason.
 var (
 	ErrorReason_name = map[int32]string{
-		0: "ERROR_REASON_UNSPECIFIED",
-		1: "ERROR_REASON_INVALID_REQUEST",
-		2: "ERROR_REASON_IDENTITY_MISSING",
-		3: "ERROR_REASON_RPC_NOT_ALLOWED",
-		4: "ERROR_REASON_STAFF_ONLY",
-		5: "ERROR_REASON_ALERT_NOT_FOUND",
-		6: "ERROR_REASON_ALERT_STATUS",
-		7: "ERROR_REASON_INTERNAL",
+		0:  "ERROR_REASON_UNSPECIFIED",
+		1:  "ERROR_REASON_INVALID_REQUEST",
+		2:  "ERROR_REASON_IDENTITY_MISSING",
+		3:  "ERROR_REASON_RPC_NOT_ALLOWED",
+		4:  "ERROR_REASON_STAFF_ONLY",
+		5:  "ERROR_REASON_ALERT_NOT_FOUND",
+		6:  "ERROR_REASON_ALERT_STATUS",
+		7:  "ERROR_REASON_INTERNAL",
+		8:  "ERROR_REASON_STR_NOT_FOUND",
+		9:  "ERROR_REASON_STR_STATE",
+		10: "ERROR_REASON_SEPARATION_OF_DUTIES",
+		11: "ERROR_REASON_NOT_COMPLIANCE_OFFICER",
+		12: "ERROR_REASON_ALERT_HAS_LIVE_STR",
+		13: "ERROR_REASON_EVIDENCE_NOT_REPORTABLE",
+		14: "ERROR_REASON_REPORTING_NOT_CONFIGURED",
 	}
 	ErrorReason_value = map[string]int32{
-		"ERROR_REASON_UNSPECIFIED":      0,
-		"ERROR_REASON_INVALID_REQUEST":  1,
-		"ERROR_REASON_IDENTITY_MISSING": 2,
-		"ERROR_REASON_RPC_NOT_ALLOWED":  3,
-		"ERROR_REASON_STAFF_ONLY":       4,
-		"ERROR_REASON_ALERT_NOT_FOUND":  5,
-		"ERROR_REASON_ALERT_STATUS":     6,
-		"ERROR_REASON_INTERNAL":         7,
+		"ERROR_REASON_UNSPECIFIED":              0,
+		"ERROR_REASON_INVALID_REQUEST":          1,
+		"ERROR_REASON_IDENTITY_MISSING":         2,
+		"ERROR_REASON_RPC_NOT_ALLOWED":          3,
+		"ERROR_REASON_STAFF_ONLY":               4,
+		"ERROR_REASON_ALERT_NOT_FOUND":          5,
+		"ERROR_REASON_ALERT_STATUS":             6,
+		"ERROR_REASON_INTERNAL":                 7,
+		"ERROR_REASON_STR_NOT_FOUND":            8,
+		"ERROR_REASON_STR_STATE":                9,
+		"ERROR_REASON_SEPARATION_OF_DUTIES":     10,
+		"ERROR_REASON_NOT_COMPLIANCE_OFFICER":   11,
+		"ERROR_REASON_ALERT_HAS_LIVE_STR":       12,
+		"ERROR_REASON_EVIDENCE_NOT_REPORTABLE":  13,
+		"ERROR_REASON_REPORTING_NOT_CONFIGURED": 14,
 	}
 )
 
@@ -280,11 +436,11 @@ func (x ErrorReason) String() string {
 }
 
 func (ErrorReason) Descriptor() protoreflect.EnumDescriptor {
-	return file_mizan_aml_v1_aml_proto_enumTypes[3].Descriptor()
+	return file_mizan_aml_v1_aml_proto_enumTypes[5].Descriptor()
 }
 
 func (ErrorReason) Type() protoreflect.EnumType {
-	return &file_mizan_aml_v1_aml_proto_enumTypes[3]
+	return &file_mizan_aml_v1_aml_proto_enumTypes[5]
 }
 
 func (x ErrorReason) Number() protoreflect.EnumNumber {
@@ -293,7 +449,7 @@ func (x ErrorReason) Number() protoreflect.EnumNumber {
 
 // Deprecated: Use ErrorReason.Descriptor instead.
 func (ErrorReason) EnumDescriptor() ([]byte, []int) {
-	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{3}
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{5}
 }
 
 // Alert is one pattern instance: a rule, the customers involved and a time
@@ -1100,6 +1256,934 @@ func (x *EscalateAlertResponse) GetAlert() *Alert {
 	return nil
 }
 
+// StrCase is a suspicious transaction report case. Console only: nothing
+// about it is reachable from a customer-facing service (tipping-off).
+type StrCase struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	StrId   string                 `protobuf:"bytes,1,opt,name=str_id,json=strId,proto3" json:"str_id,omitempty"`
+	AlertId string                 `protobuf:"bytes,2,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"`
+	// The report indicator, for example STRUCTURING.
+	Typology string `protobuf:"bytes,3,opt,name=typology,proto3" json:"typology,omitempty"`
+	// The analyst's narrative. The only free text in the AML store; never
+	// logged or written to the audit log.
+	Narrative string `protobuf:"bytes,4,opt,name=narrative,proto3" json:"narrative,omitempty"`
+	// The alert's reason when the case was drafted.
+	AlertReason string `protobuf:"bytes,5,opt,name=alert_reason,json=alertReason,proto3" json:"alert_reason,omitempty"`
+	// The movements reported, as of the draft.
+	EvidenceEventIds []string `protobuf:"bytes,6,rep,name=evidence_event_ids,json=evidenceEventIds,proto3" json:"evidence_event_ids,omitempty"`
+	State            StrState `protobuf:"varint,7,opt,name=state,proto3,enum=mizan.aml.v1.StrState" json:"state,omitempty"`
+	// Staff, `user:<id>`.
+	DraftedBy  string                 `protobuf:"bytes,8,opt,name=drafted_by,json=draftedBy,proto3" json:"drafted_by,omitempty"`
+	DraftedAt  *timestamppb.Timestamp `protobuf:"bytes,9,opt,name=drafted_at,json=draftedAt,proto3" json:"drafted_at,omitempty"`
+	ApprovedBy string                 `protobuf:"bytes,10,opt,name=approved_by,json=approvedBy,proto3" json:"approved_by,omitempty"`
+	ApprovedAt *timestamppb.Timestamp `protobuf:"bytes,11,opt,name=approved_at,json=approvedAt,proto3" json:"approved_at,omitempty"`
+	// Who rejected or withdrew it.
+	DecidedBy string                 `protobuf:"bytes,12,opt,name=decided_by,json=decidedBy,proto3" json:"decided_by,omitempty"`
+	DecidedAt *timestamppb.Timestamp `protobuf:"bytes,13,opt,name=decided_at,json=decidedAt,proto3" json:"decided_at,omitempty"`
+	EndReason StrEndReason           `protobuf:"varint,14,opt,name=end_reason,json=endReason,proto3,enum=mizan.aml.v1.StrEndReason" json:"end_reason,omitempty"`
+	// The first export.
+	ExportedAt    *timestamppb.Timestamp `protobuf:"bytes,15,opt,name=exported_at,json=exportedAt,proto3" json:"exported_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StrCase) Reset() {
+	*x = StrCase{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[12]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StrCase) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StrCase) ProtoMessage() {}
+
+func (x *StrCase) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[12]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StrCase.ProtoReflect.Descriptor instead.
+func (*StrCase) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{12}
+}
+
+func (x *StrCase) GetStrId() string {
+	if x != nil {
+		return x.StrId
+	}
+	return ""
+}
+
+func (x *StrCase) GetAlertId() string {
+	if x != nil {
+		return x.AlertId
+	}
+	return ""
+}
+
+func (x *StrCase) GetTypology() string {
+	if x != nil {
+		return x.Typology
+	}
+	return ""
+}
+
+func (x *StrCase) GetNarrative() string {
+	if x != nil {
+		return x.Narrative
+	}
+	return ""
+}
+
+func (x *StrCase) GetAlertReason() string {
+	if x != nil {
+		return x.AlertReason
+	}
+	return ""
+}
+
+func (x *StrCase) GetEvidenceEventIds() []string {
+	if x != nil {
+		return x.EvidenceEventIds
+	}
+	return nil
+}
+
+func (x *StrCase) GetState() StrState {
+	if x != nil {
+		return x.State
+	}
+	return StrState_STR_STATE_UNSPECIFIED
+}
+
+func (x *StrCase) GetDraftedBy() string {
+	if x != nil {
+		return x.DraftedBy
+	}
+	return ""
+}
+
+func (x *StrCase) GetDraftedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.DraftedAt
+	}
+	return nil
+}
+
+func (x *StrCase) GetApprovedBy() string {
+	if x != nil {
+		return x.ApprovedBy
+	}
+	return ""
+}
+
+func (x *StrCase) GetApprovedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ApprovedAt
+	}
+	return nil
+}
+
+func (x *StrCase) GetDecidedBy() string {
+	if x != nil {
+		return x.DecidedBy
+	}
+	return ""
+}
+
+func (x *StrCase) GetDecidedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.DecidedAt
+	}
+	return nil
+}
+
+func (x *StrCase) GetEndReason() StrEndReason {
+	if x != nil {
+		return x.EndReason
+	}
+	return StrEndReason_STR_END_REASON_UNSPECIFIED
+}
+
+func (x *StrCase) GetExportedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExportedAt
+	}
+	return nil
+}
+
+// StrExport is one recorded export of an STR.
+type StrExport struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Hex SHA-256 of the XML handed out.
+	XmlSha256     string                 `protobuf:"bytes,1,opt,name=xml_sha256,json=xmlSha256,proto3" json:"xml_sha256,omitempty"`
+	XmlBytes      int32                  `protobuf:"varint,2,opt,name=xml_bytes,json=xmlBytes,proto3" json:"xml_bytes,omitempty"`
+	ExportedBy    string                 `protobuf:"bytes,3,opt,name=exported_by,json=exportedBy,proto3" json:"exported_by,omitempty"`
+	ExportedAt    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=exported_at,json=exportedAt,proto3" json:"exported_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *StrExport) Reset() {
+	*x = StrExport{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *StrExport) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*StrExport) ProtoMessage() {}
+
+func (x *StrExport) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use StrExport.ProtoReflect.Descriptor instead.
+func (*StrExport) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *StrExport) GetXmlSha256() string {
+	if x != nil {
+		return x.XmlSha256
+	}
+	return ""
+}
+
+func (x *StrExport) GetXmlBytes() int32 {
+	if x != nil {
+		return x.XmlBytes
+	}
+	return 0
+}
+
+func (x *StrExport) GetExportedBy() string {
+	if x != nil {
+		return x.ExportedBy
+	}
+	return ""
+}
+
+func (x *StrExport) GetExportedAt() *timestamppb.Timestamp {
+	if x != nil {
+		return x.ExportedAt
+	}
+	return nil
+}
+
+type DraftStrRequest struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	AlertId string                 `protobuf:"bytes,1,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"`
+	// Required: 1 to 20 of A-Z, 0-9 and _.
+	Typology string `protobuf:"bytes,2,opt,name=typology,proto3" json:"typology,omitempty"`
+	// Required: 1 to 3000 characters; newline and tab are the only control
+	// characters allowed.
+	Narrative     string `protobuf:"bytes,3,opt,name=narrative,proto3" json:"narrative,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DraftStrRequest) Reset() {
+	*x = DraftStrRequest{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[14]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DraftStrRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DraftStrRequest) ProtoMessage() {}
+
+func (x *DraftStrRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[14]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DraftStrRequest.ProtoReflect.Descriptor instead.
+func (*DraftStrRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{14}
+}
+
+func (x *DraftStrRequest) GetAlertId() string {
+	if x != nil {
+		return x.AlertId
+	}
+	return ""
+}
+
+func (x *DraftStrRequest) GetTypology() string {
+	if x != nil {
+		return x.Typology
+	}
+	return ""
+}
+
+func (x *DraftStrRequest) GetNarrative() string {
+	if x != nil {
+		return x.Narrative
+	}
+	return ""
+}
+
+type DraftStrResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Str           *StrCase               `protobuf:"bytes,1,opt,name=str,proto3" json:"str,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DraftStrResponse) Reset() {
+	*x = DraftStrResponse{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[15]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DraftStrResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DraftStrResponse) ProtoMessage() {}
+
+func (x *DraftStrResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[15]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DraftStrResponse.ProtoReflect.Descriptor instead.
+func (*DraftStrResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{15}
+}
+
+func (x *DraftStrResponse) GetStr() *StrCase {
+	if x != nil {
+		return x.Str
+	}
+	return nil
+}
+
+type GetStrRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StrId         string                 `protobuf:"bytes,1,opt,name=str_id,json=strId,proto3" json:"str_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetStrRequest) Reset() {
+	*x = GetStrRequest{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[16]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetStrRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetStrRequest) ProtoMessage() {}
+
+func (x *GetStrRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[16]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetStrRequest.ProtoReflect.Descriptor instead.
+func (*GetStrRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{16}
+}
+
+func (x *GetStrRequest) GetStrId() string {
+	if x != nil {
+		return x.StrId
+	}
+	return ""
+}
+
+type GetStrResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Str   *StrCase               `protobuf:"bytes,1,opt,name=str,proto3" json:"str,omitempty"`
+	// Oldest first.
+	Exports       []*StrExport `protobuf:"bytes,2,rep,name=exports,proto3" json:"exports,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetStrResponse) Reset() {
+	*x = GetStrResponse{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[17]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetStrResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetStrResponse) ProtoMessage() {}
+
+func (x *GetStrResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[17]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetStrResponse.ProtoReflect.Descriptor instead.
+func (*GetStrResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{17}
+}
+
+func (x *GetStrResponse) GetStr() *StrCase {
+	if x != nil {
+		return x.Str
+	}
+	return nil
+}
+
+func (x *GetStrResponse) GetExports() []*StrExport {
+	if x != nil {
+		return x.Exports
+	}
+	return nil
+}
+
+type ListStrsRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Only cases of this alert; empty means all.
+	AlertId string `protobuf:"bytes,1,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"`
+	// Only cases in these states; empty means all.
+	States        []StrState `protobuf:"varint,2,rep,packed,name=states,proto3,enum=mizan.aml.v1.StrState" json:"states,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListStrsRequest) Reset() {
+	*x = ListStrsRequest{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListStrsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListStrsRequest) ProtoMessage() {}
+
+func (x *ListStrsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListStrsRequest.ProtoReflect.Descriptor instead.
+func (*ListStrsRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ListStrsRequest) GetAlertId() string {
+	if x != nil {
+		return x.AlertId
+	}
+	return ""
+}
+
+func (x *ListStrsRequest) GetStates() []StrState {
+	if x != nil {
+		return x.States
+	}
+	return nil
+}
+
+type ListStrsResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Newest first, at most 200.
+	Strs          []*StrCase `protobuf:"bytes,1,rep,name=strs,proto3" json:"strs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListStrsResponse) Reset() {
+	*x = ListStrsResponse{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[19]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListStrsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListStrsResponse) ProtoMessage() {}
+
+func (x *ListStrsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[19]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListStrsResponse.ProtoReflect.Descriptor instead.
+func (*ListStrsResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{19}
+}
+
+func (x *ListStrsResponse) GetStrs() []*StrCase {
+	if x != nil {
+		return x.Strs
+	}
+	return nil
+}
+
+type ApproveStrRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StrId         string                 `protobuf:"bytes,1,opt,name=str_id,json=strId,proto3" json:"str_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApproveStrRequest) Reset() {
+	*x = ApproveStrRequest{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[20]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApproveStrRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApproveStrRequest) ProtoMessage() {}
+
+func (x *ApproveStrRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[20]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApproveStrRequest.ProtoReflect.Descriptor instead.
+func (*ApproveStrRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{20}
+}
+
+func (x *ApproveStrRequest) GetStrId() string {
+	if x != nil {
+		return x.StrId
+	}
+	return ""
+}
+
+type ApproveStrResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Str           *StrCase               `protobuf:"bytes,1,opt,name=str,proto3" json:"str,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApproveStrResponse) Reset() {
+	*x = ApproveStrResponse{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[21]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApproveStrResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApproveStrResponse) ProtoMessage() {}
+
+func (x *ApproveStrResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[21]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApproveStrResponse.ProtoReflect.Descriptor instead.
+func (*ApproveStrResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{21}
+}
+
+func (x *ApproveStrResponse) GetStr() *StrCase {
+	if x != nil {
+		return x.Str
+	}
+	return nil
+}
+
+type RejectStrRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	StrId string                 `protobuf:"bytes,1,opt,name=str_id,json=strId,proto3" json:"str_id,omitempty"`
+	// Required.
+	Reason        StrEndReason `protobuf:"varint,2,opt,name=reason,proto3,enum=mizan.aml.v1.StrEndReason" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RejectStrRequest) Reset() {
+	*x = RejectStrRequest{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[22]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RejectStrRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RejectStrRequest) ProtoMessage() {}
+
+func (x *RejectStrRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[22]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RejectStrRequest.ProtoReflect.Descriptor instead.
+func (*RejectStrRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{22}
+}
+
+func (x *RejectStrRequest) GetStrId() string {
+	if x != nil {
+		return x.StrId
+	}
+	return ""
+}
+
+func (x *RejectStrRequest) GetReason() StrEndReason {
+	if x != nil {
+		return x.Reason
+	}
+	return StrEndReason_STR_END_REASON_UNSPECIFIED
+}
+
+type RejectStrResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Str           *StrCase               `protobuf:"bytes,1,opt,name=str,proto3" json:"str,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RejectStrResponse) Reset() {
+	*x = RejectStrResponse{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RejectStrResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RejectStrResponse) ProtoMessage() {}
+
+func (x *RejectStrResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RejectStrResponse.ProtoReflect.Descriptor instead.
+func (*RejectStrResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *RejectStrResponse) GetStr() *StrCase {
+	if x != nil {
+		return x.Str
+	}
+	return nil
+}
+
+type WithdrawStrRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	StrId string                 `protobuf:"bytes,1,opt,name=str_id,json=strId,proto3" json:"str_id,omitempty"`
+	// Required.
+	Reason        StrEndReason `protobuf:"varint,2,opt,name=reason,proto3,enum=mizan.aml.v1.StrEndReason" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WithdrawStrRequest) Reset() {
+	*x = WithdrawStrRequest{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WithdrawStrRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WithdrawStrRequest) ProtoMessage() {}
+
+func (x *WithdrawStrRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WithdrawStrRequest.ProtoReflect.Descriptor instead.
+func (*WithdrawStrRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *WithdrawStrRequest) GetStrId() string {
+	if x != nil {
+		return x.StrId
+	}
+	return ""
+}
+
+func (x *WithdrawStrRequest) GetReason() StrEndReason {
+	if x != nil {
+		return x.Reason
+	}
+	return StrEndReason_STR_END_REASON_UNSPECIFIED
+}
+
+type WithdrawStrResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Str           *StrCase               `protobuf:"bytes,1,opt,name=str,proto3" json:"str,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WithdrawStrResponse) Reset() {
+	*x = WithdrawStrResponse{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WithdrawStrResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WithdrawStrResponse) ProtoMessage() {}
+
+func (x *WithdrawStrResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use WithdrawStrResponse.ProtoReflect.Descriptor instead.
+func (*WithdrawStrResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *WithdrawStrResponse) GetStr() *StrCase {
+	if x != nil {
+		return x.Str
+	}
+	return nil
+}
+
+type ExportStrRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	StrId         string                 `protobuf:"bytes,1,opt,name=str_id,json=strId,proto3" json:"str_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportStrRequest) Reset() {
+	*x = ExportStrRequest{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportStrRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportStrRequest) ProtoMessage() {}
+
+func (x *ExportStrRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportStrRequest.ProtoReflect.Descriptor instead.
+func (*ExportStrRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *ExportStrRequest) GetStrId() string {
+	if x != nil {
+		return x.StrId
+	}
+	return ""
+}
+
+type ExportStrResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Str   *StrCase               `protobuf:"bytes,1,opt,name=str,proto3" json:"str,omitempty"`
+	// The goAML-style report (UTF-8 XML). Not validated against the FIU's
+	// schema (docs/design/goaml-export.md).
+	Xml []byte `protobuf:"bytes,2,opt,name=xml,proto3" json:"xml,omitempty"`
+	// Hex SHA-256 of xml, as recorded.
+	XmlSha256     string `protobuf:"bytes,3,opt,name=xml_sha256,json=xmlSha256,proto3" json:"xml_sha256,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ExportStrResponse) Reset() {
+	*x = ExportStrResponse{}
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ExportStrResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ExportStrResponse) ProtoMessage() {}
+
+func (x *ExportStrResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_aml_v1_aml_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ExportStrResponse.ProtoReflect.Descriptor instead.
+func (*ExportStrResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_aml_v1_aml_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *ExportStrResponse) GetStr() *StrCase {
+	if x != nil {
+		return x.Str
+	}
+	return nil
+}
+
+func (x *ExportStrResponse) GetXml() []byte {
+	if x != nil {
+		return x.Xml
+	}
+	return nil
+}
+
+func (x *ExportStrResponse) GetXmlSha256() string {
+	if x != nil {
+		return x.XmlSha256
+	}
+	return ""
+}
+
 var File_mizan_aml_v1_aml_proto protoreflect.FileDescriptor
 
 const file_mizan_aml_v1_aml_proto_rawDesc = "" +
@@ -1171,7 +2255,91 @@ const file_mizan_aml_v1_aml_proto_rawDesc = "" +
 	"\x14EscalateAlertRequest\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\"B\n" +
 	"\x15EscalateAlertResponse\x12)\n" +
-	"\x05alert\x18\x01 \x01(\v2\x13.mizan.aml.v1.AlertR\x05alert*\xa0\x01\n" +
+	"\x05alert\x18\x01 \x01(\v2\x13.mizan.aml.v1.AlertR\x05alert\"\xfe\x04\n" +
+	"\aStrCase\x12\x15\n" +
+	"\x06str_id\x18\x01 \x01(\tR\x05strId\x12\x19\n" +
+	"\balert_id\x18\x02 \x01(\tR\aalertId\x12\x1a\n" +
+	"\btypology\x18\x03 \x01(\tR\btypology\x12\x1c\n" +
+	"\tnarrative\x18\x04 \x01(\tR\tnarrative\x12!\n" +
+	"\falert_reason\x18\x05 \x01(\tR\valertReason\x12,\n" +
+	"\x12evidence_event_ids\x18\x06 \x03(\tR\x10evidenceEventIds\x12,\n" +
+	"\x05state\x18\a \x01(\x0e2\x16.mizan.aml.v1.StrStateR\x05state\x12\x1d\n" +
+	"\n" +
+	"drafted_by\x18\b \x01(\tR\tdraftedBy\x129\n" +
+	"\n" +
+	"drafted_at\x18\t \x01(\v2\x1a.google.protobuf.TimestampR\tdraftedAt\x12\x1f\n" +
+	"\vapproved_by\x18\n" +
+	" \x01(\tR\n" +
+	"approvedBy\x12;\n" +
+	"\vapproved_at\x18\v \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"approvedAt\x12\x1d\n" +
+	"\n" +
+	"decided_by\x18\f \x01(\tR\tdecidedBy\x129\n" +
+	"\n" +
+	"decided_at\x18\r \x01(\v2\x1a.google.protobuf.TimestampR\tdecidedAt\x129\n" +
+	"\n" +
+	"end_reason\x18\x0e \x01(\x0e2\x1a.mizan.aml.v1.StrEndReasonR\tendReason\x12;\n" +
+	"\vexported_at\x18\x0f \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"exportedAt\"\xa5\x01\n" +
+	"\tStrExport\x12\x1d\n" +
+	"\n" +
+	"xml_sha256\x18\x01 \x01(\tR\txmlSha256\x12\x1b\n" +
+	"\txml_bytes\x18\x02 \x01(\x05R\bxmlBytes\x12\x1f\n" +
+	"\vexported_by\x18\x03 \x01(\tR\n" +
+	"exportedBy\x12;\n" +
+	"\vexported_at\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\n" +
+	"exportedAt\"f\n" +
+	"\x0fDraftStrRequest\x12\x19\n" +
+	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x1a\n" +
+	"\btypology\x18\x02 \x01(\tR\btypology\x12\x1c\n" +
+	"\tnarrative\x18\x03 \x01(\tR\tnarrative\";\n" +
+	"\x10DraftStrResponse\x12'\n" +
+	"\x03str\x18\x01 \x01(\v2\x15.mizan.aml.v1.StrCaseR\x03str\"&\n" +
+	"\rGetStrRequest\x12\x15\n" +
+	"\x06str_id\x18\x01 \x01(\tR\x05strId\"l\n" +
+	"\x0eGetStrResponse\x12'\n" +
+	"\x03str\x18\x01 \x01(\v2\x15.mizan.aml.v1.StrCaseR\x03str\x121\n" +
+	"\aexports\x18\x02 \x03(\v2\x17.mizan.aml.v1.StrExportR\aexports\"\\\n" +
+	"\x0fListStrsRequest\x12\x19\n" +
+	"\balert_id\x18\x01 \x01(\tR\aalertId\x12.\n" +
+	"\x06states\x18\x02 \x03(\x0e2\x16.mizan.aml.v1.StrStateR\x06states\"=\n" +
+	"\x10ListStrsResponse\x12)\n" +
+	"\x04strs\x18\x01 \x03(\v2\x15.mizan.aml.v1.StrCaseR\x04strs\"*\n" +
+	"\x11ApproveStrRequest\x12\x15\n" +
+	"\x06str_id\x18\x01 \x01(\tR\x05strId\"=\n" +
+	"\x12ApproveStrResponse\x12'\n" +
+	"\x03str\x18\x01 \x01(\v2\x15.mizan.aml.v1.StrCaseR\x03str\"]\n" +
+	"\x10RejectStrRequest\x12\x15\n" +
+	"\x06str_id\x18\x01 \x01(\tR\x05strId\x122\n" +
+	"\x06reason\x18\x02 \x01(\x0e2\x1a.mizan.aml.v1.StrEndReasonR\x06reason\"<\n" +
+	"\x11RejectStrResponse\x12'\n" +
+	"\x03str\x18\x01 \x01(\v2\x15.mizan.aml.v1.StrCaseR\x03str\"_\n" +
+	"\x12WithdrawStrRequest\x12\x15\n" +
+	"\x06str_id\x18\x01 \x01(\tR\x05strId\x122\n" +
+	"\x06reason\x18\x02 \x01(\x0e2\x1a.mizan.aml.v1.StrEndReasonR\x06reason\">\n" +
+	"\x13WithdrawStrResponse\x12'\n" +
+	"\x03str\x18\x01 \x01(\v2\x15.mizan.aml.v1.StrCaseR\x03str\")\n" +
+	"\x10ExportStrRequest\x12\x15\n" +
+	"\x06str_id\x18\x01 \x01(\tR\x05strId\"m\n" +
+	"\x11ExportStrResponse\x12'\n" +
+	"\x03str\x18\x01 \x01(\v2\x15.mizan.aml.v1.StrCaseR\x03str\x12\x10\n" +
+	"\x03xml\x18\x02 \x01(\fR\x03xml\x12\x1d\n" +
+	"\n" +
+	"xml_sha256\x18\x03 \x01(\tR\txmlSha256*\x9d\x01\n" +
+	"\bStrState\x12\x19\n" +
+	"\x15STR_STATE_UNSPECIFIED\x10\x00\x12\x15\n" +
+	"\x11STR_STATE_DRAFTED\x10\x01\x12\x16\n" +
+	"\x12STR_STATE_APPROVED\x10\x02\x12\x16\n" +
+	"\x12STR_STATE_REJECTED\x10\x03\x12\x17\n" +
+	"\x13STR_STATE_WITHDRAWN\x10\x04\x12\x16\n" +
+	"\x12STR_STATE_EXPORTED\x10\x05*\xdf\x01\n" +
+	"\fStrEndReason\x12\x1e\n" +
+	"\x1aSTR_END_REASON_UNSPECIFIED\x10\x00\x12(\n" +
+	"$STR_END_REASON_INSUFFICIENT_EVIDENCE\x10\x01\x12!\n" +
+	"\x1dSTR_END_REASON_NOT_SUSPICIOUS\x10\x02\x12\x1f\n" +
+	"\x1bSTR_END_REASON_NEEDS_REWORK\x10\x03\x12\x1c\n" +
+	"\x18STR_END_REASON_DUPLICATE\x10\x04\x12#\n" +
+	"\x1fSTR_END_REASON_DRAFTED_IN_ERROR\x10\x05*\xa0\x01\n" +
 	"\vAlertStatus\x12\x1c\n" +
 	"\x18ALERT_STATUS_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11ALERT_STATUS_OPEN\x10\x01\x12\x1d\n" +
@@ -1191,7 +2359,7 @@ const file_mizan_aml_v1_aml_proto_rawDesc = "" +
 	"\x19ALERT_EVENT_KIND_ASSIGNED\x10\x03\x12\x1b\n" +
 	"\x17ALERT_EVENT_KIND_CLOSED\x10\x04\x12\x1e\n" +
 	"\x1aALERT_EVENT_KIND_ESCALATED\x10\x05\x12\x1d\n" +
-	"\x19ALERT_EVENT_KIND_REOPENED\x10\x06*\x8b\x02\n" +
+	"\x19ALERT_EVENT_KIND_REOPENED\x10\x06*\x91\x04\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cERROR_REASON_INVALID_REQUEST\x10\x01\x12!\n" +
@@ -1200,7 +2368,15 @@ const file_mizan_aml_v1_aml_proto_rawDesc = "" +
 	"\x17ERROR_REASON_STAFF_ONLY\x10\x04\x12 \n" +
 	"\x1cERROR_REASON_ALERT_NOT_FOUND\x10\x05\x12\x1d\n" +
 	"\x19ERROR_REASON_ALERT_STATUS\x10\x06\x12\x19\n" +
-	"\x15ERROR_REASON_INTERNAL\x10\a2\xa7\x03\n" +
+	"\x15ERROR_REASON_INTERNAL\x10\a\x12\x1e\n" +
+	"\x1aERROR_REASON_STR_NOT_FOUND\x10\b\x12\x1a\n" +
+	"\x16ERROR_REASON_STR_STATE\x10\t\x12%\n" +
+	"!ERROR_REASON_SEPARATION_OF_DUTIES\x10\n" +
+	"\x12'\n" +
+	"#ERROR_REASON_NOT_COMPLIANCE_OFFICER\x10\v\x12#\n" +
+	"\x1fERROR_REASON_ALERT_HAS_LIVE_STR\x10\f\x12(\n" +
+	"$ERROR_REASON_EVIDENCE_NOT_REPORTABLE\x10\r\x12)\n" +
+	"%ERROR_REASON_REPORTING_NOT_CONFIGURED\x10\x0e2\xc3\a\n" +
 	"\n" +
 	"AmlService\x12O\n" +
 	"\n" +
@@ -1209,7 +2385,15 @@ const file_mizan_aml_v1_aml_proto_rawDesc = "" +
 	"\vAssignAlert\x12 .mizan.aml.v1.AssignAlertRequest\x1a!.mizan.aml.v1.AssignAlertResponse\x12O\n" +
 	"\n" +
 	"CloseAlert\x12\x1f.mizan.aml.v1.CloseAlertRequest\x1a .mizan.aml.v1.CloseAlertResponse\x12X\n" +
-	"\rEscalateAlert\x12\".mizan.aml.v1.EscalateAlertRequest\x1a#.mizan.aml.v1.EscalateAlertResponseBBZ@github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/aml/v1;amlv1b\x06proto3"
+	"\rEscalateAlert\x12\".mizan.aml.v1.EscalateAlertRequest\x1a#.mizan.aml.v1.EscalateAlertResponse\x12I\n" +
+	"\bDraftStr\x12\x1d.mizan.aml.v1.DraftStrRequest\x1a\x1e.mizan.aml.v1.DraftStrResponse\x12C\n" +
+	"\x06GetStr\x12\x1b.mizan.aml.v1.GetStrRequest\x1a\x1c.mizan.aml.v1.GetStrResponse\x12I\n" +
+	"\bListStrs\x12\x1d.mizan.aml.v1.ListStrsRequest\x1a\x1e.mizan.aml.v1.ListStrsResponse\x12O\n" +
+	"\n" +
+	"ApproveStr\x12\x1f.mizan.aml.v1.ApproveStrRequest\x1a .mizan.aml.v1.ApproveStrResponse\x12L\n" +
+	"\tRejectStr\x12\x1e.mizan.aml.v1.RejectStrRequest\x1a\x1f.mizan.aml.v1.RejectStrResponse\x12R\n" +
+	"\vWithdrawStr\x12 .mizan.aml.v1.WithdrawStrRequest\x1a!.mizan.aml.v1.WithdrawStrResponse\x12L\n" +
+	"\tExportStr\x12\x1e.mizan.aml.v1.ExportStrRequest\x1a\x1f.mizan.aml.v1.ExportStrResponseBBZ@github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/aml/v1;amlv1b\x06proto3"
 
 var (
 	file_mizan_aml_v1_aml_proto_rawDescOnce sync.Once
@@ -1223,62 +2407,112 @@ func file_mizan_aml_v1_aml_proto_rawDescGZIP() []byte {
 	return file_mizan_aml_v1_aml_proto_rawDescData
 }
 
-var file_mizan_aml_v1_aml_proto_enumTypes = make([]protoimpl.EnumInfo, 4)
-var file_mizan_aml_v1_aml_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
+var file_mizan_aml_v1_aml_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
+var file_mizan_aml_v1_aml_proto_msgTypes = make([]protoimpl.MessageInfo, 28)
 var file_mizan_aml_v1_aml_proto_goTypes = []any{
-	(AlertStatus)(0),              // 0: mizan.aml.v1.AlertStatus
-	(CloseReason)(0),              // 1: mizan.aml.v1.CloseReason
-	(AlertEventKind)(0),           // 2: mizan.aml.v1.AlertEventKind
-	(ErrorReason)(0),              // 3: mizan.aml.v1.ErrorReason
-	(*Alert)(nil),                 // 4: mizan.aml.v1.Alert
-	(*AlertEvent)(nil),            // 5: mizan.aml.v1.AlertEvent
-	(*ListAlertsRequest)(nil),     // 6: mizan.aml.v1.ListAlertsRequest
-	(*ListAlertsResponse)(nil),    // 7: mizan.aml.v1.ListAlertsResponse
-	(*GetAlertRequest)(nil),       // 8: mizan.aml.v1.GetAlertRequest
-	(*GetAlertResponse)(nil),      // 9: mizan.aml.v1.GetAlertResponse
-	(*AssignAlertRequest)(nil),    // 10: mizan.aml.v1.AssignAlertRequest
-	(*AssignAlertResponse)(nil),   // 11: mizan.aml.v1.AssignAlertResponse
-	(*CloseAlertRequest)(nil),     // 12: mizan.aml.v1.CloseAlertRequest
-	(*CloseAlertResponse)(nil),    // 13: mizan.aml.v1.CloseAlertResponse
-	(*EscalateAlertRequest)(nil),  // 14: mizan.aml.v1.EscalateAlertRequest
-	(*EscalateAlertResponse)(nil), // 15: mizan.aml.v1.EscalateAlertResponse
-	(*timestamppb.Timestamp)(nil), // 16: google.protobuf.Timestamp
+	(StrState)(0),                 // 0: mizan.aml.v1.StrState
+	(StrEndReason)(0),             // 1: mizan.aml.v1.StrEndReason
+	(AlertStatus)(0),              // 2: mizan.aml.v1.AlertStatus
+	(CloseReason)(0),              // 3: mizan.aml.v1.CloseReason
+	(AlertEventKind)(0),           // 4: mizan.aml.v1.AlertEventKind
+	(ErrorReason)(0),              // 5: mizan.aml.v1.ErrorReason
+	(*Alert)(nil),                 // 6: mizan.aml.v1.Alert
+	(*AlertEvent)(nil),            // 7: mizan.aml.v1.AlertEvent
+	(*ListAlertsRequest)(nil),     // 8: mizan.aml.v1.ListAlertsRequest
+	(*ListAlertsResponse)(nil),    // 9: mizan.aml.v1.ListAlertsResponse
+	(*GetAlertRequest)(nil),       // 10: mizan.aml.v1.GetAlertRequest
+	(*GetAlertResponse)(nil),      // 11: mizan.aml.v1.GetAlertResponse
+	(*AssignAlertRequest)(nil),    // 12: mizan.aml.v1.AssignAlertRequest
+	(*AssignAlertResponse)(nil),   // 13: mizan.aml.v1.AssignAlertResponse
+	(*CloseAlertRequest)(nil),     // 14: mizan.aml.v1.CloseAlertRequest
+	(*CloseAlertResponse)(nil),    // 15: mizan.aml.v1.CloseAlertResponse
+	(*EscalateAlertRequest)(nil),  // 16: mizan.aml.v1.EscalateAlertRequest
+	(*EscalateAlertResponse)(nil), // 17: mizan.aml.v1.EscalateAlertResponse
+	(*StrCase)(nil),               // 18: mizan.aml.v1.StrCase
+	(*StrExport)(nil),             // 19: mizan.aml.v1.StrExport
+	(*DraftStrRequest)(nil),       // 20: mizan.aml.v1.DraftStrRequest
+	(*DraftStrResponse)(nil),      // 21: mizan.aml.v1.DraftStrResponse
+	(*GetStrRequest)(nil),         // 22: mizan.aml.v1.GetStrRequest
+	(*GetStrResponse)(nil),        // 23: mizan.aml.v1.GetStrResponse
+	(*ListStrsRequest)(nil),       // 24: mizan.aml.v1.ListStrsRequest
+	(*ListStrsResponse)(nil),      // 25: mizan.aml.v1.ListStrsResponse
+	(*ApproveStrRequest)(nil),     // 26: mizan.aml.v1.ApproveStrRequest
+	(*ApproveStrResponse)(nil),    // 27: mizan.aml.v1.ApproveStrResponse
+	(*RejectStrRequest)(nil),      // 28: mizan.aml.v1.RejectStrRequest
+	(*RejectStrResponse)(nil),     // 29: mizan.aml.v1.RejectStrResponse
+	(*WithdrawStrRequest)(nil),    // 30: mizan.aml.v1.WithdrawStrRequest
+	(*WithdrawStrResponse)(nil),   // 31: mizan.aml.v1.WithdrawStrResponse
+	(*ExportStrRequest)(nil),      // 32: mizan.aml.v1.ExportStrRequest
+	(*ExportStrResponse)(nil),     // 33: mizan.aml.v1.ExportStrResponse
+	(*timestamppb.Timestamp)(nil), // 34: google.protobuf.Timestamp
 }
 var file_mizan_aml_v1_aml_proto_depIdxs = []int32{
-	16, // 0: mizan.aml.v1.Alert.window_start:type_name -> google.protobuf.Timestamp
-	16, // 1: mizan.aml.v1.Alert.window_end:type_name -> google.protobuf.Timestamp
-	0,  // 2: mizan.aml.v1.Alert.status:type_name -> mizan.aml.v1.AlertStatus
-	1,  // 3: mizan.aml.v1.Alert.close_reason:type_name -> mizan.aml.v1.CloseReason
-	16, // 4: mizan.aml.v1.Alert.created_at:type_name -> google.protobuf.Timestamp
-	16, // 5: mizan.aml.v1.Alert.updated_at:type_name -> google.protobuf.Timestamp
-	2,  // 6: mizan.aml.v1.AlertEvent.kind:type_name -> mizan.aml.v1.AlertEventKind
-	0,  // 7: mizan.aml.v1.AlertEvent.from_status:type_name -> mizan.aml.v1.AlertStatus
-	0,  // 8: mizan.aml.v1.AlertEvent.to_status:type_name -> mizan.aml.v1.AlertStatus
-	1,  // 9: mizan.aml.v1.AlertEvent.close_reason:type_name -> mizan.aml.v1.CloseReason
-	16, // 10: mizan.aml.v1.AlertEvent.at:type_name -> google.protobuf.Timestamp
-	0,  // 11: mizan.aml.v1.ListAlertsRequest.statuses:type_name -> mizan.aml.v1.AlertStatus
-	4,  // 12: mizan.aml.v1.ListAlertsResponse.alerts:type_name -> mizan.aml.v1.Alert
-	4,  // 13: mizan.aml.v1.GetAlertResponse.alert:type_name -> mizan.aml.v1.Alert
-	5,  // 14: mizan.aml.v1.GetAlertResponse.history:type_name -> mizan.aml.v1.AlertEvent
-	4,  // 15: mizan.aml.v1.AssignAlertResponse.alert:type_name -> mizan.aml.v1.Alert
-	1,  // 16: mizan.aml.v1.CloseAlertRequest.reason:type_name -> mizan.aml.v1.CloseReason
-	4,  // 17: mizan.aml.v1.CloseAlertResponse.alert:type_name -> mizan.aml.v1.Alert
-	4,  // 18: mizan.aml.v1.EscalateAlertResponse.alert:type_name -> mizan.aml.v1.Alert
-	6,  // 19: mizan.aml.v1.AmlService.ListAlerts:input_type -> mizan.aml.v1.ListAlertsRequest
-	8,  // 20: mizan.aml.v1.AmlService.GetAlert:input_type -> mizan.aml.v1.GetAlertRequest
-	10, // 21: mizan.aml.v1.AmlService.AssignAlert:input_type -> mizan.aml.v1.AssignAlertRequest
-	12, // 22: mizan.aml.v1.AmlService.CloseAlert:input_type -> mizan.aml.v1.CloseAlertRequest
-	14, // 23: mizan.aml.v1.AmlService.EscalateAlert:input_type -> mizan.aml.v1.EscalateAlertRequest
-	7,  // 24: mizan.aml.v1.AmlService.ListAlerts:output_type -> mizan.aml.v1.ListAlertsResponse
-	9,  // 25: mizan.aml.v1.AmlService.GetAlert:output_type -> mizan.aml.v1.GetAlertResponse
-	11, // 26: mizan.aml.v1.AmlService.AssignAlert:output_type -> mizan.aml.v1.AssignAlertResponse
-	13, // 27: mizan.aml.v1.AmlService.CloseAlert:output_type -> mizan.aml.v1.CloseAlertResponse
-	15, // 28: mizan.aml.v1.AmlService.EscalateAlert:output_type -> mizan.aml.v1.EscalateAlertResponse
-	24, // [24:29] is the sub-list for method output_type
-	19, // [19:24] is the sub-list for method input_type
-	19, // [19:19] is the sub-list for extension type_name
-	19, // [19:19] is the sub-list for extension extendee
-	0,  // [0:19] is the sub-list for field type_name
+	34, // 0: mizan.aml.v1.Alert.window_start:type_name -> google.protobuf.Timestamp
+	34, // 1: mizan.aml.v1.Alert.window_end:type_name -> google.protobuf.Timestamp
+	2,  // 2: mizan.aml.v1.Alert.status:type_name -> mizan.aml.v1.AlertStatus
+	3,  // 3: mizan.aml.v1.Alert.close_reason:type_name -> mizan.aml.v1.CloseReason
+	34, // 4: mizan.aml.v1.Alert.created_at:type_name -> google.protobuf.Timestamp
+	34, // 5: mizan.aml.v1.Alert.updated_at:type_name -> google.protobuf.Timestamp
+	4,  // 6: mizan.aml.v1.AlertEvent.kind:type_name -> mizan.aml.v1.AlertEventKind
+	2,  // 7: mizan.aml.v1.AlertEvent.from_status:type_name -> mizan.aml.v1.AlertStatus
+	2,  // 8: mizan.aml.v1.AlertEvent.to_status:type_name -> mizan.aml.v1.AlertStatus
+	3,  // 9: mizan.aml.v1.AlertEvent.close_reason:type_name -> mizan.aml.v1.CloseReason
+	34, // 10: mizan.aml.v1.AlertEvent.at:type_name -> google.protobuf.Timestamp
+	2,  // 11: mizan.aml.v1.ListAlertsRequest.statuses:type_name -> mizan.aml.v1.AlertStatus
+	6,  // 12: mizan.aml.v1.ListAlertsResponse.alerts:type_name -> mizan.aml.v1.Alert
+	6,  // 13: mizan.aml.v1.GetAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	7,  // 14: mizan.aml.v1.GetAlertResponse.history:type_name -> mizan.aml.v1.AlertEvent
+	6,  // 15: mizan.aml.v1.AssignAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	3,  // 16: mizan.aml.v1.CloseAlertRequest.reason:type_name -> mizan.aml.v1.CloseReason
+	6,  // 17: mizan.aml.v1.CloseAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	6,  // 18: mizan.aml.v1.EscalateAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	0,  // 19: mizan.aml.v1.StrCase.state:type_name -> mizan.aml.v1.StrState
+	34, // 20: mizan.aml.v1.StrCase.drafted_at:type_name -> google.protobuf.Timestamp
+	34, // 21: mizan.aml.v1.StrCase.approved_at:type_name -> google.protobuf.Timestamp
+	34, // 22: mizan.aml.v1.StrCase.decided_at:type_name -> google.protobuf.Timestamp
+	1,  // 23: mizan.aml.v1.StrCase.end_reason:type_name -> mizan.aml.v1.StrEndReason
+	34, // 24: mizan.aml.v1.StrCase.exported_at:type_name -> google.protobuf.Timestamp
+	34, // 25: mizan.aml.v1.StrExport.exported_at:type_name -> google.protobuf.Timestamp
+	18, // 26: mizan.aml.v1.DraftStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	18, // 27: mizan.aml.v1.GetStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	19, // 28: mizan.aml.v1.GetStrResponse.exports:type_name -> mizan.aml.v1.StrExport
+	0,  // 29: mizan.aml.v1.ListStrsRequest.states:type_name -> mizan.aml.v1.StrState
+	18, // 30: mizan.aml.v1.ListStrsResponse.strs:type_name -> mizan.aml.v1.StrCase
+	18, // 31: mizan.aml.v1.ApproveStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	1,  // 32: mizan.aml.v1.RejectStrRequest.reason:type_name -> mizan.aml.v1.StrEndReason
+	18, // 33: mizan.aml.v1.RejectStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	1,  // 34: mizan.aml.v1.WithdrawStrRequest.reason:type_name -> mizan.aml.v1.StrEndReason
+	18, // 35: mizan.aml.v1.WithdrawStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	18, // 36: mizan.aml.v1.ExportStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	8,  // 37: mizan.aml.v1.AmlService.ListAlerts:input_type -> mizan.aml.v1.ListAlertsRequest
+	10, // 38: mizan.aml.v1.AmlService.GetAlert:input_type -> mizan.aml.v1.GetAlertRequest
+	12, // 39: mizan.aml.v1.AmlService.AssignAlert:input_type -> mizan.aml.v1.AssignAlertRequest
+	14, // 40: mizan.aml.v1.AmlService.CloseAlert:input_type -> mizan.aml.v1.CloseAlertRequest
+	16, // 41: mizan.aml.v1.AmlService.EscalateAlert:input_type -> mizan.aml.v1.EscalateAlertRequest
+	20, // 42: mizan.aml.v1.AmlService.DraftStr:input_type -> mizan.aml.v1.DraftStrRequest
+	22, // 43: mizan.aml.v1.AmlService.GetStr:input_type -> mizan.aml.v1.GetStrRequest
+	24, // 44: mizan.aml.v1.AmlService.ListStrs:input_type -> mizan.aml.v1.ListStrsRequest
+	26, // 45: mizan.aml.v1.AmlService.ApproveStr:input_type -> mizan.aml.v1.ApproveStrRequest
+	28, // 46: mizan.aml.v1.AmlService.RejectStr:input_type -> mizan.aml.v1.RejectStrRequest
+	30, // 47: mizan.aml.v1.AmlService.WithdrawStr:input_type -> mizan.aml.v1.WithdrawStrRequest
+	32, // 48: mizan.aml.v1.AmlService.ExportStr:input_type -> mizan.aml.v1.ExportStrRequest
+	9,  // 49: mizan.aml.v1.AmlService.ListAlerts:output_type -> mizan.aml.v1.ListAlertsResponse
+	11, // 50: mizan.aml.v1.AmlService.GetAlert:output_type -> mizan.aml.v1.GetAlertResponse
+	13, // 51: mizan.aml.v1.AmlService.AssignAlert:output_type -> mizan.aml.v1.AssignAlertResponse
+	15, // 52: mizan.aml.v1.AmlService.CloseAlert:output_type -> mizan.aml.v1.CloseAlertResponse
+	17, // 53: mizan.aml.v1.AmlService.EscalateAlert:output_type -> mizan.aml.v1.EscalateAlertResponse
+	21, // 54: mizan.aml.v1.AmlService.DraftStr:output_type -> mizan.aml.v1.DraftStrResponse
+	23, // 55: mizan.aml.v1.AmlService.GetStr:output_type -> mizan.aml.v1.GetStrResponse
+	25, // 56: mizan.aml.v1.AmlService.ListStrs:output_type -> mizan.aml.v1.ListStrsResponse
+	27, // 57: mizan.aml.v1.AmlService.ApproveStr:output_type -> mizan.aml.v1.ApproveStrResponse
+	29, // 58: mizan.aml.v1.AmlService.RejectStr:output_type -> mizan.aml.v1.RejectStrResponse
+	31, // 59: mizan.aml.v1.AmlService.WithdrawStr:output_type -> mizan.aml.v1.WithdrawStrResponse
+	33, // 60: mizan.aml.v1.AmlService.ExportStr:output_type -> mizan.aml.v1.ExportStrResponse
+	49, // [49:61] is the sub-list for method output_type
+	37, // [37:49] is the sub-list for method input_type
+	37, // [37:37] is the sub-list for extension type_name
+	37, // [37:37] is the sub-list for extension extendee
+	0,  // [0:37] is the sub-list for field type_name
 }
 
 func init() { file_mizan_aml_v1_aml_proto_init() }
@@ -1291,8 +2525,8 @@ func file_mizan_aml_v1_aml_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mizan_aml_v1_aml_proto_rawDesc), len(file_mizan_aml_v1_aml_proto_rawDesc)),
-			NumEnums:      4,
-			NumMessages:   12,
+			NumEnums:      6,
+			NumMessages:   28,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

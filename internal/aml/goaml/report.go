@@ -67,9 +67,14 @@ type Account struct {
 	InstitutionName string
 	SWIFT           string // optional BIC
 	IBAN            string // full IBAN, parsed and masked on output
-	CurrencyCode    string
-	AccountName     string // optional
-	ClientNumber    string // optional
+	// Ref is an internal account reference (a ledger account id, or the
+	// opaque reference payments computes for another bank's account), for
+	// a party not resolved to an IBAN yet. Written as the account element,
+	// with no iban element. Exactly one of IBAN and Ref is set.
+	Ref          string
+	CurrencyCode string
+	AccountName  string // optional
+	ClientNumber string // optional
 }
 
 // Person carries only the fields the report needs.
@@ -156,7 +161,7 @@ type xAcct struct {
 	Account     string `xml:"account"`
 	Currency    string `xml:"currency_code"`
 	AccountName string `xml:"account_name,omitempty"`
-	IBAN        string `xml:"iban"`
+	IBAN        string `xml:"iban,omitempty"`
 	ClientNo    string `xml:"client_number,omitempty"`
 }
 
@@ -210,7 +215,10 @@ func partyElem(p Party, dir string) string {
 
 func toX(p Party, dir string) *xParty {
 	xp := &xParty{XMLName: xml.Name{Local: partyElem(p, dir)}, FundsCode: p.FundsCode, Country: p.Country}
-	if a := p.Account; a != nil {
+	if a := p.Account; a != nil && a.IBAN == "" {
+		xp.Account = &xAcct{Institution: a.InstitutionName, SWIFT: a.SWIFT, Account: a.Ref,
+			Currency: a.CurrencyCode, AccountName: a.AccountName, ClientNo: a.ClientNumber}
+	} else if a != nil {
 		ib, _ := iban.Parse(a.IBAN) // validated
 		xp.Account = &xAcct{
 			Institution: a.InstitutionName, SWIFT: a.SWIFT,
@@ -332,8 +340,15 @@ func (q Party) validate(p string) error {
 		if err := text(p+"/account/swift", a.SWIFT, 11, false); err != nil {
 			return err
 		}
-		if _, err := iban.Parse(a.IBAN); err != nil {
-			return fe(p+"/account/iban", "invalid IBAN")
+		switch {
+		case a.IBAN == "" && !validRef(a.Ref):
+			return fe(p+"/account", "an IBAN or a reference of 1-128 of A-Z a-z 0-9 _ . : - is required")
+		case a.IBAN != "" && a.Ref != "":
+			return fe(p+"/account", "an IBAN or a reference, not both")
+		case a.IBAN != "":
+			if _, err := iban.Parse(a.IBAN); err != nil {
+				return fe(p+"/account/iban", "invalid IBAN")
+			}
 		}
 		if a.CurrencyCode != LocalCcy && !alpha3(a.CurrencyCode) {
 			return fe(p+"/account/currency_code", "must be ISO alpha-3")
@@ -360,6 +375,19 @@ func (q Party) validate(p string) error {
 		}
 	}
 	return nil
+}
+
+func validRef(s string) bool {
+	if s == "" || len(s) > 128 {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if (c < 'A' || c > 'Z') && (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '_' && c != '.' && c != ':' && c != '-' {
+			return false
+		}
+	}
+	return true
 }
 
 func alpha2(s string) bool { return upperN(s, 2) }

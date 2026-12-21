@@ -41,6 +41,9 @@ func TestConfigDefaults(t *testing.T) {
 		len(c.Topics) != 1 || c.Topics[0] != "payments.events.v1" || c.Group != "aml.alerts" {
 		t.Errorf("config = %+v", c)
 	}
+	if c.Entity.RentityID != 0 {
+		t.Errorf("no reporting entity by default: %+v", c.Entity)
+	}
 	if c.Batch != 500 || c.Interval != 500*time.Millisecond || c.Slack != 5*time.Second || c.Quiet != 2*time.Second {
 		t.Errorf("config = %+v", c)
 	}
@@ -60,11 +63,12 @@ func TestConfigNeedsTLSAndBrokers(t *testing.T) {
 
 func TestConfigRefuses(t *testing.T) {
 	for name, kv := range map[string]map[string]string{
-		"KAFKA_GROUP":     {"KAFKA_GROUP": "other.alerts"},
-		"ENGINE_BATCH":    {"ENGINE_BATCH": "0"},
-		"ENGINE_QUIET":    {"ENGINE_QUIET": "1ms"},
-		"LOG_LEVEL":       {"LOG_LEVEL": "loud"},
-		"GRPC_REFLECTION": {"GRPC_REFLECTION": "maybe"},
+		"KAFKA_GROUP":      {"KAFKA_GROUP": "other.alerts"},
+		"ENGINE_BATCH":     {"ENGINE_BATCH": "0"},
+		"ENGINE_QUIET":     {"ENGINE_QUIET": "1ms"},
+		"LOG_LEVEL":        {"LOG_LEVEL": "loud"},
+		"GRPC_REFLECTION":  {"GRPC_REFLECTION": "maybe"},
+		"GOAML_RENTITY_ID": {"GOAML_RENTITY_ID": "-1"},
 	} {
 		if _, err := loadAmlConfig(env(with(kv)), noFiles); err == nil || !strings.Contains(err.Error(), name) {
 			t.Errorf("%s: err = %v", name, err)
@@ -79,5 +83,12 @@ func TestInsecureNeedsNoTLS(t *testing.T) {
 	}
 	if _, err := kafkaTransport(c); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestReportingEntity(t *testing.T) {
+	c, err := loadAmlConfig(env(with(map[string]string{"GOAML_RENTITY_ID": "4021", "GOAML_RENTITY_BRANCH": "DXB"})), noFiles)
+	if err != nil || c.Entity.RentityID != 4021 || c.Entity.RentityBranch != "DXB" {
+		t.Fatalf("%+v %v", c.Entity, err)
 	}
 }
