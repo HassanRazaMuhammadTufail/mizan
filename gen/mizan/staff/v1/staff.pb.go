@@ -2050,6 +2050,112 @@ func (x *EscalateAlertResponse) GetAlert() *v13.Alert {
 	return nil
 }
 
+type GetTriageDraftRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	AlertId       string                 `protobuf:"bytes,1,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTriageDraftRequest) Reset() {
+	*x = GetTriageDraftRequest{}
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTriageDraftRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTriageDraftRequest) ProtoMessage() {}
+
+func (x *GetTriageDraftRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTriageDraftRequest.ProtoReflect.Descriptor instead.
+func (*GetTriageDraftRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{38}
+}
+
+func (x *GetTriageDraftRequest) GetAlertId() string {
+	if x != nil {
+		return x.AlertId
+	}
+	return ""
+}
+
+type GetTriageDraftResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Draft *v13.TriageDraft       `protobuf:"bytes,1,opt,name=draft,proto3" json:"draft,omitempty"`
+	// The alert's current version.
+	AlertVersion int32 `protobuf:"varint,2,opt,name=alert_version,json=alertVersion,proto3" json:"alert_version,omitempty"`
+	// The alert has changed since the draft was made.
+	Stale         bool `protobuf:"varint,3,opt,name=stale,proto3" json:"stale,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetTriageDraftResponse) Reset() {
+	*x = GetTriageDraftResponse{}
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetTriageDraftResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetTriageDraftResponse) ProtoMessage() {}
+
+func (x *GetTriageDraftResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetTriageDraftResponse.ProtoReflect.Descriptor instead.
+func (*GetTriageDraftResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *GetTriageDraftResponse) GetDraft() *v13.TriageDraft {
+	if x != nil {
+		return x.Draft
+	}
+	return nil
+}
+
+func (x *GetTriageDraftResponse) GetAlertVersion() int32 {
+	if x != nil {
+		return x.AlertVersion
+	}
+	return 0
+}
+
+func (x *GetTriageDraftResponse) GetStale() bool {
+	if x != nil {
+		return x.Stale
+	}
+	return false
+}
+
 type DraftStrRequest struct {
 	state   protoimpl.MessageState `protogen:"open.v1"`
 	AlertId string                 `protobuf:"bytes,1,opt,name=alert_id,json=alertId,proto3" json:"alert_id,omitempty"`
@@ -2063,7 +2169,7 @@ type DraftStrRequest struct {
 
 func (x *DraftStrRequest) Reset() {
 	*x = DraftStrRequest{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[38]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2075,7 +2181,7 @@ func (x *DraftStrRequest) String() string {
 func (*DraftStrRequest) ProtoMessage() {}
 
 func (x *DraftStrRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[38]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2088,7 +2194,7 @@ func (x *DraftStrRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DraftStrRequest.ProtoReflect.Descriptor instead.
 func (*DraftStrRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{38}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *DraftStrRequest) GetAlertId() string {
@@ -2121,7 +2227,7 @@ type DraftStrResponse struct {
 
 func (x *DraftStrResponse) Reset() {
 	*x = DraftStrResponse{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[39]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2133,7 +2239,7 @@ func (x *DraftStrResponse) String() string {
 func (*DraftStrResponse) ProtoMessage() {}
 
 func (x *DraftStrResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[39]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2146,7 +2252,7 @@ func (x *DraftStrResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DraftStrResponse.ProtoReflect.Descriptor instead.
 func (*DraftStrResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{39}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *DraftStrResponse) GetStr() *v13.StrCase {
@@ -2165,7 +2271,7 @@ type GetStrRequest struct {
 
 func (x *GetStrRequest) Reset() {
 	*x = GetStrRequest{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[40]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2177,7 +2283,7 @@ func (x *GetStrRequest) String() string {
 func (*GetStrRequest) ProtoMessage() {}
 
 func (x *GetStrRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[40]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2190,7 +2296,7 @@ func (x *GetStrRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStrRequest.ProtoReflect.Descriptor instead.
 func (*GetStrRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{40}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *GetStrRequest) GetStrId() string {
@@ -2210,7 +2316,7 @@ type GetStrResponse struct {
 
 func (x *GetStrResponse) Reset() {
 	*x = GetStrResponse{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[41]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2222,7 +2328,7 @@ func (x *GetStrResponse) String() string {
 func (*GetStrResponse) ProtoMessage() {}
 
 func (x *GetStrResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[41]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2235,7 +2341,7 @@ func (x *GetStrResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetStrResponse.ProtoReflect.Descriptor instead.
 func (*GetStrResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{41}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{43}
 }
 
 func (x *GetStrResponse) GetStr() *v13.StrCase {
@@ -2262,7 +2368,7 @@ type ListStrsRequest struct {
 
 func (x *ListStrsRequest) Reset() {
 	*x = ListStrsRequest{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[42]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2274,7 +2380,7 @@ func (x *ListStrsRequest) String() string {
 func (*ListStrsRequest) ProtoMessage() {}
 
 func (x *ListStrsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[42]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2287,7 +2393,7 @@ func (x *ListStrsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListStrsRequest.ProtoReflect.Descriptor instead.
 func (*ListStrsRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{42}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *ListStrsRequest) GetAlertId() string {
@@ -2313,7 +2419,7 @@ type ListStrsResponse struct {
 
 func (x *ListStrsResponse) Reset() {
 	*x = ListStrsResponse{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[43]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2325,7 +2431,7 @@ func (x *ListStrsResponse) String() string {
 func (*ListStrsResponse) ProtoMessage() {}
 
 func (x *ListStrsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[43]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2338,7 +2444,7 @@ func (x *ListStrsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListStrsResponse.ProtoReflect.Descriptor instead.
 func (*ListStrsResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{43}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{45}
 }
 
 func (x *ListStrsResponse) GetStrs() []*v13.StrCase {
@@ -2357,7 +2463,7 @@ type ApproveStrRequest struct {
 
 func (x *ApproveStrRequest) Reset() {
 	*x = ApproveStrRequest{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[44]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2369,7 +2475,7 @@ func (x *ApproveStrRequest) String() string {
 func (*ApproveStrRequest) ProtoMessage() {}
 
 func (x *ApproveStrRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[44]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2382,7 +2488,7 @@ func (x *ApproveStrRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveStrRequest.ProtoReflect.Descriptor instead.
 func (*ApproveStrRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{44}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *ApproveStrRequest) GetStrId() string {
@@ -2401,7 +2507,7 @@ type ApproveStrResponse struct {
 
 func (x *ApproveStrResponse) Reset() {
 	*x = ApproveStrResponse{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[45]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2413,7 +2519,7 @@ func (x *ApproveStrResponse) String() string {
 func (*ApproveStrResponse) ProtoMessage() {}
 
 func (x *ApproveStrResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[45]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2426,7 +2532,7 @@ func (x *ApproveStrResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ApproveStrResponse.ProtoReflect.Descriptor instead.
 func (*ApproveStrResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{45}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{47}
 }
 
 func (x *ApproveStrResponse) GetStr() *v13.StrCase {
@@ -2446,7 +2552,7 @@ type RejectStrRequest struct {
 
 func (x *RejectStrRequest) Reset() {
 	*x = RejectStrRequest{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[46]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2458,7 +2564,7 @@ func (x *RejectStrRequest) String() string {
 func (*RejectStrRequest) ProtoMessage() {}
 
 func (x *RejectStrRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[46]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2471,7 +2577,7 @@ func (x *RejectStrRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RejectStrRequest.ProtoReflect.Descriptor instead.
 func (*RejectStrRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{46}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{48}
 }
 
 func (x *RejectStrRequest) GetStrId() string {
@@ -2497,7 +2603,7 @@ type RejectStrResponse struct {
 
 func (x *RejectStrResponse) Reset() {
 	*x = RejectStrResponse{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[47]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2509,7 +2615,7 @@ func (x *RejectStrResponse) String() string {
 func (*RejectStrResponse) ProtoMessage() {}
 
 func (x *RejectStrResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[47]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2522,7 +2628,7 @@ func (x *RejectStrResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RejectStrResponse.ProtoReflect.Descriptor instead.
 func (*RejectStrResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{47}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *RejectStrResponse) GetStr() *v13.StrCase {
@@ -2542,7 +2648,7 @@ type WithdrawStrRequest struct {
 
 func (x *WithdrawStrRequest) Reset() {
 	*x = WithdrawStrRequest{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[48]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2554,7 +2660,7 @@ func (x *WithdrawStrRequest) String() string {
 func (*WithdrawStrRequest) ProtoMessage() {}
 
 func (x *WithdrawStrRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[48]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2567,7 +2673,7 @@ func (x *WithdrawStrRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawStrRequest.ProtoReflect.Descriptor instead.
 func (*WithdrawStrRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{48}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *WithdrawStrRequest) GetStrId() string {
@@ -2593,7 +2699,7 @@ type WithdrawStrResponse struct {
 
 func (x *WithdrawStrResponse) Reset() {
 	*x = WithdrawStrResponse{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[49]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2605,7 +2711,7 @@ func (x *WithdrawStrResponse) String() string {
 func (*WithdrawStrResponse) ProtoMessage() {}
 
 func (x *WithdrawStrResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[49]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2618,7 +2724,7 @@ func (x *WithdrawStrResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WithdrawStrResponse.ProtoReflect.Descriptor instead.
 func (*WithdrawStrResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{49}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *WithdrawStrResponse) GetStr() *v13.StrCase {
@@ -2637,7 +2743,7 @@ type ExportStrRequest struct {
 
 func (x *ExportStrRequest) Reset() {
 	*x = ExportStrRequest{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[50]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2649,7 +2755,7 @@ func (x *ExportStrRequest) String() string {
 func (*ExportStrRequest) ProtoMessage() {}
 
 func (x *ExportStrRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[50]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2662,7 +2768,7 @@ func (x *ExportStrRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportStrRequest.ProtoReflect.Descriptor instead.
 func (*ExportStrRequest) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{50}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *ExportStrRequest) GetStrId() string {
@@ -2685,7 +2791,7 @@ type ExportStrResponse struct {
 
 func (x *ExportStrResponse) Reset() {
 	*x = ExportStrResponse{}
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[51]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2697,7 +2803,7 @@ func (x *ExportStrResponse) String() string {
 func (*ExportStrResponse) ProtoMessage() {}
 
 func (x *ExportStrResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_mizan_staff_v1_staff_proto_msgTypes[51]
+	mi := &file_mizan_staff_v1_staff_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2710,7 +2816,7 @@ func (x *ExportStrResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportStrResponse.ProtoReflect.Descriptor instead.
 func (*ExportStrResponse) Descriptor() ([]byte, []int) {
-	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{51}
+	return file_mizan_staff_v1_staff_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ExportStrResponse) GetStr() *v13.StrCase {
@@ -2867,7 +2973,13 @@ const file_mizan_staff_v1_staff_proto_rawDesc = "" +
 	"\x14EscalateAlertRequest\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\"B\n" +
 	"\x15EscalateAlertResponse\x12)\n" +
-	"\x05alert\x18\x01 \x01(\v2\x13.mizan.aml.v1.AlertR\x05alert\"f\n" +
+	"\x05alert\x18\x01 \x01(\v2\x13.mizan.aml.v1.AlertR\x05alert\"2\n" +
+	"\x15GetTriageDraftRequest\x12\x19\n" +
+	"\balert_id\x18\x01 \x01(\tR\aalertId\"\x84\x01\n" +
+	"\x16GetTriageDraftResponse\x12/\n" +
+	"\x05draft\x18\x01 \x01(\v2\x19.mizan.aml.v1.TriageDraftR\x05draft\x12#\n" +
+	"\ralert_version\x18\x02 \x01(\x05R\falertVersion\x12\x14\n" +
+	"\x05stale\x18\x03 \x01(\bR\x05stale\"f\n" +
 	"\x0fDraftStrRequest\x12\x19\n" +
 	"\balert_id\x18\x01 \x01(\tR\aalertId\x12\x1a\n" +
 	"\btypology\x18\x02 \x01(\tR\btypology\x12\x1c\n" +
@@ -2904,7 +3016,7 @@ const file_mizan_staff_v1_staff_proto_rawDesc = "" +
 	"\x03str\x18\x01 \x01(\v2\x15.mizan.aml.v1.StrCaseR\x03str\x12\x10\n" +
 	"\x03xml\x18\x02 \x01(\fR\x03xml\x12\x1d\n" +
 	"\n" +
-	"xml_sha256\x18\x03 \x01(\tR\txmlSha2562\xa4\x13\n" +
+	"xml_sha256\x18\x03 \x01(\tR\txmlSha2562\x85\x14\n" +
 	"\fStaffService\x12V\n" +
 	"\vGetCustomer\x12\".mizan.staff.v1.GetCustomerRequest\x1a#.mizan.staff.v1.GetCustomerResponse\x12Y\n" +
 	"\fGetKycStatus\x12#.mizan.staff.v1.GetKycStatusRequest\x1a$.mizan.staff.v1.GetKycStatusResponse\x12h\n" +
@@ -2928,7 +3040,8 @@ const file_mizan_staff_v1_staff_proto_rawDesc = "" +
 	"\vAssignAlert\x12\".mizan.staff.v1.AssignAlertRequest\x1a#.mizan.staff.v1.AssignAlertResponse\x12S\n" +
 	"\n" +
 	"CloseAlert\x12!.mizan.staff.v1.CloseAlertRequest\x1a\".mizan.staff.v1.CloseAlertResponse\x12\\\n" +
-	"\rEscalateAlert\x12$.mizan.staff.v1.EscalateAlertRequest\x1a%.mizan.staff.v1.EscalateAlertResponse\x12M\n" +
+	"\rEscalateAlert\x12$.mizan.staff.v1.EscalateAlertRequest\x1a%.mizan.staff.v1.EscalateAlertResponse\x12_\n" +
+	"\x0eGetTriageDraft\x12%.mizan.staff.v1.GetTriageDraftRequest\x1a&.mizan.staff.v1.GetTriageDraftResponse\x12M\n" +
 	"\bDraftStr\x12\x1f.mizan.staff.v1.DraftStrRequest\x1a .mizan.staff.v1.DraftStrResponse\x12G\n" +
 	"\x06GetStr\x12\x1d.mizan.staff.v1.GetStrRequest\x1a\x1e.mizan.staff.v1.GetStrResponse\x12M\n" +
 	"\bListStrs\x12\x1f.mizan.staff.v1.ListStrsRequest\x1a .mizan.staff.v1.ListStrsResponse\x12S\n" +
@@ -2950,7 +3063,7 @@ func file_mizan_staff_v1_staff_proto_rawDescGZIP() []byte {
 	return file_mizan_staff_v1_staff_proto_rawDescData
 }
 
-var file_mizan_staff_v1_staff_proto_msgTypes = make([]protoimpl.MessageInfo, 52)
+var file_mizan_staff_v1_staff_proto_msgTypes = make([]protoimpl.MessageInfo, 54)
 var file_mizan_staff_v1_staff_proto_goTypes = []any{
 	(*GetCustomerRequest)(nil),                // 0: mizan.staff.v1.GetCustomerRequest
 	(*GetCustomerResponse)(nil),               // 1: mizan.staff.v1.GetCustomerResponse
@@ -2990,150 +3103,156 @@ var file_mizan_staff_v1_staff_proto_goTypes = []any{
 	(*CloseAlertResponse)(nil),                // 35: mizan.staff.v1.CloseAlertResponse
 	(*EscalateAlertRequest)(nil),              // 36: mizan.staff.v1.EscalateAlertRequest
 	(*EscalateAlertResponse)(nil),             // 37: mizan.staff.v1.EscalateAlertResponse
-	(*DraftStrRequest)(nil),                   // 38: mizan.staff.v1.DraftStrRequest
-	(*DraftStrResponse)(nil),                  // 39: mizan.staff.v1.DraftStrResponse
-	(*GetStrRequest)(nil),                     // 40: mizan.staff.v1.GetStrRequest
-	(*GetStrResponse)(nil),                    // 41: mizan.staff.v1.GetStrResponse
-	(*ListStrsRequest)(nil),                   // 42: mizan.staff.v1.ListStrsRequest
-	(*ListStrsResponse)(nil),                  // 43: mizan.staff.v1.ListStrsResponse
-	(*ApproveStrRequest)(nil),                 // 44: mizan.staff.v1.ApproveStrRequest
-	(*ApproveStrResponse)(nil),                // 45: mizan.staff.v1.ApproveStrResponse
-	(*RejectStrRequest)(nil),                  // 46: mizan.staff.v1.RejectStrRequest
-	(*RejectStrResponse)(nil),                 // 47: mizan.staff.v1.RejectStrResponse
-	(*WithdrawStrRequest)(nil),                // 48: mizan.staff.v1.WithdrawStrRequest
-	(*WithdrawStrResponse)(nil),               // 49: mizan.staff.v1.WithdrawStrResponse
-	(*ExportStrRequest)(nil),                  // 50: mizan.staff.v1.ExportStrRequest
-	(*ExportStrResponse)(nil),                 // 51: mizan.staff.v1.ExportStrResponse
-	(*v1.Customer)(nil),                       // 52: mizan.customers.v1.Customer
-	(v1.KycState)(0),                          // 53: mizan.customers.v1.KycState
-	(*v1.KycRecord)(nil),                      // 54: mizan.customers.v1.KycRecord
-	(v1.CustomerStatus)(0),                    // 55: mizan.customers.v1.CustomerStatus
-	(*v1.CustomerAccount)(nil),                // 56: mizan.customers.v1.CustomerAccount
-	(*v1.Limit)(nil),                          // 57: mizan.customers.v1.Limit
-	(v1.ScreeningCaseState)(0),                // 58: mizan.customers.v1.ScreeningCaseState
-	(*v1.ScreeningCase)(nil),                  // 59: mizan.customers.v1.ScreeningCase
-	(v1.ScreeningDecision)(0),                 // 60: mizan.customers.v1.ScreeningDecision
-	(*v1.LimitOverride)(nil),                  // 61: mizan.customers.v1.LimitOverride
-	(*v1.TierChange)(nil),                     // 62: mizan.customers.v1.TierChange
-	(*v1.FreezeLift)(nil),                     // 63: mizan.customers.v1.FreezeLift
-	(*v1.EddClear)(nil),                       // 64: mizan.customers.v1.EddClear
-	(*v1.ContactChange)(nil),                  // 65: mizan.customers.v1.ContactChange
-	(*v1.CustomerChange)(nil),                 // 66: mizan.customers.v1.CustomerChange
-	(v1.ChangeState)(0),                       // 67: mizan.customers.v1.ChangeState
-	(*v11.Payment)(nil),                       // 68: mizan.payments.v1.Payment
-	(*v12.Account)(nil),                       // 69: mizan.ledger.v1.Account
-	(*v12.ListEntriesResponse_Item)(nil),      // 70: mizan.ledger.v1.ListEntriesResponse.Item
-	(v13.AlertStatus)(0),                      // 71: mizan.aml.v1.AlertStatus
-	(*v13.Alert)(nil),                         // 72: mizan.aml.v1.Alert
-	(*v13.AlertEvent)(nil),                    // 73: mizan.aml.v1.AlertEvent
-	(v13.CloseReason)(0),                      // 74: mizan.aml.v1.CloseReason
-	(*v13.StrCase)(nil),                       // 75: mizan.aml.v1.StrCase
-	(*v13.StrExport)(nil),                     // 76: mizan.aml.v1.StrExport
-	(v13.StrState)(0),                         // 77: mizan.aml.v1.StrState
-	(v13.StrEndReason)(0),                     // 78: mizan.aml.v1.StrEndReason
+	(*GetTriageDraftRequest)(nil),             // 38: mizan.staff.v1.GetTriageDraftRequest
+	(*GetTriageDraftResponse)(nil),            // 39: mizan.staff.v1.GetTriageDraftResponse
+	(*DraftStrRequest)(nil),                   // 40: mizan.staff.v1.DraftStrRequest
+	(*DraftStrResponse)(nil),                  // 41: mizan.staff.v1.DraftStrResponse
+	(*GetStrRequest)(nil),                     // 42: mizan.staff.v1.GetStrRequest
+	(*GetStrResponse)(nil),                    // 43: mizan.staff.v1.GetStrResponse
+	(*ListStrsRequest)(nil),                   // 44: mizan.staff.v1.ListStrsRequest
+	(*ListStrsResponse)(nil),                  // 45: mizan.staff.v1.ListStrsResponse
+	(*ApproveStrRequest)(nil),                 // 46: mizan.staff.v1.ApproveStrRequest
+	(*ApproveStrResponse)(nil),                // 47: mizan.staff.v1.ApproveStrResponse
+	(*RejectStrRequest)(nil),                  // 48: mizan.staff.v1.RejectStrRequest
+	(*RejectStrResponse)(nil),                 // 49: mizan.staff.v1.RejectStrResponse
+	(*WithdrawStrRequest)(nil),                // 50: mizan.staff.v1.WithdrawStrRequest
+	(*WithdrawStrResponse)(nil),               // 51: mizan.staff.v1.WithdrawStrResponse
+	(*ExportStrRequest)(nil),                  // 52: mizan.staff.v1.ExportStrRequest
+	(*ExportStrResponse)(nil),                 // 53: mizan.staff.v1.ExportStrResponse
+	(*v1.Customer)(nil),                       // 54: mizan.customers.v1.Customer
+	(v1.KycState)(0),                          // 55: mizan.customers.v1.KycState
+	(*v1.KycRecord)(nil),                      // 56: mizan.customers.v1.KycRecord
+	(v1.CustomerStatus)(0),                    // 57: mizan.customers.v1.CustomerStatus
+	(*v1.CustomerAccount)(nil),                // 58: mizan.customers.v1.CustomerAccount
+	(*v1.Limit)(nil),                          // 59: mizan.customers.v1.Limit
+	(v1.ScreeningCaseState)(0),                // 60: mizan.customers.v1.ScreeningCaseState
+	(*v1.ScreeningCase)(nil),                  // 61: mizan.customers.v1.ScreeningCase
+	(v1.ScreeningDecision)(0),                 // 62: mizan.customers.v1.ScreeningDecision
+	(*v1.LimitOverride)(nil),                  // 63: mizan.customers.v1.LimitOverride
+	(*v1.TierChange)(nil),                     // 64: mizan.customers.v1.TierChange
+	(*v1.FreezeLift)(nil),                     // 65: mizan.customers.v1.FreezeLift
+	(*v1.EddClear)(nil),                       // 66: mizan.customers.v1.EddClear
+	(*v1.ContactChange)(nil),                  // 67: mizan.customers.v1.ContactChange
+	(*v1.CustomerChange)(nil),                 // 68: mizan.customers.v1.CustomerChange
+	(v1.ChangeState)(0),                       // 69: mizan.customers.v1.ChangeState
+	(*v11.Payment)(nil),                       // 70: mizan.payments.v1.Payment
+	(*v12.Account)(nil),                       // 71: mizan.ledger.v1.Account
+	(*v12.ListEntriesResponse_Item)(nil),      // 72: mizan.ledger.v1.ListEntriesResponse.Item
+	(v13.AlertStatus)(0),                      // 73: mizan.aml.v1.AlertStatus
+	(*v13.Alert)(nil),                         // 74: mizan.aml.v1.Alert
+	(*v13.AlertEvent)(nil),                    // 75: mizan.aml.v1.AlertEvent
+	(v13.CloseReason)(0),                      // 76: mizan.aml.v1.CloseReason
+	(*v13.TriageDraft)(nil),                   // 77: mizan.aml.v1.TriageDraft
+	(*v13.StrCase)(nil),                       // 78: mizan.aml.v1.StrCase
+	(*v13.StrExport)(nil),                     // 79: mizan.aml.v1.StrExport
+	(v13.StrState)(0),                         // 80: mizan.aml.v1.StrState
+	(v13.StrEndReason)(0),                     // 81: mizan.aml.v1.StrEndReason
 }
 var file_mizan_staff_v1_staff_proto_depIdxs = []int32{
-	52, // 0: mizan.staff.v1.GetCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
-	53, // 1: mizan.staff.v1.GetKycStatusResponse.state:type_name -> mizan.customers.v1.KycState
-	54, // 2: mizan.staff.v1.GetKycStatusResponse.latest:type_name -> mizan.customers.v1.KycRecord
-	55, // 3: mizan.staff.v1.GetKycStatusResponse.customer_status:type_name -> mizan.customers.v1.CustomerStatus
-	56, // 4: mizan.staff.v1.GetKycStatusResponse.accounts:type_name -> mizan.customers.v1.CustomerAccount
-	57, // 5: mizan.staff.v1.GetCustomerLimitsResponse.limits:type_name -> mizan.customers.v1.Limit
-	58, // 6: mizan.staff.v1.ListScreeningCasesRequest.state:type_name -> mizan.customers.v1.ScreeningCaseState
-	59, // 7: mizan.staff.v1.ListScreeningCasesResponse.cases:type_name -> mizan.customers.v1.ScreeningCase
-	60, // 8: mizan.staff.v1.ResolveScreeningMatchRequest.decision:type_name -> mizan.customers.v1.ScreeningDecision
-	59, // 9: mizan.staff.v1.ResolveScreeningMatchResponse.screening_case:type_name -> mizan.customers.v1.ScreeningCase
-	59, // 10: mizan.staff.v1.ApproveScreeningDismissalResponse.screening_case:type_name -> mizan.customers.v1.ScreeningCase
-	61, // 11: mizan.staff.v1.RequestCustomerChangeRequest.limit_override:type_name -> mizan.customers.v1.LimitOverride
-	62, // 12: mizan.staff.v1.RequestCustomerChangeRequest.tier_change:type_name -> mizan.customers.v1.TierChange
-	63, // 13: mizan.staff.v1.RequestCustomerChangeRequest.freeze_lift:type_name -> mizan.customers.v1.FreezeLift
-	64, // 14: mizan.staff.v1.RequestCustomerChangeRequest.edd_clear:type_name -> mizan.customers.v1.EddClear
-	65, // 15: mizan.staff.v1.RequestCustomerChangeRequest.contact_change:type_name -> mizan.customers.v1.ContactChange
-	66, // 16: mizan.staff.v1.RequestCustomerChangeResponse.change:type_name -> mizan.customers.v1.CustomerChange
-	66, // 17: mizan.staff.v1.ApproveCustomerChangeResponse.change:type_name -> mizan.customers.v1.CustomerChange
-	66, // 18: mizan.staff.v1.RejectCustomerChangeResponse.change:type_name -> mizan.customers.v1.CustomerChange
-	67, // 19: mizan.staff.v1.ListCustomerChangesRequest.state:type_name -> mizan.customers.v1.ChangeState
-	66, // 20: mizan.staff.v1.ListCustomerChangesResponse.changes:type_name -> mizan.customers.v1.CustomerChange
-	68, // 21: mizan.staff.v1.GetPaymentResponse.payment:type_name -> mizan.payments.v1.Payment
-	68, // 22: mizan.staff.v1.ListPaymentsResponse.payments:type_name -> mizan.payments.v1.Payment
-	69, // 23: mizan.staff.v1.GetAccountResponse.account:type_name -> mizan.ledger.v1.Account
-	70, // 24: mizan.staff.v1.ListEntriesResponse.items:type_name -> mizan.ledger.v1.ListEntriesResponse.Item
-	71, // 25: mizan.staff.v1.ListAlertsRequest.statuses:type_name -> mizan.aml.v1.AlertStatus
-	72, // 26: mizan.staff.v1.ListAlertsResponse.alerts:type_name -> mizan.aml.v1.Alert
-	72, // 27: mizan.staff.v1.GetAlertResponse.alert:type_name -> mizan.aml.v1.Alert
-	73, // 28: mizan.staff.v1.GetAlertResponse.history:type_name -> mizan.aml.v1.AlertEvent
-	72, // 29: mizan.staff.v1.AssignAlertResponse.alert:type_name -> mizan.aml.v1.Alert
-	74, // 30: mizan.staff.v1.CloseAlertRequest.reason:type_name -> mizan.aml.v1.CloseReason
-	72, // 31: mizan.staff.v1.CloseAlertResponse.alert:type_name -> mizan.aml.v1.Alert
-	72, // 32: mizan.staff.v1.EscalateAlertResponse.alert:type_name -> mizan.aml.v1.Alert
-	75, // 33: mizan.staff.v1.DraftStrResponse.str:type_name -> mizan.aml.v1.StrCase
-	75, // 34: mizan.staff.v1.GetStrResponse.str:type_name -> mizan.aml.v1.StrCase
-	76, // 35: mizan.staff.v1.GetStrResponse.exports:type_name -> mizan.aml.v1.StrExport
-	77, // 36: mizan.staff.v1.ListStrsRequest.states:type_name -> mizan.aml.v1.StrState
-	75, // 37: mizan.staff.v1.ListStrsResponse.strs:type_name -> mizan.aml.v1.StrCase
-	75, // 38: mizan.staff.v1.ApproveStrResponse.str:type_name -> mizan.aml.v1.StrCase
-	78, // 39: mizan.staff.v1.RejectStrRequest.reason:type_name -> mizan.aml.v1.StrEndReason
-	75, // 40: mizan.staff.v1.RejectStrResponse.str:type_name -> mizan.aml.v1.StrCase
-	78, // 41: mizan.staff.v1.WithdrawStrRequest.reason:type_name -> mizan.aml.v1.StrEndReason
-	75, // 42: mizan.staff.v1.WithdrawStrResponse.str:type_name -> mizan.aml.v1.StrCase
-	75, // 43: mizan.staff.v1.ExportStrResponse.str:type_name -> mizan.aml.v1.StrCase
-	0,  // 44: mizan.staff.v1.StaffService.GetCustomer:input_type -> mizan.staff.v1.GetCustomerRequest
-	2,  // 45: mizan.staff.v1.StaffService.GetKycStatus:input_type -> mizan.staff.v1.GetKycStatusRequest
-	4,  // 46: mizan.staff.v1.StaffService.GetCustomerLimits:input_type -> mizan.staff.v1.GetCustomerLimitsRequest
-	6,  // 47: mizan.staff.v1.StaffService.ListScreeningCases:input_type -> mizan.staff.v1.ListScreeningCasesRequest
-	8,  // 48: mizan.staff.v1.StaffService.ResolveScreeningMatch:input_type -> mizan.staff.v1.ResolveScreeningMatchRequest
-	10, // 49: mizan.staff.v1.StaffService.ApproveScreeningDismissal:input_type -> mizan.staff.v1.ApproveScreeningDismissalRequest
-	12, // 50: mizan.staff.v1.StaffService.RequestCustomerChange:input_type -> mizan.staff.v1.RequestCustomerChangeRequest
-	14, // 51: mizan.staff.v1.StaffService.ApproveCustomerChange:input_type -> mizan.staff.v1.ApproveCustomerChangeRequest
-	16, // 52: mizan.staff.v1.StaffService.RejectCustomerChange:input_type -> mizan.staff.v1.RejectCustomerChangeRequest
-	18, // 53: mizan.staff.v1.StaffService.ListCustomerChanges:input_type -> mizan.staff.v1.ListCustomerChangesRequest
-	20, // 54: mizan.staff.v1.StaffService.GetPayment:input_type -> mizan.staff.v1.GetPaymentRequest
-	22, // 55: mizan.staff.v1.StaffService.ListPayments:input_type -> mizan.staff.v1.ListPaymentsRequest
-	24, // 56: mizan.staff.v1.StaffService.GetAccount:input_type -> mizan.staff.v1.GetAccountRequest
-	26, // 57: mizan.staff.v1.StaffService.ListEntries:input_type -> mizan.staff.v1.ListEntriesRequest
-	28, // 58: mizan.staff.v1.StaffService.ListAlerts:input_type -> mizan.staff.v1.ListAlertsRequest
-	30, // 59: mizan.staff.v1.StaffService.GetAlert:input_type -> mizan.staff.v1.GetAlertRequest
-	32, // 60: mizan.staff.v1.StaffService.AssignAlert:input_type -> mizan.staff.v1.AssignAlertRequest
-	34, // 61: mizan.staff.v1.StaffService.CloseAlert:input_type -> mizan.staff.v1.CloseAlertRequest
-	36, // 62: mizan.staff.v1.StaffService.EscalateAlert:input_type -> mizan.staff.v1.EscalateAlertRequest
-	38, // 63: mizan.staff.v1.StaffService.DraftStr:input_type -> mizan.staff.v1.DraftStrRequest
-	40, // 64: mizan.staff.v1.StaffService.GetStr:input_type -> mizan.staff.v1.GetStrRequest
-	42, // 65: mizan.staff.v1.StaffService.ListStrs:input_type -> mizan.staff.v1.ListStrsRequest
-	44, // 66: mizan.staff.v1.StaffService.ApproveStr:input_type -> mizan.staff.v1.ApproveStrRequest
-	46, // 67: mizan.staff.v1.StaffService.RejectStr:input_type -> mizan.staff.v1.RejectStrRequest
-	48, // 68: mizan.staff.v1.StaffService.WithdrawStr:input_type -> mizan.staff.v1.WithdrawStrRequest
-	50, // 69: mizan.staff.v1.StaffService.ExportStr:input_type -> mizan.staff.v1.ExportStrRequest
-	1,  // 70: mizan.staff.v1.StaffService.GetCustomer:output_type -> mizan.staff.v1.GetCustomerResponse
-	3,  // 71: mizan.staff.v1.StaffService.GetKycStatus:output_type -> mizan.staff.v1.GetKycStatusResponse
-	5,  // 72: mizan.staff.v1.StaffService.GetCustomerLimits:output_type -> mizan.staff.v1.GetCustomerLimitsResponse
-	7,  // 73: mizan.staff.v1.StaffService.ListScreeningCases:output_type -> mizan.staff.v1.ListScreeningCasesResponse
-	9,  // 74: mizan.staff.v1.StaffService.ResolveScreeningMatch:output_type -> mizan.staff.v1.ResolveScreeningMatchResponse
-	11, // 75: mizan.staff.v1.StaffService.ApproveScreeningDismissal:output_type -> mizan.staff.v1.ApproveScreeningDismissalResponse
-	13, // 76: mizan.staff.v1.StaffService.RequestCustomerChange:output_type -> mizan.staff.v1.RequestCustomerChangeResponse
-	15, // 77: mizan.staff.v1.StaffService.ApproveCustomerChange:output_type -> mizan.staff.v1.ApproveCustomerChangeResponse
-	17, // 78: mizan.staff.v1.StaffService.RejectCustomerChange:output_type -> mizan.staff.v1.RejectCustomerChangeResponse
-	19, // 79: mizan.staff.v1.StaffService.ListCustomerChanges:output_type -> mizan.staff.v1.ListCustomerChangesResponse
-	21, // 80: mizan.staff.v1.StaffService.GetPayment:output_type -> mizan.staff.v1.GetPaymentResponse
-	23, // 81: mizan.staff.v1.StaffService.ListPayments:output_type -> mizan.staff.v1.ListPaymentsResponse
-	25, // 82: mizan.staff.v1.StaffService.GetAccount:output_type -> mizan.staff.v1.GetAccountResponse
-	27, // 83: mizan.staff.v1.StaffService.ListEntries:output_type -> mizan.staff.v1.ListEntriesResponse
-	29, // 84: mizan.staff.v1.StaffService.ListAlerts:output_type -> mizan.staff.v1.ListAlertsResponse
-	31, // 85: mizan.staff.v1.StaffService.GetAlert:output_type -> mizan.staff.v1.GetAlertResponse
-	33, // 86: mizan.staff.v1.StaffService.AssignAlert:output_type -> mizan.staff.v1.AssignAlertResponse
-	35, // 87: mizan.staff.v1.StaffService.CloseAlert:output_type -> mizan.staff.v1.CloseAlertResponse
-	37, // 88: mizan.staff.v1.StaffService.EscalateAlert:output_type -> mizan.staff.v1.EscalateAlertResponse
-	39, // 89: mizan.staff.v1.StaffService.DraftStr:output_type -> mizan.staff.v1.DraftStrResponse
-	41, // 90: mizan.staff.v1.StaffService.GetStr:output_type -> mizan.staff.v1.GetStrResponse
-	43, // 91: mizan.staff.v1.StaffService.ListStrs:output_type -> mizan.staff.v1.ListStrsResponse
-	45, // 92: mizan.staff.v1.StaffService.ApproveStr:output_type -> mizan.staff.v1.ApproveStrResponse
-	47, // 93: mizan.staff.v1.StaffService.RejectStr:output_type -> mizan.staff.v1.RejectStrResponse
-	49, // 94: mizan.staff.v1.StaffService.WithdrawStr:output_type -> mizan.staff.v1.WithdrawStrResponse
-	51, // 95: mizan.staff.v1.StaffService.ExportStr:output_type -> mizan.staff.v1.ExportStrResponse
-	70, // [70:96] is the sub-list for method output_type
-	44, // [44:70] is the sub-list for method input_type
-	44, // [44:44] is the sub-list for extension type_name
-	44, // [44:44] is the sub-list for extension extendee
-	0,  // [0:44] is the sub-list for field type_name
+	54, // 0: mizan.staff.v1.GetCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
+	55, // 1: mizan.staff.v1.GetKycStatusResponse.state:type_name -> mizan.customers.v1.KycState
+	56, // 2: mizan.staff.v1.GetKycStatusResponse.latest:type_name -> mizan.customers.v1.KycRecord
+	57, // 3: mizan.staff.v1.GetKycStatusResponse.customer_status:type_name -> mizan.customers.v1.CustomerStatus
+	58, // 4: mizan.staff.v1.GetKycStatusResponse.accounts:type_name -> mizan.customers.v1.CustomerAccount
+	59, // 5: mizan.staff.v1.GetCustomerLimitsResponse.limits:type_name -> mizan.customers.v1.Limit
+	60, // 6: mizan.staff.v1.ListScreeningCasesRequest.state:type_name -> mizan.customers.v1.ScreeningCaseState
+	61, // 7: mizan.staff.v1.ListScreeningCasesResponse.cases:type_name -> mizan.customers.v1.ScreeningCase
+	62, // 8: mizan.staff.v1.ResolveScreeningMatchRequest.decision:type_name -> mizan.customers.v1.ScreeningDecision
+	61, // 9: mizan.staff.v1.ResolveScreeningMatchResponse.screening_case:type_name -> mizan.customers.v1.ScreeningCase
+	61, // 10: mizan.staff.v1.ApproveScreeningDismissalResponse.screening_case:type_name -> mizan.customers.v1.ScreeningCase
+	63, // 11: mizan.staff.v1.RequestCustomerChangeRequest.limit_override:type_name -> mizan.customers.v1.LimitOverride
+	64, // 12: mizan.staff.v1.RequestCustomerChangeRequest.tier_change:type_name -> mizan.customers.v1.TierChange
+	65, // 13: mizan.staff.v1.RequestCustomerChangeRequest.freeze_lift:type_name -> mizan.customers.v1.FreezeLift
+	66, // 14: mizan.staff.v1.RequestCustomerChangeRequest.edd_clear:type_name -> mizan.customers.v1.EddClear
+	67, // 15: mizan.staff.v1.RequestCustomerChangeRequest.contact_change:type_name -> mizan.customers.v1.ContactChange
+	68, // 16: mizan.staff.v1.RequestCustomerChangeResponse.change:type_name -> mizan.customers.v1.CustomerChange
+	68, // 17: mizan.staff.v1.ApproveCustomerChangeResponse.change:type_name -> mizan.customers.v1.CustomerChange
+	68, // 18: mizan.staff.v1.RejectCustomerChangeResponse.change:type_name -> mizan.customers.v1.CustomerChange
+	69, // 19: mizan.staff.v1.ListCustomerChangesRequest.state:type_name -> mizan.customers.v1.ChangeState
+	68, // 20: mizan.staff.v1.ListCustomerChangesResponse.changes:type_name -> mizan.customers.v1.CustomerChange
+	70, // 21: mizan.staff.v1.GetPaymentResponse.payment:type_name -> mizan.payments.v1.Payment
+	70, // 22: mizan.staff.v1.ListPaymentsResponse.payments:type_name -> mizan.payments.v1.Payment
+	71, // 23: mizan.staff.v1.GetAccountResponse.account:type_name -> mizan.ledger.v1.Account
+	72, // 24: mizan.staff.v1.ListEntriesResponse.items:type_name -> mizan.ledger.v1.ListEntriesResponse.Item
+	73, // 25: mizan.staff.v1.ListAlertsRequest.statuses:type_name -> mizan.aml.v1.AlertStatus
+	74, // 26: mizan.staff.v1.ListAlertsResponse.alerts:type_name -> mizan.aml.v1.Alert
+	74, // 27: mizan.staff.v1.GetAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	75, // 28: mizan.staff.v1.GetAlertResponse.history:type_name -> mizan.aml.v1.AlertEvent
+	74, // 29: mizan.staff.v1.AssignAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	76, // 30: mizan.staff.v1.CloseAlertRequest.reason:type_name -> mizan.aml.v1.CloseReason
+	74, // 31: mizan.staff.v1.CloseAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	74, // 32: mizan.staff.v1.EscalateAlertResponse.alert:type_name -> mizan.aml.v1.Alert
+	77, // 33: mizan.staff.v1.GetTriageDraftResponse.draft:type_name -> mizan.aml.v1.TriageDraft
+	78, // 34: mizan.staff.v1.DraftStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	78, // 35: mizan.staff.v1.GetStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	79, // 36: mizan.staff.v1.GetStrResponse.exports:type_name -> mizan.aml.v1.StrExport
+	80, // 37: mizan.staff.v1.ListStrsRequest.states:type_name -> mizan.aml.v1.StrState
+	78, // 38: mizan.staff.v1.ListStrsResponse.strs:type_name -> mizan.aml.v1.StrCase
+	78, // 39: mizan.staff.v1.ApproveStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	81, // 40: mizan.staff.v1.RejectStrRequest.reason:type_name -> mizan.aml.v1.StrEndReason
+	78, // 41: mizan.staff.v1.RejectStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	81, // 42: mizan.staff.v1.WithdrawStrRequest.reason:type_name -> mizan.aml.v1.StrEndReason
+	78, // 43: mizan.staff.v1.WithdrawStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	78, // 44: mizan.staff.v1.ExportStrResponse.str:type_name -> mizan.aml.v1.StrCase
+	0,  // 45: mizan.staff.v1.StaffService.GetCustomer:input_type -> mizan.staff.v1.GetCustomerRequest
+	2,  // 46: mizan.staff.v1.StaffService.GetKycStatus:input_type -> mizan.staff.v1.GetKycStatusRequest
+	4,  // 47: mizan.staff.v1.StaffService.GetCustomerLimits:input_type -> mizan.staff.v1.GetCustomerLimitsRequest
+	6,  // 48: mizan.staff.v1.StaffService.ListScreeningCases:input_type -> mizan.staff.v1.ListScreeningCasesRequest
+	8,  // 49: mizan.staff.v1.StaffService.ResolveScreeningMatch:input_type -> mizan.staff.v1.ResolveScreeningMatchRequest
+	10, // 50: mizan.staff.v1.StaffService.ApproveScreeningDismissal:input_type -> mizan.staff.v1.ApproveScreeningDismissalRequest
+	12, // 51: mizan.staff.v1.StaffService.RequestCustomerChange:input_type -> mizan.staff.v1.RequestCustomerChangeRequest
+	14, // 52: mizan.staff.v1.StaffService.ApproveCustomerChange:input_type -> mizan.staff.v1.ApproveCustomerChangeRequest
+	16, // 53: mizan.staff.v1.StaffService.RejectCustomerChange:input_type -> mizan.staff.v1.RejectCustomerChangeRequest
+	18, // 54: mizan.staff.v1.StaffService.ListCustomerChanges:input_type -> mizan.staff.v1.ListCustomerChangesRequest
+	20, // 55: mizan.staff.v1.StaffService.GetPayment:input_type -> mizan.staff.v1.GetPaymentRequest
+	22, // 56: mizan.staff.v1.StaffService.ListPayments:input_type -> mizan.staff.v1.ListPaymentsRequest
+	24, // 57: mizan.staff.v1.StaffService.GetAccount:input_type -> mizan.staff.v1.GetAccountRequest
+	26, // 58: mizan.staff.v1.StaffService.ListEntries:input_type -> mizan.staff.v1.ListEntriesRequest
+	28, // 59: mizan.staff.v1.StaffService.ListAlerts:input_type -> mizan.staff.v1.ListAlertsRequest
+	30, // 60: mizan.staff.v1.StaffService.GetAlert:input_type -> mizan.staff.v1.GetAlertRequest
+	32, // 61: mizan.staff.v1.StaffService.AssignAlert:input_type -> mizan.staff.v1.AssignAlertRequest
+	34, // 62: mizan.staff.v1.StaffService.CloseAlert:input_type -> mizan.staff.v1.CloseAlertRequest
+	36, // 63: mizan.staff.v1.StaffService.EscalateAlert:input_type -> mizan.staff.v1.EscalateAlertRequest
+	38, // 64: mizan.staff.v1.StaffService.GetTriageDraft:input_type -> mizan.staff.v1.GetTriageDraftRequest
+	40, // 65: mizan.staff.v1.StaffService.DraftStr:input_type -> mizan.staff.v1.DraftStrRequest
+	42, // 66: mizan.staff.v1.StaffService.GetStr:input_type -> mizan.staff.v1.GetStrRequest
+	44, // 67: mizan.staff.v1.StaffService.ListStrs:input_type -> mizan.staff.v1.ListStrsRequest
+	46, // 68: mizan.staff.v1.StaffService.ApproveStr:input_type -> mizan.staff.v1.ApproveStrRequest
+	48, // 69: mizan.staff.v1.StaffService.RejectStr:input_type -> mizan.staff.v1.RejectStrRequest
+	50, // 70: mizan.staff.v1.StaffService.WithdrawStr:input_type -> mizan.staff.v1.WithdrawStrRequest
+	52, // 71: mizan.staff.v1.StaffService.ExportStr:input_type -> mizan.staff.v1.ExportStrRequest
+	1,  // 72: mizan.staff.v1.StaffService.GetCustomer:output_type -> mizan.staff.v1.GetCustomerResponse
+	3,  // 73: mizan.staff.v1.StaffService.GetKycStatus:output_type -> mizan.staff.v1.GetKycStatusResponse
+	5,  // 74: mizan.staff.v1.StaffService.GetCustomerLimits:output_type -> mizan.staff.v1.GetCustomerLimitsResponse
+	7,  // 75: mizan.staff.v1.StaffService.ListScreeningCases:output_type -> mizan.staff.v1.ListScreeningCasesResponse
+	9,  // 76: mizan.staff.v1.StaffService.ResolveScreeningMatch:output_type -> mizan.staff.v1.ResolveScreeningMatchResponse
+	11, // 77: mizan.staff.v1.StaffService.ApproveScreeningDismissal:output_type -> mizan.staff.v1.ApproveScreeningDismissalResponse
+	13, // 78: mizan.staff.v1.StaffService.RequestCustomerChange:output_type -> mizan.staff.v1.RequestCustomerChangeResponse
+	15, // 79: mizan.staff.v1.StaffService.ApproveCustomerChange:output_type -> mizan.staff.v1.ApproveCustomerChangeResponse
+	17, // 80: mizan.staff.v1.StaffService.RejectCustomerChange:output_type -> mizan.staff.v1.RejectCustomerChangeResponse
+	19, // 81: mizan.staff.v1.StaffService.ListCustomerChanges:output_type -> mizan.staff.v1.ListCustomerChangesResponse
+	21, // 82: mizan.staff.v1.StaffService.GetPayment:output_type -> mizan.staff.v1.GetPaymentResponse
+	23, // 83: mizan.staff.v1.StaffService.ListPayments:output_type -> mizan.staff.v1.ListPaymentsResponse
+	25, // 84: mizan.staff.v1.StaffService.GetAccount:output_type -> mizan.staff.v1.GetAccountResponse
+	27, // 85: mizan.staff.v1.StaffService.ListEntries:output_type -> mizan.staff.v1.ListEntriesResponse
+	29, // 86: mizan.staff.v1.StaffService.ListAlerts:output_type -> mizan.staff.v1.ListAlertsResponse
+	31, // 87: mizan.staff.v1.StaffService.GetAlert:output_type -> mizan.staff.v1.GetAlertResponse
+	33, // 88: mizan.staff.v1.StaffService.AssignAlert:output_type -> mizan.staff.v1.AssignAlertResponse
+	35, // 89: mizan.staff.v1.StaffService.CloseAlert:output_type -> mizan.staff.v1.CloseAlertResponse
+	37, // 90: mizan.staff.v1.StaffService.EscalateAlert:output_type -> mizan.staff.v1.EscalateAlertResponse
+	39, // 91: mizan.staff.v1.StaffService.GetTriageDraft:output_type -> mizan.staff.v1.GetTriageDraftResponse
+	41, // 92: mizan.staff.v1.StaffService.DraftStr:output_type -> mizan.staff.v1.DraftStrResponse
+	43, // 93: mizan.staff.v1.StaffService.GetStr:output_type -> mizan.staff.v1.GetStrResponse
+	45, // 94: mizan.staff.v1.StaffService.ListStrs:output_type -> mizan.staff.v1.ListStrsResponse
+	47, // 95: mizan.staff.v1.StaffService.ApproveStr:output_type -> mizan.staff.v1.ApproveStrResponse
+	49, // 96: mizan.staff.v1.StaffService.RejectStr:output_type -> mizan.staff.v1.RejectStrResponse
+	51, // 97: mizan.staff.v1.StaffService.WithdrawStr:output_type -> mizan.staff.v1.WithdrawStrResponse
+	53, // 98: mizan.staff.v1.StaffService.ExportStr:output_type -> mizan.staff.v1.ExportStrResponse
+	72, // [72:99] is the sub-list for method output_type
+	45, // [45:72] is the sub-list for method input_type
+	45, // [45:45] is the sub-list for extension type_name
+	45, // [45:45] is the sub-list for extension extendee
+	0,  // [0:45] is the sub-list for field type_name
 }
 
 func init() { file_mizan_staff_v1_staff_proto_init() }
@@ -3154,7 +3273,7 @@ func file_mizan_staff_v1_staff_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mizan_staff_v1_staff_proto_rawDesc), len(file_mizan_staff_v1_staff_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   52,
+			NumMessages:   54,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -143,6 +143,9 @@ func (f fakeAml) ListAlerts(ctx context.Context, _ *amlv1.ListAlertsRequest) (*a
 func (f fakeAml) GetAlert(ctx context.Context, _ *amlv1.GetAlertRequest) (*amlv1.GetAlertResponse, error) {
 	return &amlv1.GetAlertResponse{}, f.r.record(ctx)
 }
+func (f fakeAml) GetTriageDraft(ctx context.Context, req *amlv1.GetTriageDraftRequest) (*amlv1.GetTriageDraftResponse, error) {
+	return &amlv1.GetTriageDraftResponse{Draft: &amlv1.TriageDraft{AlertId: req.GetAlertId(), AlertVersion: 2}, AlertVersion: 3, Stale: true}, f.r.record(ctx)
+}
 func (f fakeAml) AssignAlert(ctx context.Context, _ *amlv1.AssignAlertRequest) (*amlv1.AssignAlertResponse, error) {
 	return &amlv1.AssignAlertResponse{}, f.r.record(ctx)
 }
@@ -378,6 +381,10 @@ var rpcs = map[string]func(context.Context, staffv1.StaffServiceClient) error{
 		_, err := c.GetAlert(ctx, &staffv1.GetAlertRequest{AlertId: "alert-1"})
 		return err
 	},
+	staffv1.StaffService_GetTriageDraft_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.GetTriageDraft(ctx, &staffv1.GetTriageDraftRequest{AlertId: "alert-1"})
+		return err
+	},
 	staffv1.StaffService_AssignAlert_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
 		_, err := c.AssignAlert(ctx, &staffv1.AssignAlertRequest{AlertId: "alert-1"})
 		return err
@@ -441,6 +448,7 @@ var expected = map[string][]string{
 	"ListEntries":               {"analyst", "compliance-officer", "operations", "supervisor"},
 	"ListAlerts":                {"analyst", "compliance-officer", "supervisor"},
 	"GetAlert":                  {"analyst", "compliance-officer", "supervisor"},
+	"GetTriageDraft":            {"analyst", "compliance-officer", "supervisor"},
 	"AssignAlert":               {"analyst", "compliance-officer", "supervisor"},
 	"CloseAlert":                {"analyst", "compliance-officer", "supervisor"},
 	"EscalateAlert":             {"analyst", "compliance-officer", "supervisor"},
@@ -811,5 +819,41 @@ func TestStrSeparationOfDutiesIsPassedOn(t *testing.T) {
 		if err := f(); status.Code(err) != codes.InvalidArgument {
 			t.Fatalf("%s with no id: %v", name, err)
 		}
+	}
+}
+
+// The triage draft reaches the console as the AML service returned it, the
+// stale flag included, and "no draft yet" keeps the AML service's reason, so
+// the console can tell it from a failure.
+func TestTriageDraftIsPassedOn(t *testing.T) {
+	e := newEnv(t)
+	ctx := withToken(mint(t, claims("u1", "analyst")), "")
+	r, err := e.kong.GetTriageDraft(ctx, &staffv1.GetTriageDraftRequest{AlertId: "alert-5"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.GetDraft().GetAlertId() != "alert-5" || r.GetDraft().GetAlertVersion() != 2 || r.GetAlertVersion() != 3 || !r.GetStale() {
+		t.Fatalf("response %v", r)
+	}
+	st, err := status.New(codes.NotFound, "the alert has no triage draft yet").WithDetails(&errdetails.ErrorInfo{
+		Domain: "aml.mizan", Reason: "TRIAGE_DRAFT_NOT_FOUND",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rec.setErr(st.Err())
+	_, err = e.kong.GetTriageDraft(ctx, &staffv1.GetTriageDraftRequest{AlertId: "alert-5"})
+	got := status.Convert(err)
+	if got.Code() != codes.NotFound || len(got.Details()) == 0 {
+		t.Fatalf("got %v %v", got.Code(), got.Details())
+	}
+	if info, ok := got.Details()[0].(*errdetails.ErrorInfo); !ok || info.GetReason() != "TRIAGE_DRAFT_NOT_FOUND" {
+		t.Fatalf("details = %v", got.Details())
+	}
+	// Operations staff have no AML role.
+	e.rec.setErr(nil)
+	_, err = e.kong.GetTriageDraft(withToken(mint(t, claims("u2", "operations")), ""), &staffv1.GetTriageDraftRequest{AlertId: "alert-5"})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("operations: %v", err)
 	}
 }

@@ -25,7 +25,7 @@ browser ── https://staff.localhost:8443 ──> Kong ──┬─ "/" "/app.
 | Ledger account and its entries | GetAccount, ListEntries | Built |
 | AML alert queue (status filter, "assigned to me", paging) | ListAlerts | Built |
 | Alert case view: what the rule saw, evidence ids, window, history; assign to me, close (reason code), escalate | GetAlert, AssignAlert, CloseAlert, EscalateAlert | Built |
-| The triage agent's draft in the case view | none yet (P5.4) | Shows "No agent draft" |
+| The triage agent's draft in the case view: recommendation, risk, confidence, rationale points with their evidence, references; marked when the alert has changed since; "No agent draft" when there is none | GetTriageDraft | Built |
 | STR drafting from an escalated alert | ListStrs, DraftStr | Built |
 | STR screen: queue by state, report view, approve / reject (reason), withdraw (reason), export the goAML XML as a file | ListStrs, GetStr, ApproveStr, RejectStr, WithdrawStr, ExportStr | Built |
 
@@ -44,9 +44,10 @@ staff API filters, the screen does not). Supervisors see no STR.
   why before anything is sent; the AML service checks again. No
   "don't name the customer" lint: the label asks for ids and amounts, and
   the narrative is the analyst's responsibility.
-- **The narrative and the agent's draft are shown as text** in a `<pre>`,
-  never as markup (`h()` only makes text nodes; the browser test feeds a
-  narrative with `<img onerror>` and `<script>`).
+- **The narrative and the agent's draft are shown as text** (a `<pre>` for
+  the narrative, a list for the draft's points), never as markup (`h()`
+  only makes text nodes; the browser tests feed a narrative and a draft
+  point with `<img onerror>` and `<script>`).
 - **Separation of duties in the UI**: Approve and Reject are never rendered
   on a report the signed-in person drafted ("You drafted this report;
   another compliance officer must decide it."), and decisions are only
@@ -58,10 +59,12 @@ staff API filters, the screen does not). Supervisors see no STR.
   a server URL; the CSP is unchanged (a download is not a fetch). A
   mismatching hash is refused and nothing is saved.
 - **The agent's draft**: the case view asks `AgentDrafts.draftFor(alertId)`
-  (`src/api/aml.ts`). The product build's `NoAgentDrafts` always answers
-  none, and the screen says "No agent draft for this alert". When P5.4's
-  read RPC is fronted, that is one implementation backed by the staff
-  client; it never shows sample data.
+  (`src/api/aml.ts`); the product build's `StaffDrafts` calls the staff
+  API's GetTriageDraft. `NOT_FOUND` / `TRIAGE_DRAFT_NOT_FOUND` is "No agent
+  draft for this alert"; any other failure is shown as a refusal, never as
+  "no draft". A refused triage (the model's answer failed validation) says
+  so with its code. The draft is advice: reading it changes nothing, and the
+  buttons that act on the alert are the person's.
 
 Not offered either, as in the staff API: RevealCustomerPii, operational
 freezes outside sanctions, manual postings.

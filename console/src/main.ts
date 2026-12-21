@@ -1,6 +1,6 @@
 // Entry point: configuration, sign-in, and the console shell.
 
-import { NoAgentDrafts } from "./api/aml.ts";
+import { StaffDrafts } from "./api/aml.ts";
 import { newStaffClient, toUiError } from "./api/client.ts";
 import { LoginError, Oidc, type TokenSet } from "./auth/oidc.ts";
 import { SessionManager, type SignOutReason } from "./auth/session.ts";
@@ -76,7 +76,6 @@ const SIGNED_OUT_TEXT: Record<SignOutReason, string> = {
 };
 
 function startShell(cfg: ConsoleConfig, oidc: Oidc, tokens: TokenSet): void {
-  const aml = new NoAgentDrafts();
   let route: Route = "customers";
   let routeId: string | undefined;
 
@@ -98,6 +97,7 @@ function startShell(cfg: ConsoleConfig, oidc: Oidc, tokens: TokenSet): void {
     () => renderUser(),
   );
   const api = newStaffClient(cfg.apiBaseUrl, session);
+  const aml = new StaffDrafts(api);
 
   const messages = h("div", { id: "messages" });
   const view = h("div", { id: "view" });

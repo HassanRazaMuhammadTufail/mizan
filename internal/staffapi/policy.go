@@ -55,6 +55,7 @@ func (p RolePolicy) Granting(method string, held []string) []string {
 //	AssignAlert                   x         x           -           x
 //	CloseAlert                    x         x           -           x
 //	EscalateAlert                 x         x           -           x
+//	GetTriageDraft                x         x           -           x
 //	DraftStr                      x         x           -           -
 //	GetStr                        x+        x           -           -
 //	ListStrs                      x+        x           -           -
@@ -103,11 +104,12 @@ func StaffPolicy() RolePolicy {
 		staffv1.StaffService_ListEntries_FullMethodName:  all,
 
 		// AML alerts: not operations (tipping-off).
-		staffv1.StaffService_ListAlerts_FullMethodName:    {Analyst, Compliance, Supervisor},
-		staffv1.StaffService_GetAlert_FullMethodName:      {Analyst, Compliance, Supervisor},
-		staffv1.StaffService_AssignAlert_FullMethodName:   {Analyst, Compliance, Supervisor},
-		staffv1.StaffService_CloseAlert_FullMethodName:    {Analyst, Compliance, Supervisor},
-		staffv1.StaffService_EscalateAlert_FullMethodName: {Analyst, Compliance, Supervisor},
+		staffv1.StaffService_ListAlerts_FullMethodName:     {Analyst, Compliance, Supervisor},
+		staffv1.StaffService_GetAlert_FullMethodName:       {Analyst, Compliance, Supervisor},
+		staffv1.StaffService_GetTriageDraft_FullMethodName: {Analyst, Compliance, Supervisor},
+		staffv1.StaffService_AssignAlert_FullMethodName:    {Analyst, Compliance, Supervisor},
+		staffv1.StaffService_CloseAlert_FullMethodName:     {Analyst, Compliance, Supervisor},
+		staffv1.StaffService_EscalateAlert_FullMethodName:  {Analyst, Compliance, Supervisor},
 
 		// STRs: the compliance role, and analysts for their own drafts.
 		staffv1.StaffService_DraftStr_FullMethodName:    {Analyst, Compliance},

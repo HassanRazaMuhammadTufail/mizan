@@ -99,6 +99,12 @@ service StaffService {
   // EscalateAlert sends an alert to suspicious transaction report drafting.
   rpc EscalateAlert(EscalateAlertRequest) returns (EscalateAlertResponse);
 
+  // GetTriageDraft returns the triage agent's newest advisory draft for an
+  // alert (P5.4). Advice for a person: it never changes the alert. The AML
+  // service audits the read; NOT_FOUND / TRIAGE_DRAFT_NOT_FOUND when the
+  // agent has written none.
+  rpc GetTriageDraft(GetTriageDraftRequest) returns (GetTriageDraftResponse);
+
   // DraftStr drafts a suspicious transaction report from an escalated
   // alert. The narrative is typed by the member of staff.
   rpc DraftStr(DraftStrRequest) returns (DraftStrResponse);
@@ -327,6 +333,18 @@ message EscalateAlertRequest {
 
 message EscalateAlertResponse {
   mizan.aml.v1.Alert alert = 1;
+}
+
+message GetTriageDraftRequest {
+  string alert_id = 1;
+}
+
+message GetTriageDraftResponse {
+  mizan.aml.v1.TriageDraft draft = 1;
+  // The alert's current version.
+  int32 alert_version = 2;
+  // The alert has changed since the draft was made.
+  bool stale = 3;
 }
 
 message DraftStrRequest {
