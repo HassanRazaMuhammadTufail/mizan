@@ -1,0 +1,108 @@
+# Phase 5 gate: AML and the AI agent
+
+**Gate verdict: NOT PASSED.** The AML service, the rules, the synthetic data
+generator, the rule evaluation tool, the goAML-style export, the STR
+workflow, the triage agent worker (#156), its evaluation and injection suite
+(#163), the console screens (#151, #188) and two harness scenarios (#181) are
+merged. What stands in the way: the model has been called live only once,
+on 10 alerts (PR #190), too few to give an agent accuracy figure; the plan's demo has never run end to end (compose runs no triage
+worker, no publisher, and no STR step); no rule precision and recall table is
+published; thresholds are not configurable per environment; the export has
+not been validated against the FIU's schema; and the README update is in PR
+#115 (open).
+
+Last verified: 2026-12-21, against `develop` at `4f8592f`. Code and test names
+were read on that commit, and `make prove` was run on it: `VERDICT: PASS` ([output](README.md#make-prove-on-develop-at-4f8592f))
+(output in [README.md](README.md)). `make up && make smoke` was run on the
+same tree and printed `smoke run: OK` and `smoke verify: OK`. The Go test
+suites were not re-run here; CI runs them on every pull request.
+
+Tasks: P5.1 to P5.7 (issues #42 to #48). Design:
+[aml.md](../design/aml.md), [aml-triage.md](../design/aml-triage.md),
+[aml-triage-eval.md](../design/aml-triage-eval.md),
+[goaml-export.md](../design/goaml-export.md).
+
+## The demo, as the plan states it
+
+A synthetic laundering pattern raises one alert; the agent drafts a report; the
+compliance officer approves; a goAML-style file is produced.
+
+On `develop` each step is covered by tests, but no single run goes through
+all four. An alert from a synthetic pattern: `internal/aml/e2e` `TestEndToEnd`
+(the test publishes the payment events) and `internal/payments/service`
+`TestPaymentsToAMLEndToEnd` (payments' own outbox and publisher). The agent's
+draft: `internal/aml/triage` `TestWorkerOverDatabase`, with the fake model
+only. A person drafting the STR, a second officer approving, and the export:
+`internal/aml/store` `TestStrLifecycle` and the harness scenario
+`p5-str-four-eyes`.
+
+In compose (`make up`, profile `events`) the AML service runs, and
+`make smoke` reads one structuring alert with five transfers as evidence,
+from `payment.settled` events the smoke publishes itself (compose does not
+turn on payments' publisher). The triage worker is not in compose, and
+neither the smoke nor `make demo-full` drafts, approves or exports an STR.
+
+## Gate criteria
+
+ADR-008 phase 5 evidence: replayed event streams raise one alert per pattern;
+agent precision and recall on a labelled set; an injection pass/fail table.
+
+| Criterion | Status | Evidence |
+|---|---|---|
+| AML service, consumer, alert store, staff gRPC API (P5.1) | MET on develop (PR #133) | `internal/aml/{store,consumer,engine,service}`, `migrations/aml`, `cmd/aml`; `internal/aml/e2e` `TestEndToEnd`; `internal/aml/engine` `TestWatermark`. In compose since PR #183 |
+| Backlog is never skipped: evaluation waits on Kafka lag, not timeouts | MET on develop (PR #154) | Issue #144 closed. `internal/aml/engine/engine.go` (`Options.Lag`); `TestWatermark`, `TestEngineMatchesDirectRun` |
+| Rules: many small inbound payments, rapid in and out to a new payee, velocity; configurable thresholds (P5.2) | MET on develop (PR #105) for the engine; configuration PARTIAL | `internal/aml/rules`: `TestStructuringOneAlertExtended`, `TestRapidInOut`, `TestVelocity`, `TestReplayIsIdempotent`. `cmd/aml` uses `rules.DefaultConfig()`; per-environment configuration is not built ([aml.md](../design/aml.md), "Not done here") |
+| One alert per pattern | MET on develop | `TestStructuringOneAlertExtended`, `TestRapidInOutRoundsAreOneAlert`; `cmd/amleval` `TestRecallAndOneAlertPerInstance`; harness scenario `p5-aml-typologies` (below) |
+| Synthetic data with labels (P5.3) | MET on develop (PR #100) | `internal/aml/amltest`, `cmd/synth`; issue #44 closed |
+| Rule precision and recall on the labelled set (P5.5, rules part) | PARTIAL | `cmd/amleval` computes recall, precision and false alerts per rule from `cmd/synth` output (`TestRunPrintsTable`). No result table is published in the repository |
+| Agent worker: read-only tools over masked data, structured draft and risk rating (P5.4) | MET on develop (PR #156) | Issue #45 closed. `cmd/amltriage`, `internal/aml/triage`: `TestNoPIIInPromptsProperty`, `TestGuardFailsClosed`, `TestAnswersAreValidatedStrictly`, `TestInjectionInEvidence`, `TestDailyBudget`, `TestCircuitBreaker`, `TestWorkerOverDatabase`; `cmd/amltriage` `TestRefusesToStartWithoutKey`. `migrations/aml/00003_triage_drafts.sql` (trigger `alerts_triage_guard` keeps the worker off `aml.alerts`), `00004_triage_role.sql`. The DeepSeek adapter is tested against a fake server only (`TestDeepSeekRequestAndResponse`); it has never called the live model. The worker is not in compose |
+| Triage evaluation and prompt-injection tests (P5.5) | MET on develop (PR #163), scripted models only | Issue #46 closed. `internal/aml/triage/eval`: `TestGate`, `TestScriptedModelsAreCaughtWhereExpected`, `TestInjectionCorpus`, `TestCorpusCoversTheAttackKinds`; corpus `internal/aml/triage/testdata/injection/`; `cmd/triageeval` `TestCommittedReportIsCurrent` keeps [aml-triage-eval.md](../design/aml-triage-eval.md) in step. Synthetic data: 34 true-typology cases, 80 benign look-alikes; `scripted/always_close` fails the gate. The report says it is not a measure of any real model |
+| Agent accuracy on the labelled set, live model (P5.5) | PARTIAL (PR #190) | One live run of `deepseek/deepseek-flash` on 10 of 114 alerts (2026-12-21, architect's residency sign-off and 10-call cap): no refusals, no false close on a true typology, 4 of 5 true typologies escalated, 1 of 5 benign look-alikes closed. Recorded in `docs/design/aml-triage.md`. Ten cases are no accuracy figure. A live run needs `TRIAGE_EVAL_LIVE=1`, a key file and `--max-cases` (`TestLiveNeedsOptIn`, `TestLiveNeedsACallCap`); never in CI |
+| STR workflow: draft, second-person approval, export, audited (P5.6 part 2) | MET on develop (PR #145) | `migrations/aml/00002_str_cases.sql`; `internal/aml/store` `TestStrLifecycle` (drafting needs an escalated alert; self-approval, approval by a non-officer and export of a draft refused; a second export is byte-identical), `TestStrSchemaRefuses`, `TestStrNotReportable`; `internal/aml/service` `TestStrOverGRPC` |
+| STRs and alerts invisible to customer APIs | MET on develop | `internal/aml/service/authz.go` `AmlPolicy`: alert and STR RPCs allow only `console` and `staffapi` (PR #175); `api` has no row. Harness scenario `p5-str-four-eyes` checks customer and job callers are refused |
+| goAML-style export (P5.6 part 1) | MET on develop (PR #127) | `internal/aml/goaml`: `TestGolden`, `TestDeterministic`, `TestHostileNarrative`, `TestRequiredFields`; `testdata/*.golden.xml` |
+| Export validated against the UAE FIU schema | NOT BUILT | The goAML XSD is not vendored and nothing was submitted anywhere ([goaml-export.md](../design/goaml-export.md), "Honesty first") |
+| Alert and STR screens in the console | MET on develop (PRs #148, #151, #188) | Issue #52 closed. `console/src/ui/views/aml.ts`; `console/test/unit/aml.test.ts`; `console/test/e2e/console.spec.ts` (against a mock server): "analyst: alert queue, evidence, no agent draft, ...", "compliance: the drafter is never offered approve; ...", "the agent's draft: shown as text, marked stale, and only read". The staff API fronts the AML RPCs (`internal/staffapi`), and the draft over gRPC is `internal/aml/service` `TestTriageDraftOverGRPC`. See phase 6 |
+| Demo end to end | PARTIAL | Every step is tested on its own (see "The demo" above), but nothing runs alert, agent draft, approval and file in one flow. In compose there is no triage worker and no payments publisher, and the smoke stops at the alert. The agent's draft has only ever come from the fake or scripted models |
+| Harness scenarios for phase 5 | MET on develop (PR #181) | `internal/prove/gate_p5.go`, in `make prove` on `4f8592f` (verdict above). `p5-aml-typologies`: the AML service as `cmd/aml` wires it, real Kafka and Postgres; one planted instance of each of five typologies plus clean look-alikes; each raises exactly one alert, clean traffic none, a redelivery changes nothing. `p5-str-four-eyes`: drafter's own approval refused, second officer approves, a draft cannot be exported, export byte-stable, customer and job callers refused every alert and STR call; export checked structurally only. PR #181's description reported 23/23 checks for each. The harness publishes the payment events itself, and `p5-str-four-eyes`'s control is a constructed observation because the database refuses the drafter's approval. The agent is not covered |
+| README and pages say what is true | MET in PR #115 (open) | The README on `develop` still lists every phase as planned |
+
+## Reproduce
+
+On `develop` (Docker needed):
+
+```bash
+go test -race ./internal/aml/... ./cmd/aml/... ./cmd/amleval/... ./cmd/synth/... ./cmd/amltriage/... ./cmd/triageeval/...
+go run ./cmd/synth --seed 7 --customers 2000 --days 90 --out /tmp/aml-synth
+go run ./cmd/amleval --data /tmp/aml-synth
+go run ./cmd/triageeval        # scripted models; prints the report kept in aml-triage-eval.md
+make prove                     # p5-aml-typologies, p5-str-four-eyes
+```
+
+The `synth` and `amleval` commands print per-rule recall, precision and false
+alerts. Run them to get numbers; none are recorded here.
+
+## What is simulated
+
+- All data is synthetic. Names are generated.
+- Payment events in `TestEndToEnd`, in the harness scenarios and in
+  `make smoke` are published by the test or the smoke, not by payments.
+  Payments' own publisher feeds the real AML consumer only in
+  `TestPaymentsToAMLEndToEnd`.
+- The agent calls DeepSeek behind an interface; one capped live evaluation (10 calls) has been made, nothing else calls it.
+  Every draft so far comes from the fake model or the scripted models.
+  Sending alert data to an offshore provider would need a data-residency
+  review in a real bank ([aml-triage.md](../design/aml-triage.md)).
+- The goAML-style file follows public descriptions of goAML, not the FIU's own
+  schema.
+
+## Known gaps and open decisions
+
+- The agent's provider is DeepSeek, as decided. It needs a data-residency and
+  outsourcing review before any real use, and an API key before any live
+  measurement.
+- The triage worker is not in compose (the runbook's "When something lands":
+  a service in profile `ai`, with its key as a secret file).
+- Compose does not turn on payments' outbox publisher, so in the local stack
+  AML reads only what `make smoke` publishes.
+- Issue #48 (P5.7) is open.

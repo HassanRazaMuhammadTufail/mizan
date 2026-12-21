@@ -31,11 +31,13 @@ payments.events.v1 ──► inbox consumer ──► aml.movements (pending)
 
 ## Event contract
 
-Payments does not publish yet (P4.3), and no payment payload existed, so this
-task defines the one AML reads. It lives in `mizan.events.v1` next to the
-envelope. `PaymentSettled` is published once per payment, in the transaction
-that settles it, with event type `payment.settled`, aggregate `payment` and
-the payment id, producer `payments` and schema version 1.
+Payments did not publish when this task was written (P4.3), and no payment
+payload existed, so this task defines the one AML reads. Payments now writes
+it to its outbox and publishes it (PR #182); compose does not turn that
+publisher on, so in the local stack `make smoke` publishes it instead. It lives in `mizan.events.v1` next to the envelope. `PaymentSettled`
+is published once per payment, in the transaction that settles it, with event
+type `payment.settled`, aggregate `payment` and the payment id, producer
+`payments` and schema version 1.
 
 It carries ids and amounts only. Each side (`PaymentParty`) is either a Mizan
 account, given as `customer_id` and `account_id`, or an account at another
@@ -292,18 +294,21 @@ counterparty name in it.
 
 ## Not done here
 
-- STR: resolving parties to names and masked IBANs, filing with the FIU,
-  the console screens, a Kong route with a role check, and the AI agent's
-  draft (P5.3) calling DraftStr. ListStrs returns at most 200, unpaged.
+- STR: resolving parties to names and masked IBANs, and filing with the
+  FIU. The console screens and the staff API's role table for the STR RPCs
+  (behind Kong) are built (PR #151). The triage agent's draft (PR #156) is
+  advisory and stored apart ([aml-triage.md](aml-triage.md)); nothing calls
+  DraftStr from it. ListStrs returns at most 200, unpaged.
 
-- Payments publishing `payment.settled` (P4.3). Until then the service has
-  nothing to read in the local stack.
+- Payments publishes `payment.settled` (PR #182), but compose does not set
+  its `OUTBOX_DATABASE_URL` and `KAFKA_BROKERS`, so in the local stack the
+  service reads only what `make smoke` publishes.
 - Card events (phase 7) would map to the same movement shape (channel `card`).
 - Replaying late movements, engine snapshots, and running more than one
   engine efficiently.
 - Thresholds come from `rules.DefaultConfig()`. Configuration per
   environment comes with P5.2's remaining work.
-- Wiring: the Kafka ACL for `aml` already exists (`deploy/kafka/init.sh`).
-  Still to do: a compose service, the `06-aml-roles.sql` mount, goose
-  `migrate` targets for `migrations/aml`, and `internal/aml/store/sqlcgen`
-  in `make sqlc-check`.
+- Wiring: done. The compose service (profile `events`, PR #183), the
+  `06-aml-roles.sql` init script, goose `migrate` targets for
+  `migrations/aml`, and `make sqlc-check` (every `sqlcgen` folder). The
+  triage worker is not in compose.
