@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
@@ -12,7 +13,13 @@ import (
 
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
 )
+
+// longName is an invented 180-character Emirati-style legal name: a chain
+// of patronymics and three family names, 16 tokens for screening.
+const longName = "Mohammed bin Khalifah bin Sultan bin Hamdan bin Saeed bin Rashid bin Maktoum bin Butti bin " +
+	"Suhail bin Obaidallah bin Theyaab bin Zayed bin Humaid Al Mazrouei Al Mansoori Al Dhaheri"
 
 // errCause is the ErrorInfo metadata "cause" of a customers error.
 func errCause(err error) string { return customerserr.Info(err).GetMetadata()["cause"] }
@@ -74,8 +81,51 @@ func TestGetPaymentOriginator(t *testing.T) {
 			t.Fatal(err)
 		}
 		if subject != cid.String() || actor != "customer:sub-orig" || !strings.Contains(details, acct.String()) ||
-			!strings.Contains(details, `"outcome": "disclosed"`) {
+			!strings.Contains(details, `"outcome": "disclosed"`) || !strings.Contains(details, `"name_truncated": false`) {
 			t.Fatalf("audit row: %s %s %s", subject, actor, details)
+		}
+	})
+
+	// Issue #168: a legal name over 140 characters (customers accepts 200)
+	// is shortened for the payment message by iso20022.TruncateName; the
+	// stored name is untouched and the audit row says it was shortened.
+	t.Run("a name over 140 characters is shortened for the rail only", func(t *testing.T) {
+		long := makePerson(41, "Hamdan", "Mazrouei")
+		long.name = longName
+		r, err := e.client.CreateCustomer(e.customerAs("sub-orig-long"), long.request("orig-long"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		lid := uuid.MustParse(r.GetCustomer().GetId())
+		if _, err := e.submit("orig-kyc-long", lid, inYears(3)); err != nil {
+			t.Fatal(err)
+		}
+		pid := uuid.New()
+		o, err := e.client.GetPaymentOriginator(payments, &customersv1.GetPaymentOriginatorRequest{
+			CustomerId: lid.String(), LedgerAccountId: e.accountOf(t, lid).String(), PaymentId: pid.String()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, _ := iso20022.TruncateName(long.name)
+		if n := utf8.RuneCountInString(o.GetFullName()); o.GetFullName() != want || n > 140 || n < 100 ||
+			!strings.HasPrefix(long.name, o.GetFullName()+" ") {
+			t.Fatalf("originator name %q (%d)", o.GetFullName(), n)
+		}
+		var stored, details string
+		if err := e.d.Super.QueryRow(ctx, `SELECT full_name FROM customers.customers WHERE id = $1`, lid).Scan(&stored); err != nil ||
+			stored != long.name {
+			t.Fatalf("stored name changed: %q %v", stored, err)
+		}
+		if err := e.d.Super.QueryRow(ctx, `SELECT details::text FROM customers.audit_log
+			WHERE action = 'pii.payment_originator' AND details->>'payment_id' = $1`, pid.String()).Scan(&details); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(details, `"name_truncated": true`) || !strings.Contains(details, `"outcome": "disclosed"`) ||
+			strings.Contains(details, "Khalifah") {
+			t.Fatalf("audit row: %s", details)
+		}
+		if leaks := e.logs.Leaks(long.name, o.GetFullName()); leaks != nil {
+			t.Errorf("logs contain the name: %v", leaks)
 		}
 	})
 

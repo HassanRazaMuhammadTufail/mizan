@@ -735,7 +735,11 @@ message GetPaymentOriginatorRequest {
 }
 
 message GetPaymentOriginatorResponse {
-  // As on the Emirates ID.
+  // The name for the payment message (pacs.008 Dbtr/Nm, Max140Text): the
+  // full name as on the Emirates ID when it is 140 characters or fewer,
+  // otherwise shortened by the fixed rule in docs/design/customers.md,
+  // "Payment originator" (issue #168). At most 140 characters (Unicode code
+  // points), never empty. The stored name is not changed.
   string full_name = 1;
   // The debtor account's IBAN in electronic form (no spaces).
   string iban = 2;

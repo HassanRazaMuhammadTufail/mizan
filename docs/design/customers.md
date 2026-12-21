@@ -754,7 +754,8 @@ national identity number, customer identification number, or date and place
 of birth. `GetPaymentOriginator(customer_id, ledger_account_id, payment_id)`
 gives payments exactly that for one payment, and nothing else:
 
-- **Returns** `full_name` (as on the Emirates ID), `iban` (the named account's,
+- **Returns** `full_name` (as on the Emirates ID, shortened to 140 characters
+  for the payment message when longer: "Rail-safe name" below), `iban` (the named account's,
   electronic form) and `customer_reference`: the customer id without hyphens,
   sent as the **customer identification number** (`Dbtr/Id/PrvtId/Othr`,
   scheme `CUST`, issuer Mizan's BIC). No address is held; the Emirates ID and
@@ -773,12 +774,45 @@ gives payments exactly that for one payment, and nothing else:
 - **Audit**: one transaction reads the customer, the account and the latest
   KYC record and writes `pii.payment_originator` (subject the customer id;
   details `purpose: payment_originator`, `payment_id`, `ledger_account_id`,
-  `outcome`: `disclosed` or the refusal cause). Refusals are audited too; the
+  `outcome`: `disclosed` or the refusal cause; on `disclosed` also
+  `name_truncated`, true when the name was shortened). Refusals are audited too; the
   only calls without a row are those refused before the read (validation,
   policy, a customer actor naming someone else). The data is never in the row
   or a log line (the handler logs ids and the cause);
   `TestNoPersonalDataInLogs` runs the RPC on its success and refusal paths.
 - **Payments stores nothing of it** (payments.md, "The originator").
+
+#### Rail-safe name (issue #168)
+
+The legal name is stored as on the Emirates ID, normalised (whitespace runs
+collapsed to one space, none at either end) and up to 200 characters; the
+pacs.008 `Dbtr/Nm` is ISO 20022 `Max140Text`. Capping names at signup was
+rejected, because the stored name would then not match the Emirates ID. So
+the name is shortened **only for the payment message**, by
+`iso20022.TruncateName`, in the same transaction that reads it and writes the
+audit row. A character is a Unicode code point, counted exactly as the
+iso20022 `Max140Text` validator counts (`utf8.RuneCountInString`). The rule:
+
+1. 140 characters or fewer: sent unchanged (`name_truncated: false`).
+2. Otherwise cut at a word boundary: drop everything from the last
+   whitespace among characters 101 to 141 on. This keeps the whole words of
+   the first 140 characters, and at least 100 characters. With no whitespace
+   there, hard-cut after character 140.
+3. Never split a combining mark (Unicode category M) from its base: while the
+   first dropped character is a combining mark, move the cut one character
+   earlier, so the base goes with its marks.
+4. Trim trailing whitespace and separator punctuation: `,` `;` `:` `/` `&`,
+   the Arabic comma and semicolon (U+060C, U+061B) and any dash (category Pd).
+5. If nothing is left (a name of only marks or separators), hard-cut after
+   character 140 and trim trailing whitespace only.
+
+The result is a prefix of the stored name, at most 140 characters, never
+empty, and passes the pacs.008 builder's validation (payments keeps that
+check as a backstop: a name that still failed would void the payment
+`message_invalid`). The audit row records `name_truncated: true`, never the
+name. Nothing stored about the customer changes; every resubmission gets the
+same shortened name, since the rule is deterministic. Arabic script and
+transliteration of names remain open.
 
 ### Added decisions for review
 

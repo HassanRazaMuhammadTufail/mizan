@@ -3659,7 +3659,11 @@ func (x *GetPaymentOriginatorRequest) GetPaymentId() string {
 
 type GetPaymentOriginatorResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// As on the Emirates ID.
+	// The name for the payment message (pacs.008 Dbtr/Nm, Max140Text): the
+	// full name as on the Emirates ID when it is 140 characters or fewer,
+	// otherwise shortened by the fixed rule in docs/design/customers.md,
+	// "Payment originator" (issue #168). At most 140 characters (Unicode code
+	// points), never empty. The stored name is not changed.
 	FullName string `protobuf:"bytes,1,opt,name=full_name,json=fullName,proto3" json:"full_name,omitempty"`
 	// The debtor account's IBAN in electronic form (no spaces).
 	Iban string `protobuf:"bytes,2,opt,name=iban,proto3" json:"iban,omitempty"`

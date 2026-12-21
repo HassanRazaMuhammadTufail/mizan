@@ -180,6 +180,19 @@ func (e *env) originatorAudits(t *testing.T, pid, outcome string) int {
 	return n
 }
 
+// nameTruncatedAudit is the name_truncated detail of the payment's disclosed
+// originator read ("true" or "false"; issue #168).
+func (e *env) nameTruncatedAudit(t *testing.T, pid string) string {
+	t.Helper()
+	var v string
+	if err := e.cdb.Super.QueryRow(context.Background(), `SELECT details->>'name_truncated' FROM customers.audit_log
+		WHERE action = 'pii.payment_originator' AND details->>'payment_id' = $1 AND details->>'outcome' = 'disclosed'`,
+		pid).Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
 // payee saves a payee for the customer, the way P3.7 will (AddPayee, then
 // a screening result), through the store as the api service would.
 func (e *env) payee(t *testing.T, cid uuid.UUID, screening sqlcgen.PaymentsScreeningStatus) uuid.UUID {
@@ -395,6 +408,54 @@ func TestOutboundPayments(t *testing.T) {
 		g, err := e.client.GetPayment(asCustomer(cid), &paymentsv1.GetPaymentRequest{PaymentId: p.GetId()})
 		if err != nil || g.GetPayment().GetReference() != outRef {
 			t.Fatalf("payer reads it: %v %v", g, err)
+		}
+	})
+
+	// Issue #168: customers accepts legal names of up to 200 characters,
+	// the pacs.008 Dbtr/Nm only 140. The originator name arrives shortened
+	// (iso20022.TruncateName), so the payment settles instead of being
+	// voided message_invalid; the stored name is unchanged and the audit row
+	// records the shortening.
+	t.Run("a 180-character legal name: sent shortened, settles", func(t *testing.T) {
+		// Invented; 16 tokens, as screening allows.
+		const long = "Mohammed bin Khalifah bin Sultan bin Hamdan bin Saeed bin Rashid bin Maktoum bin Butti bin " +
+			"Suhail bin Obaidallah bin Theyaab bin Zayed bin Humaid Al Mazrouei Al Mansoori Al Dhaheri"
+		cid, acct := e.customerNamed(t, long, true, 300_00)
+		payee := e.payee(t, cid, sqlcgen.PaymentsScreeningStatusClear)
+		r, err := e.client.CreateOutboundPayment(asCustomer(cid), outReq("out-long-name", cid, acct, payee, 100_00))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := e.waitState(t, r.GetPayment().GetId(), paymentsv1.PaymentState_PAYMENT_STATE_SETTLED)
+		if p.GetRejectReason() != "" {
+			t.Fatalf("%v", p)
+		}
+		want, truncated := iso20022.TruncateName(long)
+		if !truncated {
+			t.Fatal("the test name is not over 140 characters")
+		}
+		if d := e.railTransfer(t, p.GetUetr()).Debtor; d.Name != want || len(d.Name) > 140 || !strings.HasPrefix(long, d.Name+" ") {
+			t.Fatalf("pacs.008 Dbtr/Nm = %q (%d)", d.Name, len(d.Name))
+		}
+		var stored string
+		if err := e.cdb.Super.QueryRow(ctx, `SELECT full_name FROM customers.customers WHERE id = $1`, cid).Scan(&stored); err != nil ||
+			stored != long {
+			t.Fatalf("stored name changed: %q %v", stored, err)
+		}
+		if e.originatorAudits(t, p.GetId(), "disclosed") != 1 || e.nameTruncatedAudit(t, p.GetId()) != "true" {
+			t.Fatalf("audit: want one disclosed read with name_truncated true, got %q", e.nameTruncatedAudit(t, p.GetId()))
+		}
+	})
+
+	t.Run("a name of 140 characters or fewer is sent whole", func(t *testing.T) {
+		cid, acct, payee := payer(t, 300_00)
+		r, err := e.client.CreateOutboundPayment(asCustomer(cid), outReq("out-short-name", cid, acct, payee, 100_00))
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := e.waitState(t, r.GetPayment().GetId(), paymentsv1.PaymentState_PAYMENT_STATE_SETTLED)
+		if got := e.nameTruncatedAudit(t, p.GetId()); got != "false" {
+			t.Fatalf("name_truncated = %q", got)
 		}
 	})
 

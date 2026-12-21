@@ -544,7 +544,11 @@ interpretive note; the UAE wire transfer rule in Cabinet Decision 10 of 2019
 follows it). Until #128 the pacs.008 named the bank (`RAIL_ORIGINATOR_*`),
 because payments holds no customer PII (ADR-007).
 
-**What is sent.** `Dbtr/Nm` the customer's full name as on the Emirates ID;
+**What is sent.** `Dbtr/Nm` the customer's full name as on the Emirates ID,
+shortened by customers to 140 characters (`Max140Text`) when longer: the
+stored name may be up to 200, and the fixed rule is in customers.md,
+"Rail-safe name" (issue #168). Payments sends it as given and keeps its
+`Max140Text` validation as a backstop (`message_invalid`);
 `DbtrAcct/Id/IBAN` the debit account's IBAN; `Dbtr/Id/PrvtId/Othr` the
 **customer identification number**: `Id` the customer id without hyphens (32
 characters, Max35Text), `SchmeNm/Cd` `CUST`, `Issr` Mizan's BIC. The bank stays
