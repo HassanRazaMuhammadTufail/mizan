@@ -1,7 +1,8 @@
 // Command product runs the product engine for one business date and exits:
 // it sets up every contract in the book and runs each product's daily hook
-// (Wakala profit accrual and payout, Murabaha profit release, instalments
-// and late charges). It calls only the ledger, over mutual TLS as
+// (Wakala profit accrual, month-end true-up, payout and early closure;
+// Murabaha profit release and suspension, instalments, late charges and
+// early settlement). It calls only the ledger, over mutual TLS as
 // "product". Rerunning a date posts only what is missing, so a scheduler
 // can simply run it again after a failure.
 //
@@ -9,7 +10,9 @@
 //
 //	RUN_DATE             business date YYYY-MM-DD; default today in Asia/Dubai.
 //	                     Must be the ledger's open business day.
-//	PRODUCT_BOOK_FILE    JSON array of contracts (required); see product.Contract
+//	PRODUCT_BOOK_FILE    the book (required): a JSON array of contracts, or an object
+//	                     {"contracts": [...], "wakala_months": [...]} that also holds
+//	                     the Wakala rates published each month; see product.LoadBook
 //	LEDGER_ADDR          the ledger's gRPC address, host:port (required)
 //	LEDGER_SERVER_NAME   the name the ledger's certificate must carry, default "ledger"
 //	TLS_CERT_FILE        this service's certificate (PEM), CN "product"
@@ -136,7 +139,7 @@ func run(ctx context.Context) error {
 	defer func() { _ = conn.Close() }()
 	eng, err := product.NewEngine(product.Config{
 		Ledger: ledger, Book: book, SupplierAccountCode: cfg.Supplier, Logger: log,
-		Products: []product.Product{product.WakalaSavingsV1(), product.MurabahaV1()},
+		Products: []product.Product{product.WakalaSavingsV1(book), product.MurabahaV1()},
 	})
 	if err != nil {
 		return err

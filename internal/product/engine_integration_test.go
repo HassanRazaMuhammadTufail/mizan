@@ -41,6 +41,9 @@ func newEnv(t *testing.T, openDay time.Time) *env {
 	t.Helper()
 	ctx := context.Background()
 	ldb := ledgertest.New(t)
+	if _, err := ldb.Owner.Exec(ctx, pendingLedgerCodes); err != nil {
+		t.Fatalf("pending ledger codes: %v", err)
+	}
 
 	// No posting exists yet, so the open day can simply be moved.
 	if _, err := ldb.Owner.Exec(ctx, "UPDATE ledger.business_days SET business_date = $1 WHERE status = 'open'", openDay); err != nil {
@@ -87,12 +90,14 @@ func newEnv(t *testing.T, openDay time.Time) *env {
 	return e
 }
 
-func (e *env) engine(c ledgerv1.LedgerServiceClient, book product.Book) *product.Engine {
+func (e *env) engine(c ledgerv1.LedgerServiceClient, book *product.MemoryBook, products ...product.Product) *product.Engine {
 	e.t.Helper()
+	if len(products) == 0 {
+		products = []product.Product{product.WakalaSavingsV1(book), product.MurabahaV1()}
+	}
 	eng, err := product.NewEngine(product.Config{
-		Ledger: ledgerclient.New(c), Book: book,
-		Products: []product.Product{product.WakalaSavingsV1(), product.MurabahaV1()},
-		Logger:   slog.New(slog.DiscardHandler),
+		Ledger: ledgerclient.New(c), Book: book, Products: products,
+		Logger: slog.New(slog.DiscardHandler),
 	})
 	if err != nil {
 		e.t.Fatal(err)
@@ -224,6 +229,12 @@ func TestWakalaMonth(t *testing.T) {
 	b := product.Contract{ID: uuid.New(), Product: product.WakalaCode, CustomerID: uuid.New(), Currency: cur}
 	book := &product.MemoryBook{}
 	book.Add(a, b)
+	// The pool return equals the expected rate, so the true-up is zero and
+	// January pays exactly the expected profit.
+	if err := book.SetWakalaMonth(product.WakalaMonth{Month: "2027-01", ExpectedRate: "0.0325",
+		PublishedOn: "2026-12-20", PoolReturn: "0.0325"}); err != nil {
+		t.Fatal(err)
+	}
 	crash := &crashing{LedgerServiceClient: e.product}
 	eng, flaky := e.engine(e.product, book), e.engine(crash, book)
 
