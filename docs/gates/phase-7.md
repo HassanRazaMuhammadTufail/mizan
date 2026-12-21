@@ -3,8 +3,8 @@
 **Gate verdict: NOT PASSED.** The four build tasks (P7.1 to P7.4) and the
 gate task's harness scenarios and PCI scope note (P7.5) are merged, and both
 phase 7 scenarios pass in `make prove` on `develop`. What keeps the gate open:
-the cards service is not in compose, so the card journey cannot run on the
-local stack; card events are in an open pull request (#161); the README is in
+the cards service is not in compose on `develop` (PR #183, open, adds it), so
+the card journey cannot run on the local stack; card events are in an open pull request (#161); the README is in
 review (#115); issue #59 (P7.5) is still open. Nothing here is a PCI DSS claim.
 
 Last verified: 2026-12-21, against `develop` at `46225da`. Code and test names
@@ -24,7 +24,9 @@ customer is never credited twice.
 On `develop` this runs in `make prove` (`p7-5-card-journey`, with the cards
 processing engine in process) and in `TestCardProcessing`. It does not run on
 the compose stack: cardnet is in the `sims` profile, but the cards service is
-not in `compose.yaml`.
+not in `compose.yaml`. PR #183 (open) adds it; its smoke authorises and
+captures one card payment through cardnet, cards and the ledger, with no
+refund or chargeback.
 
 ## Gate criteria
 
@@ -42,7 +44,7 @@ chargeback.
 | Harness: no card number in any table or log (P7.5) | MET on develop (PR #157) | `make prove` on `46225da`: `p7-5-no-pan` 16/16 checks, PASS; control caught (a card number planted in a table and in a log line; both scans find it) |
 | PCI scope note (P7.5) | MET on develop (PR #157) | [pci-scope.md](../design/pci-scope.md): opens with "No PCI DSS claim" and says where the cardholder data environment would be |
 | Card events reach Kafka and the AML service | NOT BUILT on develop; PR #161 (open) | No service publishes on `develop` (phase 4). PR #161 adds `cards.events.v1` (tokens only). The AML consumer accepts a card channel on payment events, but nothing produces them, and no test feeds it card events from the cards service |
-| Cards service in `make up` | NOT BUILT | `cmd/cards` exists; `compose.yaml` has no cards service. cardnet runs with `make sims-up`, and its journeys cannot complete without an issuer |
+| Cards service in `make up` | NOT BUILT on develop; PR #183 (open) | `cmd/cards` exists; `compose.yaml` on `develop` has no cards service. cardnet runs with `make sims-up`, and its journeys cannot complete without an issuer. PR #183 adds cards and cardnet in a `cards` profile started by `make up`; its smoke issues a card directly, as the processing engine does, because there is no issuance API |
 | README and pages say what is true | MET in PR #115 (open) | The README on `develop` still lists phase 7 as planned |
 
 ## Reproduce

@@ -5,8 +5,9 @@ generator, the rule evaluation tool, the goAML-style export and the STR
 workflow are merged. The agent worker (#156), its evaluation and injection
 suite (#163) and the console screens (#151) are in open pull requests. The
 plan's demo (alert, agent draft, approval, file) cannot run end to end on
-`develop`: there is no agent, and no service publishes payment events. No
-accuracy figure for any live model exists. No harness scenario covers AML.
+`develop`: there is no agent, and no service publishes payment events
+(payments' outbox is PR #182, open). No accuracy figure for any live model
+exists. On `develop` no harness scenario covers AML; PR #181 (open) adds two.
 
 Last verified: 2026-12-21, against `develop` at `46225da`. Code and test names
 were read on that commit; `make prove` was run on it but has no AML scenario.
@@ -24,7 +25,9 @@ On `develop`, everything but the agent's draft is covered by tests: an alert
 from a synthetic pattern (`internal/aml/e2e` `TestEndToEnd`, which publishes
 the payment events itself), a person drafting the STR, a second officer
 approving, and the export (`TestStrLifecycle`). The AML service is not in
-compose.
+compose on `develop`. PR #183 (open) adds it (profile `events`); its smoke
+reads one structuring alert with five transfers as evidence, from
+`payment.settled` events the smoke publishes itself until PR #182 merges.
 
 ## Gate criteria
 
@@ -47,8 +50,8 @@ agent precision and recall on a labelled set; an injection pass/fail table.
 | goAML-style export (P5.6 part 1) | MET on develop (PR #127) | `internal/aml/goaml`: `TestGolden`, `TestDeterministic`, `TestHostileNarrative`, `TestRequiredFields`; `testdata/*.golden.xml` |
 | Export validated against the UAE FIU schema | NOT BUILT | The goAML XSD is not vendored and nothing was submitted anywhere ([goaml-export.md](../design/goaml-export.md), "Honesty first") |
 | Alert and STR screens in the console | MET in PR #151 (open) | Stacked on the console, PR #148 (open); see phase 6 |
-| Demo end to end | NOT BUILT | Needs #156 and #151, and payment events (phase 4, issue #38) |
-| Harness scenarios for phase 5 | NOT BUILT | `make prove` on `46225da` has no AML scenario. The AML evidence is package and end-to-end tests |
+| Demo end to end | NOT BUILT | Needs #156 and #151, and payment events (phase 4, issue #38; PR #182, open) |
+| Harness scenarios for phase 5 | NOT BUILT on develop; MET in PR #181 (open) | `make prove` on `46225da` has no AML scenario; on `develop` the AML evidence is package and end-to-end tests. PR #181 adds `p5-aml-typologies` (the AML service as `cmd/aml` wires it, real Kafka and Postgres; one planted instance of each of five typologies plus clean look-alikes; each raises exactly one alert, clean traffic none, a redelivery changes nothing) and `p5-str-four-eyes` (drafter's own approval refused, second officer approves, a draft cannot be exported, export byte-stable, customer and job callers refused every alert and STR call; export checked structurally only). Its description reports 23/23 checks for each, controls caught. The harness publishes the payment events itself, and `p5-str-four-eyes`'s control is a constructed observation because the database refuses the drafter's approval. The agent is not covered. Not re-run here |
 | README and pages say what is true | MET in PR #115 (open) | The README on `develop` still lists phase 5 as planned |
 
 ## Reproduce
@@ -67,8 +70,10 @@ them to get numbers; none are recorded here.
 ## What is simulated
 
 - All data is synthetic. Names are generated.
-- Payment events in the end-to-end test are published by the test, because no
-  service writes payment events yet.
+- Payment events in the end-to-end test, and in PR #181's scenarios, are
+  published by the test, because no service writes payment events on
+  `develop`. PR #182 (open) has payments publish them, with
+  `TestPaymentsToAMLEndToEnd` feeding the real AML consumer.
 - The agent (PR #156) calls DeepSeek behind an interface; no live call has
   been made. Sending alert data to an offshore provider would need a
   data-residency review in a real bank (PR #156 says so).
@@ -79,4 +84,6 @@ them to get numbers; none are recorded here.
 
 - The agent's provider is DeepSeek, as decided. It needs a data-residency and
   outsourcing review before any real use.
-- The AML service is not in compose and nothing in the local stack feeds it.
+- On `develop` the AML service is not in compose and nothing in the local
+  stack feeds it. PR #183 (open) adds it to compose; PR #182 (open) is what
+  would feed it from payments.

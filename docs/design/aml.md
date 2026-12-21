@@ -31,11 +31,12 @@ payments.events.v1 ──► inbox consumer ──► aml.movements (pending)
 
 ## Event contract
 
-Payments does not publish yet (P4.3), and no payment payload existed, so this
-task defines the one AML reads. It lives in `mizan.events.v1` next to the
-envelope. `PaymentSettled` is published once per payment, in the transaction
-that settles it, with event type `payment.settled`, aggregate `payment` and
-the payment id, producer `payments` and schema version 1.
+Payments does not publish on `develop` (P4.3; its outbox is in PR #182, not
+merged), and no payment payload existed, so this task defines the one AML
+reads. It lives in `mizan.events.v1` next to the envelope. `PaymentSettled`
+is published once per payment, in the transaction that settles it, with event
+type `payment.settled`, aggregate `payment` and the payment id, producer
+`payments` and schema version 1.
 
 It carries ids and amounts only. Each side (`PaymentParty`) is either a Mizan
 account, given as `customer_id` and `account_id`, or an account at another
@@ -296,8 +297,9 @@ counterparty name in it.
   the console screens, a Kong route with a role check, and the AI agent's
   draft (P5.3) calling DraftStr. ListStrs returns at most 200, unpaged.
 
-- Payments publishing `payment.settled` (P4.3). Until then the service has
-  nothing to read in the local stack.
+- Payments publishing `payment.settled` (P4.3): in PR #182, not merged
+  (stacked on #179). Until it merges the service has nothing to read in the
+  local stack.
 - Card events (phase 7) would map to the same movement shape (channel `card`).
 - Replaying late movements, engine snapshots, and running more than one
   engine efficiently.

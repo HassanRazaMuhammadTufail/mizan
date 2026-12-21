@@ -12,11 +12,11 @@ task P9.5 (issue #68). Neither is covered here.
 | Phase | Document | Gate verdict | What stands in the way |
 |---|---|---|---|
 | 2. Customers | [phase-2.md](phase-2.md) | NOT PASSED | Build work and scenarios are on `develop`; README in review (#115); customer events (#167); issues #23 and #24 still open |
-| 3. Payments and rail | [phase-3.md](phase-3.md) | NOT PASSED | Reconciliation not run daily (#153, #141); no XSD validation (#92); step-up is a mock; no model-based saga test |
-| 4. Outbox and Kafka | [phase-4.md](phase-4.md) | NOT PASSED | No service publishes on `develop` (#161, #167; payments not started, #38); tracing not wired into services (#170, #172, #176) |
-| 5. AML and the AI agent | [phase-5.md](phase-5.md) | NOT PASSED | Agent (#156) and its evaluation (#163); console screens (#151); no live model measured; no payment events |
-| 6. Console and Kong | [phase-6.md](phase-6.md) | NOT PASSED | Console (#148, #151), staff wiring (#174, #136), no browser test (#53); `make edge-check` not in CI |
-| 7. Cards | [phase-7.md](phase-7.md) | NOT PASSED | Scenarios and PCI note are on `develop`; cards service not in compose; card events (#161); issue #59 open |
+| 3. Payments and rail | [phase-3.md](phase-3.md) | NOT PASSED | Reconciliation not run daily (#153, #141; recon reads payments over gRPC in #177); XSDs not in CI, validated locally only, camt.053 fix in #180 (#92); step-up is a mock; no model-based saga test |
+| 4. Outbox and Kafka | [phase-4.md](phase-4.md) | NOT PASSED | No service publishes on `develop` (#161, #167, payments #182; issue #38); tracing not wired into services (#170, #172, #176, #179) |
+| 5. AML and the AI agent | [phase-5.md](phase-5.md) | NOT PASSED | Agent (#156) and its evaluation (#163); console screens (#151); no live model measured; payment events (#182); harness scenarios (#181) |
+| 6. Console and Kong | [phase-6.md](phase-6.md) | NOT PASSED | Console (#148, #151), staff wiring (#174, #136), no browser test (#53); `make edge-check` not in CI; staff API harness scenario (#181) |
+| 7. Cards | [phase-7.md](phase-7.md) | NOT PASSED | Scenarios and PCI note are on `develop`; cards service not in compose (#183); card events (#161); issue #59 open |
 | 8. End of day | [phase-8.md](phase-8.md) | NOT PASSED | `cmd/eod` close and product (#158), reconciliation (#153), breaks to suspense (#146) |
 
 ## Status words
@@ -40,6 +40,24 @@ were not re-run for these documents; CI runs the Go tests on every pull
 request. `make up && make smoke` was run on the same commit and printed
 `smoke: OK`. Results from open pull requests are as their descriptions report
 them.
+
+Since `46225da`, `develop` has moved on: PRs #146, #153, #158 and #161 have
+merged (`develop` at `f3bfcbc`). These documents have not been re-checked
+against that commit, so they still describe those four as open pull requests.
+
+Open pull requests these documents rely on, none merged (all as their
+descriptions report them, none re-run here):
+
+- #181: harness scenarios `p5-aml-typologies`, `p5-str-four-eyes` and
+  `p6-staff-roles` (phases 5 and 6).
+- #182: payments writes `payment.settled` to an outbox and publishes it to
+  `payments.events.v1` (phase 4, P4.3). Stacked on #179 (payments tracing).
+- #183: `make up` starts every service in compose and `make smoke` drives all
+  of them. It contains #174 through a merge of `develop`.
+- #180: the ISO 20022 golden files against the official XSDs, run locally;
+  camt.053 fixed (phase 3, #92).
+- #177: recon and eod's reconcile step read payments over gRPC instead of
+  payments' database (phase 3, #141 item 3).
 
 ## `make prove` on develop at 46225da
 
@@ -97,8 +115,13 @@ VERDICT: PASS
 
 The two negative-control runs fail on purpose (`double-count-replays` fails
 I2 and I6; `skip-idempotency` fails I2 to I6), and the verdict requires that.
-p3-8 is the only gate scenario without its own negative control. Phases 5 and 6
-have no harness scenario.
+p3-8 is the only gate scenario without its own negative control. On
+`46225da` phases 5 and 6 have no harness scenario. PR #181 (open) adds three:
+its description reports `p5-aml-typologies` 23/23, `p5-str-four-eyes` 23/23
+and `p6-staff-roles` 33/33 checks, each control caught, and `VERDICT: PASS`
+with all 15 gate scenarios. `p5-str-four-eyes`'s control is a constructed
+observation, because the database refuses the drafter's own approval. Those
+scenarios were not run for these documents.
 
 ## What is simulated, across all phases
 
