@@ -58,13 +58,14 @@ func New(c ledgerv1.LedgerServiceClient, service string) *Client {
 	return &Client{ledger: c, service: service}
 }
 
-// Dial connects to the ledger at addr. A nil creds is plaintext, for tests
+// Dial connects to the ledger at addr. opts (tracing: otel Provider.DialOptions) are
+// added after the transport credentials. A nil creds is plaintext, for tests
 // only. The connection is lazy.
-func Dial(addr string, creds credentials.TransportCredentials, service string) (*Client, *grpc.ClientConn, error) {
+func Dial(addr string, creds credentials.TransportCredentials, service string, opts ...grpc.DialOption) (*Client, *grpc.ClientConn, error) {
 	if creds == nil {
 		creds = insecure.NewCredentials()
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds))
+	conn, err := grpc.NewClient(addr, append([]grpc.DialOption{grpc.WithTransportCredentials(creds)}, opts...)...)
 	if err != nil {
 		return nil, nil, fmt.Errorf("ledgerclient: dial: %w", err)
 	}

@@ -26,6 +26,8 @@
 //	                     wait in ledger.outbox (docs/design/events.md)
 //	KAFKA_BROKERS        comma-separated seed brokers, host:port
 //	KAFKA_SERVER_NAME    the name the broker's certificate must carry, default "kafka"
+//	TRACING_ENDPOINT     OTLP/gRPC collector host:port; empty (default) = tracing off, see
+//	                     docs/design/tracing.md for TRACING_SAMPLE_RATIO and the rest
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s; in-flight worker calls get half of it
 package main
@@ -55,6 +57,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 // metricsName is the expvar name the worker metrics are published under.
@@ -77,6 +80,9 @@ type ledgerConfig struct {
 	Transit *seal.TransitConfig
 
 	Publisher publisherConfig
+
+	// Tracing is off unless TRACING_ENDPOINT is set (docs/design/tracing.md).
+	Tracing otel.Config
 }
 
 func loadLedgerConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (ledgerConfig, error) {
@@ -130,6 +136,12 @@ func loadLedgerConfig(lookup func(string) (string, bool), readFile func(string) 
 		problems = append(problems, err)
 	}
 
+	tc, terr := otel.LoadConfig(l)
+	if terr != nil {
+		problems = append(problems, terr)
+	}
+	c.Tracing = tc
+
 	var errs []error
 	if err := l.Err(); err != nil {
 		errs = append(errs, err) // already says "config: missing/invalid"
@@ -156,7 +168,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	log := logging.New(os.Stdout, cfg.Name, lc.LogLevel)
+	tracing, err := otel.Setup(ctx, cfg.Name, lc.Tracing, lc.TLS)
+	if err != nil {
+		return err
+	}
+	log := logging.WithTrace(logging.New(os.Stdout, cfg.Name, lc.LogLevel))
 	slog.SetDefault(log)
 
 	opts, identity, err := transport(lc, log)
@@ -171,6 +187,7 @@ func run(ctx context.Context) error {
 
 	svc := service.New(store.New(pool), identity, log)
 	opts.Reflection, opts.Logger = lc.Reflection, log
+	opts.Extra = tracing.ServerOptions()
 	srv := service.NewGRPCServer(svc, opts)
 
 	runner, sealer, err := workers(pool, lc, cfg.ShutdownTimeout, log)
@@ -205,7 +222,7 @@ func run(ctx context.Context) error {
 				defer close(workersDone)
 				_ = runner.Run(wctx)
 			}()
-			publisherDone, err := startPublisher(wctx, store.Schema, lc.Publisher, lc.TLS, lc.Insecure, log)
+			publisherDone, err := startPublisher(wctx, store.Schema, lc.Publisher, lc.TLS, lc.Insecure, tracing.TracerProvider(), log)
 			if err != nil {
 				_ = ln.Close()
 				stopWorkers()
@@ -233,6 +250,7 @@ func run(ctx context.Context) error {
 		},
 		OnShutdown: []func(context.Context) error{
 			func(context.Context) error { pool.Close(); return nil },
+			tracing.Shutdown,
 		},
 	})
 }

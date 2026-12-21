@@ -29,6 +29,9 @@ type ServerOptions struct {
 	Caller     CallerFunc
 	Reflection bool
 	Logger     *slog.Logger
+	// Extra are added to the grpc.NewServer options, e.g. tracing
+	// (otel Provider.ServerOptions).
+	Extra []grpc.ServerOption
 }
 
 // Server is the AML gRPC server with its health service.
@@ -57,11 +60,11 @@ func NewGRPCServer(svc amlv1.AmlServiceServer, o ServerOptions) *Server {
 		unary = append(unary, AuthorizeUnary(o.Policy, caller))
 		stream = append(stream, AuthorizeStream(o.Policy, caller))
 	}
-	gs := grpc.NewServer(
+	gs := grpc.NewServer(append([]grpc.ServerOption{
 		grpc.Creds(creds),
 		grpc.ChainUnaryInterceptor(unary...),
 		grpc.ChainStreamInterceptor(stream...),
-	)
+	}, o.Extra...)...)
 	amlv1.RegisterAmlServiceServer(gs, svc)
 	hs := health.NewServer()
 	hs.SetServingStatus(amlv1.AmlService_ServiceDesc.ServiceName, healthpb.HealthCheckResponse_SERVING)

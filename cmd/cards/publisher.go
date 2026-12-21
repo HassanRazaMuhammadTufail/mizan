@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/twmb/franz-go/pkg/kgo"
+	"go.opentelemetry.io/otel/trace"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
@@ -55,7 +56,7 @@ func loadPublisherConfig(l *config.Loader, lookup func(string) (string, bool)) (
 // principal the topic ACLs name), or in plaintext when insecure (tests). It
 // returns a channel closed when the publisher has stopped.
 func startPublisher(ctx context.Context, schema string, pc publisherConfig, files mtls.Files, insecure bool,
-	log *slog.Logger,
+	tp trace.TracerProvider, log *slog.Logger,
 ) (<-chan struct{}, error) {
 	done := make(chan struct{})
 	if !pc.enabled() {
@@ -73,7 +74,7 @@ func startPublisher(ctx context.Context, schema string, pc publisherConfig, file
 		tcfg.MinVersion = tls.VersionTLS13
 		opts = append(opts, kgo.DialTLSConfig(tcfg))
 	}
-	pub, err := outbox.New(outbox.Config{Schema: schema, DSN: pc.DSN, AllowInsecureForTests: insecure, Kafka: opts, Logger: log})
+	pub, err := outbox.New(outbox.Config{Schema: schema, DSN: pc.DSN, AllowInsecureForTests: insecure, Kafka: opts, Logger: log, TracerProvider: tp})
 	if err != nil {
 		return nil, err
 	}

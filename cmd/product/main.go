@@ -26,6 +26,8 @@
 //	GRPC_INSECURE_FOR_TESTS  "true" calls the ledger in plaintext. Tests only.
 //	SUPPLIER_ACCOUNT_CODE    settlement account Murabaha purchases are paid from,
 //	                     default settlement:aani:<currency>
+//	TRACING_ENDPOINT     OTLP/gRPC collector host:port; empty (default) = tracing off, see
+//	                     docs/design/tracing.md for TRACING_SAMPLE_RATIO and the rest
 //	LOG_LEVEL            debug, info, warn or error, default info
 package main
 
@@ -42,11 +44,13 @@ import (
 	"time"
 	_ "time/tzdata" // Asia/Dubai must load in a minimal image
 
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc/credentials"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/product"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/product/ledgerclient"
 )
@@ -60,6 +64,7 @@ type productConfig struct {
 	TLS              mtls.Files
 	Supplier         string
 	LogLevel         slog.Level
+	Tracing          otel.Config // off unless TRACING_ENDPOINT is set (docs/design/tracing.md)
 }
 
 func loadConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error), now time.Time) (productConfig, error) {
@@ -82,6 +87,11 @@ func loadConfig(lookup func(string) (string, bool), readFile func(string) ([]byt
 	if err := c.LogLevel.UnmarshalText([]byte(l.Optional("LOG_LEVEL", "info"))); err != nil {
 		problems = append(problems, errors.New("LOG_LEVEL (want debug, info, warn or error)"))
 	}
+	tc, terr := otel.LoadConfig(l)
+	if terr != nil {
+		problems = append(problems, terr)
+	}
+	c.Tracing = tc
 	dubai, err := time.LoadLocation("Asia/Dubai")
 	if err != nil {
 		return c, err
@@ -116,7 +126,22 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	log := logging.New(os.Stdout, ledgerclient.ServiceName, cfg.LogLevel)
+	tracing, err := otel.Setup(ctx, ledgerclient.ServiceName, cfg.Tracing, cfg.TLS)
+	if err != nil {
+		return err
+	}
+	// A one-shot job: flush the last spans before the process exits.
+	defer func() {
+		sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		defer cancel()
+		_ = tracing.Shutdown(sctx)
+	}()
+	if tp := tracing.TracerProvider(); tp != nil { // one trace for the whole run
+		var span trace.Span
+		ctx, span = tp.Tracer("mizan/product").Start(ctx, "product.run_day")
+		defer span.End()
+	}
+	log := logging.WithTrace(logging.New(os.Stdout, ledgerclient.ServiceName, cfg.LogLevel))
 	slog.SetDefault(log)
 
 	raw, err := os.ReadFile(cfg.BookFile) //nolint:gosec // the path is the operator's own configuration
@@ -137,7 +162,7 @@ func run(ctx context.Context) error {
 		}
 		creds = credentials.NewTLS(tcfg)
 	}
-	ledger, conn, err := ledgerclient.Dial(cfg.LedgerAddr, creds)
+	ledger, conn, err := ledgerclient.Dial(cfg.LedgerAddr, creds, tracing.DialOptions()...)
 	if err != nil {
 		return err
 	}
