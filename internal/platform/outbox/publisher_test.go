@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"math/rand"
 	"os"
 	"sync"
@@ -87,9 +88,36 @@ func startInfra() error {
 	}
 	cleanups = append(cleanups, infra.super.Close)
 
-	// Kafka must advertise the address the test reaches it at, which is
-	// known only once the port is mapped: the entrypoint waits for it.
-	kc, err := testcontainers.Run(ctx, kafkaImage,
+	// Kafka occasionally exits during start-up on a busy runner; a start is
+	// tried up to three times, and a failure carries the end of Kafka's log.
+	var kc testcontainers.Container
+	for attempt := 1; ; attempt++ {
+		kc, err = startKafka(ctx)
+		if err == nil {
+			break
+		}
+		if kc != nil {
+			err = fmt.Errorf("%w; kafka log: %s", err, containerLogTail(ctx, kc))
+			_ = testcontainers.TerminateContainer(kc)
+		}
+		if attempt == 3 {
+			return fmt.Errorf("start kafka: %w", err)
+		}
+	}
+	cleanups = append(cleanups, func() { _ = testcontainers.TerminateContainer(kc) })
+	ep, err := kc.PortEndpoint(ctx, "9093/tcp", "")
+	if err != nil {
+		return err
+	}
+	infra.brokers = []string{ep}
+	return nil
+}
+
+// startKafka runs the single-node test broker. Kafka must advertise the
+// address the test reaches it at, which is known only once the port is
+// mapped: the entrypoint waits for it.
+func startKafka(ctx context.Context) (testcontainers.Container, error) {
+	return testcontainers.Run(ctx, kafkaImage,
 		testcontainers.WithExposedPorts("9093/tcp"),
 		testcontainers.WithEnv(map[string]string{
 			"KAFKA_NODE_ID":                                  "1",
@@ -125,18 +153,20 @@ func startInfra() error {
 			}},
 		}),
 	)
-	if kc != nil {
-		cleanups = append(cleanups, func() { _ = testcontainers.TerminateContainer(kc) })
-	}
+}
+
+// containerLogTail returns the last 2 KB of a container's log, for errors.
+func containerLogTail(ctx context.Context, c testcontainers.Container) string {
+	rc, err := c.Logs(ctx)
 	if err != nil {
-		return fmt.Errorf("start kafka: %w", err)
+		return "(no log: " + err.Error() + ")"
 	}
-	ep, err := kc.PortEndpoint(ctx, "9093/tcp", "")
-	if err != nil {
-		return err
+	defer func() { _ = rc.Close() }()
+	b, _ := io.ReadAll(io.LimitReader(rc, 1<<20))
+	if len(b) > 2048 {
+		b = b[len(b)-2048:]
 	}
-	infra.brokers = []string{ep}
-	return nil
+	return string(b)
 }
 
 func dsn(user, pass string) string {
@@ -381,7 +411,8 @@ func (e *env) consume(t *testing.T, want int, idle time.Duration) []consumed {
 	defer cl.Close()
 	var out []consumed
 	distinct := map[string]bool{}
-	deadline := time.Now().Add(90 * time.Second)
+	start := time.Now()
+	deadline := start.Add(90 * time.Second)
 	for time.Now().Before(deadline) {
 		wait := idle
 		if len(distinct) >= want {
@@ -403,7 +434,10 @@ func (e *env) consume(t *testing.T, want int, idle time.Duration) []consumed {
 			distinct[env.GetEventId()] = true
 			out = append(out, consumed{env: &env, key: string(r.Key), partition: r.Partition})
 		})
-		if n == 0 {
+		// A quiet poll ends the read only once something has arrived, or after
+		// 30s of nothing: under load the first fetch can be slower than idle,
+		// and stopping then would report every event missing.
+		if n == 0 && (len(out) > 0 || time.Since(start) > 30*time.Second) {
 			return out
 		}
 	}
