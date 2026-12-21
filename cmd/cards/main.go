@@ -32,6 +32,12 @@
 //	AUTH_VALIDITY        how long a hold lasts, default 192h (7 days + 1)
 //	EXCHANGE_TIMEOUT     bound on one network exchange, default 10s
 //	RECOVERY_INTERVAL    how often pending card work is finished, default 30s
+//	OUTBOX_DATABASE_URL(_FILE)  Postgres DSN of a mizan_cards_publisher login,
+//	                     sslmode=verify-full (secret). With KAFKA_BROKERS, runs the
+//	                     outbox publisher; with neither, publishing is off and events
+//	                     wait in cards.outbox (docs/design/events.md)
+//	KAFKA_BROKERS        comma-separated seed brokers, host:port
+//	KAFKA_SERVER_NAME    the name the broker's certificate must carry, default "kafka"
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s
 package main
@@ -79,6 +85,8 @@ type cardsConfig struct {
 	AuthValidity         time.Duration
 	ExchangeTimeout      time.Duration
 	RecoveryEvery        time.Duration
+
+	Publisher publisherConfig
 }
 
 func loadCardsConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (cardsConfig, error) {
@@ -123,6 +131,9 @@ func loadCardsConfig(lookup func(string) (string, bool), readFile func(string) (
 	c.AuthValidity = duration("AUTH_VALIDITY", "192h", time.Hour)
 	c.ExchangeTimeout = duration("EXCHANGE_TIMEOUT", "10s", time.Second)
 	c.RecoveryEvery = duration("RECOVERY_INTERVAL", "30s", time.Second)
+	if c.Publisher, err = loadPublisherConfig(l, lookup); err != nil {
+		problems = append(problems, err)
+	}
 
 	var errs []error
 	if err := l.Err(); err != nil {
@@ -223,6 +234,14 @@ func run(ctx context.Context) error {
 				_ = ln.Close()
 				return err
 			}
+			pctx, stopPublisher := context.WithCancel(ctx)
+			publisherDone, err := startPublisher(pctx, store.Schema, cc.Publisher, cc.TLS, cc.LedgerInsecure, log)
+			if err != nil {
+				stopPublisher()
+				_, _ = ln.Close(), cln.Close()
+				return err
+			}
+			defer func() { stopPublisher(); <-publisherDone }()
 			log.Info("card network listeners", "iso", ln.Addr().String(), "chargebacks", cln.Addr().String(), "network", cc.NetworkName)
 			errc := make(chan error, 2)
 			go func() { errc <- isoLn.Serve(ln) }()

@@ -20,6 +20,12 @@
 //	                     this long (e.g. 5m), for demos. Not with DAY_CLOSE_CUTOFF.
 //	OPENBAO_ADDR         if set, day seals are signed through OpenBao transit; see
 //	                     seal.LoadTransitConfig for OPENBAO_TOKEN(_FILE) and the rest
+//	OUTBOX_DATABASE_URL(_FILE)  Postgres DSN of a mizan_ledger_publisher login,
+//	                     sslmode=verify-full (secret). With KAFKA_BROKERS, runs the
+//	                     outbox publisher; with neither, publishing is off and events
+//	                     wait in ledger.outbox (docs/design/events.md)
+//	KAFKA_BROKERS        comma-separated seed brokers, host:port
+//	KAFKA_SERVER_NAME    the name the broker's certificate must carry, default "kafka"
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s; in-flight worker calls get half of it
 package main
@@ -69,6 +75,8 @@ type ledgerConfig struct {
 
 	// Transit is set when OPENBAO_ADDR is: day seals are then signed.
 	Transit *seal.TransitConfig
+
+	Publisher publisherConfig
 }
 
 func loadLedgerConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (ledgerConfig, error) {
@@ -116,6 +124,10 @@ func loadLedgerConfig(lookup func(string) (string, bool), readFile func(string) 
 	if addr, ok := lookup("OPENBAO_ADDR"); ok && addr != "" {
 		tc := seal.LoadTransitConfig(l)
 		c.Transit = &tc
+	}
+	var err error
+	if c.Publisher, err = loadPublisherConfig(l, lookup); err != nil {
+		problems = append(problems, err)
 	}
 
 	var errs []error
@@ -193,6 +205,13 @@ func run(ctx context.Context) error {
 				defer close(workersDone)
 				_ = runner.Run(wctx)
 			}()
+			publisherDone, err := startPublisher(wctx, store.Schema, lc.Publisher, lc.TLS, lc.Insecure, log)
+			if err != nil {
+				_ = ln.Close()
+				stopWorkers()
+				<-workersDone
+				return err
+			}
 
 			stopped := make(chan struct{})
 			go func() {
@@ -205,6 +224,7 @@ func run(ctx context.Context) error {
 			err = srv.Serve(ln)
 			stopWorkers()
 			<-workersDone
+			<-publisherDone
 			if ctx.Err() != nil {
 				<-stopped
 				return nil

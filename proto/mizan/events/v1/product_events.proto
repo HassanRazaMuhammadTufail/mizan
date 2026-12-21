@@ -1,0 +1,74 @@
+// Product contract event payloads, version 1. docs/design/events.md lists
+// every event, its aggregate and its topic.
+//
+// The product engine keeps no database of its own: the ledger is its only
+// state (docs/design/product-engine.md). So these are written by the
+// ledger, to its outbox, in the same transaction as the product's posting,
+// and travel on ledger.events.v1 next to that posting's TransactionPosted.
+// Which posting means what is the product engine's knowledge
+// (internal/product/contractevents), from the posting's code and
+// idempotency key.
+//
+// Ids, dates and amounts only, never personal data (ADR-007).
+syntax = "proto3";
+
+package mizan.events.v1;
+
+import "google/type/date.proto";
+
+option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1;eventsv1";
+
+// ProfitAccrualPosted says a contract's profit was recognised: a Wakala
+// day's expected profit accrued or a month's true-up, or a Murabaha
+// instalment's deferred profit released to income.
+//
+// Envelope: event_type "contract.accrual_posted", aggregate_type
+// "contract", aggregate_id the contract id.
+message ProfitAccrualPosted {
+  // The contract, also the envelope's aggregate_id.
+  string contract_id = 1;
+  // The product code on the contract's accounts: "wakala_savings" or
+  // "murabaha".
+  string product_code = 2;
+  AccrualKind kind = 3;
+  // The ledger transaction that posted it (see its TransactionPosted for
+  // the entries).
+  string transaction_id = 4;
+  // The business day it was booked into.
+  google.type.Date effective_date = 5;
+  // What it is for: the accrual day ("2026-12-21"), the true-up month
+  // ("2026-12"), or the instalment number or "settlement" for a release.
+  string period = 6;
+  // The transaction's total, the sum of its debit entries, in minor units.
+  int64 amount_minor = 7;
+  string currency = 8;
+}
+
+// AccrualKind is what an accrual posting is.
+enum AccrualKind {
+  ACCRUAL_KIND_UNSPECIFIED = 0;
+  // A Wakala day's expected profit.
+  ACCRUAL_KIND_DAILY = 1;
+  // A Wakala month's true-up against the actual rate.
+  ACCRUAL_KIND_TRUE_UP = 2;
+  // Murabaha deferred profit released to income.
+  ACCRUAL_KIND_PROFIT_RELEASE = 3;
+}
+
+// ProfitDistributed says a contract's profit was paid to the customer: a
+// Wakala month's payout from the profit payable into the savings account.
+//
+// Envelope: event_type "contract.profit_distributed", aggregate_type
+// "contract", aggregate_id the contract id.
+message ProfitDistributed {
+  // The contract, also the envelope's aggregate_id.
+  string contract_id = 1;
+  string product_code = 2;
+  string transaction_id = 3;
+  google.type.Date effective_date = 4;
+  // The month paid, "2026-12".
+  string period = 5;
+  // The amount paid, in minor units.
+  int64 amount_minor = 6;
+  string currency = 7;
+}

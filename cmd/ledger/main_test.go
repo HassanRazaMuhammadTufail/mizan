@@ -111,3 +111,28 @@ func TestTransport(t *testing.T) {
 		t.Errorf("identity = %T", id)
 	}
 }
+
+func TestConfigPublisher(t *testing.T) {
+	c, err := loadLedgerConfig(env(tlsEnv), noFiles)
+	if err != nil || c.Publisher.enabled() {
+		t.Fatalf("default: publishing on (%+v) or %v", c.Publisher, err)
+	}
+	c, err = loadLedgerConfig(env(with(tlsEnv, "OUTBOX_DATABASE_URL", "postgres://p@db/ledger", "KAFKA_BROKERS", "k1:9093, k2:9093")), noFiles)
+	if err != nil || !c.Publisher.enabled() || len(c.Publisher.Brokers) != 2 || c.Publisher.ServerName != "kafka" {
+		t.Fatalf("publisher = %+v, %v", c.Publisher, err)
+	}
+	for _, kv := range [][]string{{"OUTBOX_DATABASE_URL", "postgres://p@db/ledger"}, {"KAFKA_BROKERS", "k1:9093"}} {
+		if _, err := loadLedgerConfig(env(with(tlsEnv, kv...)), noFiles); err == nil || !strings.Contains(err.Error(), "go together") {
+			t.Errorf("%s alone: %v", kv[0], err)
+		}
+	}
+}
+
+func TestPublisherOffKeepsEvents(t *testing.T) {
+	done, err := startPublisher(t.Context(), "ledger", publisherConfig{}, mtlstest.NewCA(t, "ca").Issue("ledger"), false,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done // returns at once: nothing to run, nothing dropped
+}

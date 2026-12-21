@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,18 +18,21 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/twmb/franz-go/pkg/kgo"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
 
+	eventsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1"
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cardnet"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/cardstest"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/processing"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/store"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/store/sqlcgen"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/tokens"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso8583"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/ledgertest"
@@ -36,6 +40,7 @@ import (
 	ledgerstore "github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls/mtlstest"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/outbox"
 )
 
 type syncBuffer struct {
@@ -759,6 +764,108 @@ func TestCardProcessing(t *testing.T) {
 			if resp.StatusCode != http.StatusForbidden {
 				t.Fatalf("%s: HTTP %d, want 403", name, resp.StatusCode)
 			}
+		}
+	})
+
+	t.Run("every decision has exactly one event, written with it", func(t *testing.T) {
+		count := func(q string) int {
+			t.Helper()
+			var n int
+			if err := e.cdb.Super.QueryRow(ctx, q).Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			return n
+		}
+		ev := func(typ string) int {
+			return count("SELECT count(*) FROM cards.outbox WHERE event_type = '" + typ + "'")
+		}
+		// Every 0100 or 0120 finished on an authorisation decides it once;
+		// those answered without deciding anything write nothing.
+		if got, want := ev(processing.TypeDecided), count(`SELECT count(*) FROM cards.messages
+			WHERE mti IN ('0100', '0120') AND state = 'done' AND auth_id IS NOT NULL
+			AND coalesce(outcome, '') NOT IN ('authorisation already decided by stand-in',
+			                                  'stand-in for a card Mizan cannot find')`); got == 0 || got != want {
+			t.Errorf("decided events %d, decisions %d", got, want)
+		}
+		if got, want := ev(processing.TypeCaptureSettled), count(`SELECT count(*) FROM cards.messages
+			WHERE mti = '0220' AND state = 'done'`); got == 0 || got != want {
+			t.Errorf("capture events %d, done captures %d", got, want)
+		}
+		if got, want := ev(processing.TypeRefunded), count(`SELECT count(*) FROM cards.messages
+			WHERE mti = '0200' AND state = 'done' AND effect_minor > 0`); got == 0 || got != want {
+			t.Errorf("refund events %d, refunds %d", got, want)
+		}
+		if got, want := ev(processing.TypeChargebackPosted), count(`SELECT count(*) FROM cards.disputes
+			WHERE state <> 'pending'`); got == 0 || got != want {
+			t.Errorf("chargeback events %d, decided disputes %d", got, want)
+		}
+		if n := count(`SELECT count(*) FROM (SELECT aggregate_id FROM cards.outbox GROUP BY aggregate_id
+			HAVING max(sequence) <> count(*)) g`); n != 0 {
+			t.Errorf("%d authorisations with a gap in their event sequence", n)
+		}
+		if n := count(`SELECT count(*) FROM cards.outbox WHERE producer <> 'cards' OR topic <> 'cards.events.v1'
+			OR aggregate_type <> 'card_authorisation'`); n != 0 {
+			t.Errorf("%d events with the wrong producer, topic or aggregate", n)
+		}
+
+		// The outbox write shares the transaction: rolled back, nothing stays.
+		st, err := store.New(e.cdb.App)
+		if err != nil {
+			t.Fatal(err)
+		}
+		before := count("SELECT count(*) FROM cards.outbox")
+		boom := errors.New("roll back")
+		err = st.TxEvents(ctx, func(_ *sqlcgen.Queries, emit store.Emit) error {
+			if err := emit(outbox.Event{AggregateType: "card_authorisation", AggregateID: uuid.NewString(),
+				Type: processing.TypeDecided, Payload: &eventsv1.AuthorisationDecided{}}); err != nil {
+				return err
+			}
+			return boom
+		})
+		if !errors.Is(err, boom) {
+			t.Fatal(err)
+		}
+		if after := count("SELECT count(*) FROM cards.outbox"); after != before {
+			t.Fatalf("rolled-back transaction left %d outbox rows", after-before)
+		}
+	})
+
+	t.Run("the publisher delivers the card events to Kafka", func(t *testing.T) {
+		brokers := cardstest.StartKafka(t)
+		cardstest.CreateTopic(t, brokers, store.Topic)
+		var want int
+		if err := e.cdb.Super.QueryRow(ctx, "SELECT count(*) FROM cards.outbox").Scan(&want); err != nil {
+			t.Fatal(err)
+		}
+		pub, err := outbox.New(outbox.Config{Schema: store.Schema, DSN: e.cdb.Publisher, AllowInsecureForTests: true,
+			Kafka: []kgo.Opt{kgo.SeedBrokers(brokers...)}, LeaseRetry: 100 * time.Millisecond})
+		if err != nil {
+			t.Fatal(err)
+		}
+		pctx, stop := context.WithCancel(ctx)
+		done := make(chan error, 1)
+		go func() { done <- pub.Run(pctx) }()
+		got := cardstest.Consume(t, brokers, store.Topic, want)
+		stop()
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		for _, env := range got {
+			if env.GetProducer() != "cards" || env.GetPayload() == nil || env.GetSequence() == 0 {
+				t.Fatalf("envelope %v", env)
+			}
+			e.mu.Lock()
+			for _, p := range e.pans {
+				if bytes.Contains(env.GetPayload().GetValue(), []byte(p)) {
+					e.mu.Unlock()
+					t.Fatal("a card number reached an event")
+				}
+			}
+			e.mu.Unlock()
+		}
+		var left int
+		if err := e.cdb.Super.QueryRow(ctx, "SELECT count(*) FROM cards.outbox WHERE published_at IS NULL").Scan(&left); err != nil || left != 0 {
+			t.Fatalf("%d rows left unpublished (%v)", left, err)
 		}
 	})
 

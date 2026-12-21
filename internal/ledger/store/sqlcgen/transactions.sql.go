@@ -177,32 +177,6 @@ func (q *Queries) InsertEntry(ctx context.Context, arg InsertEntryParams) error 
 	return err
 }
 
-const insertOutboxEvent = `-- name: InsertOutboxEvent :exec
-INSERT INTO ledger.outbox (event_id, topic, aggregate_id, event_type, payload, headers)
-VALUES ($1, $2, $3, $4, $5, $6)
-`
-
-type InsertOutboxEventParams struct {
-	EventID     uuid.UUID
-	Topic       string
-	AggregateID uuid.UUID
-	EventType   string
-	Payload     []byte
-	Headers     []byte
-}
-
-func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventParams) error {
-	_, err := q.db.Exec(ctx, insertOutboxEvent,
-		arg.EventID,
-		arg.Topic,
-		arg.AggregateID,
-		arg.EventType,
-		arg.Payload,
-		arg.Headers,
-	)
-	return err
-}
-
 const insertTransaction = `-- name: InsertTransaction :one
 
 INSERT INTO ledger.transactions (id, kind, code, idempotency_key, request_hash, pending_id,
@@ -234,7 +208,8 @@ type InsertTransactionRow struct {
 }
 
 // Transaction and entry queries. Write order is fixed by the schema:
-// LockAccounts, InsertTransaction, InsertEntry (one per leg), InsertOutboxEvent.
+// LockAccounts, InsertTransaction, InsertEntry (one per leg), then the outbox
+// (store/events.go, through ledger.outbox_write from migration 00006).
 // effective_date, posted_at, created_xid and initiated_* are set by the
 // database and are not insertable.
 func (q *Queries) InsertTransaction(ctx context.Context, arg InsertTransactionParams) (InsertTransactionRow, error) {

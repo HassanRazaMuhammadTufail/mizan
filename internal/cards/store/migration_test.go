@@ -7,7 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/cards/tokens"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/outbox"
 )
 
 const (
@@ -64,5 +66,18 @@ func TestMigrationHasGuardAndDown(t *testing.T) {
 	}
 	if !strings.Contains(s[down:], "DROP SCHEMA cards CASCADE") || !strings.Contains(s[down:], "REVOKE CONNECT") {
 		t.Fatal("Down must revoke CONNECT and drop the schema")
+	}
+}
+
+// TestMigrationOutboxBlockIsCurrent fails if the outbox fragment in cards
+// migration 00002 differs from what outbox.SQL("cards") renders now.
+func TestMigrationOutboxBlockIsCurrent(t *testing.T) {
+	_, file, _, _ := runtime.Caller(0)
+	b, err := os.ReadFile(filepath.Join(filepath.Dir(file), "..", "..", "..", "migrations/cards/00002_outbox.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := outbox.CheckBlock(string(b), store.Schema); err != nil {
+		t.Fatal(err)
 	}
 }

@@ -6,10 +6,13 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/store"
 )
 
 // ExpireHolds voids holds whose expires_at has passed, through
-// ledger.expire_holds(batch).
+// ledger.expire_holds(batch) (store.ExpireHolds, which also writes each
+// void's HoldVoided event in the same transaction).
 //
 // Concurrency: the function picks a batch of unresolved expired holds, locks
 // every non-hot account they touch in id order (the same order postings use),
@@ -37,8 +40,9 @@ func (j ExpireHolds) Tick(ctx context.Context, env Env) error {
 	batch := orInt(j.Batch, 100)
 	for round := 0; round < orInt(j.MaxRounds, 50); round++ {
 		var n int
-		err := env.InTx(ctx, func(tx pgx.Tx) error {
-			return tx.QueryRow(ctx, `SELECT ledger.expire_holds($1)`, batch).Scan(&n)
+		err := env.InTx(ctx, func(tx pgx.Tx) (err error) {
+			n, err = store.ExpireHolds(ctx, tx, batch)
+			return err
 		})
 		if err != nil {
 			return fmt.Errorf("expire holds: %w", err)

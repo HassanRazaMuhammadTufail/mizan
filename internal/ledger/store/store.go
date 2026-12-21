@@ -155,29 +155,27 @@ func (s *Store) ListEntries(ctx context.Context, id db.Identity, accountID uuid.
 // Leg is one entry to insert.
 type Leg = sqlcgen.InsertEntryParams
 
-// Event is one outbox row to insert with the transaction.
-type Event = sqlcgen.InsertOutboxEventParams
-
 // PostParams describe one transaction to record.
 type PostParams struct {
 	Txn sqlcgen.InsertTransactionParams
 	// Legs of the transaction. Empty for a void.
 	Legs []Leg
-	// Events go to the outbox in the same database transaction.
-	Events []Event
 }
 
 // Posted is what the database set on the new transaction.
 type Posted = sqlcgen.InsertTransactionRow
 
 // Post records a transaction in the order the schema requires: lock the
-// accounts, insert the transaction, insert its entries, queue its events.
-// The balance, status and funds rules fire as the rows go in and at commit;
-// their errors come back as ledgererr statuses. A used idempotency key
-// returns ErrIdempotencyKeyExists.
+// accounts, insert the transaction, insert its entries, then write its
+// events to the outbox (events.go), all in one database transaction, so an
+// event exists if and only if the transaction committed. The balance,
+// status and funds rules fire as the rows go in and at commit; their errors
+// come back as ledgererr statuses. A used idempotency key returns
+// ErrIdempotencyKeyExists.
 func (s *Store) Post(ctx context.Context, id db.Identity, p PostParams) (Posted, error) {
 	var out Posted
-	err := s.run(ctx, id, func(q *sqlcgen.Queries) error {
+	err := s.runTx(ctx, id, func(tx pgx.Tx) error {
+		q := sqlcgen.New(tx)
 		ids := make([]uuid.UUID, 0, len(p.Legs))
 		for _, l := range p.Legs {
 			ids = append(ids, l.AccountID)
@@ -195,12 +193,7 @@ func (s *Store) Post(ctx context.Context, id db.Identity, p PostParams) (Posted,
 				return err
 			}
 		}
-		for _, e := range p.Events {
-			if err := q.InsertOutboxEvent(ctx, e); err != nil {
-				return err
-			}
-		}
-		return nil
+		return postEvents(ctx, tx, p, out)
 	})
 	return out, err
 }

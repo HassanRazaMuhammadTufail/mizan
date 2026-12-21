@@ -1,5 +1,6 @@
 -- Transaction and entry queries. Write order is fixed by the schema:
--- LockAccounts, InsertTransaction, InsertEntry (one per leg), InsertOutboxEvent.
+-- LockAccounts, InsertTransaction, InsertEntry (one per leg), then the outbox
+-- (store/events.go, through ledger.outbox_write from migration 00006).
 -- effective_date, posted_at, created_xid and initiated_* are set by the
 -- database and are not insertable.
 
@@ -13,10 +14,6 @@ RETURNING effective_date, posted_at, initiated_service, initiated_actor;
 -- name: InsertEntry :exec
 INSERT INTO ledger.entries (transaction_id, account_id, currency, side, amount)
 VALUES ($1, $2, $3, $4, $5);
-
--- name: InsertOutboxEvent :exec
-INSERT INTO ledger.outbox (event_id, topic, aggregate_id, event_type, payload, headers)
-VALUES ($1, $2, $3, $4, $5, $6);
 
 -- name: GetTransaction :one
 SELECT id, kind, code, idempotency_key, request_hash, pending_id, expires_at, reverses_id,

@@ -97,3 +97,27 @@ type CardsMessage struct {
 	ReceivedAt       pgtype.Timestamptz
 	DoneAt           pgtype.Timestamptz
 }
+
+type CardsOutbox struct {
+	ID            int64
+	EventID       uuid.UUID
+	Topic         string
+	AggregateType string
+	AggregateID   string
+	Sequence      int64
+	EventType     string
+	SchemaVersion int32
+	Producer      string
+	OccurredAt    pgtype.Timestamptz
+	PayloadType   string
+	Payload       []byte
+	Traceparent   string
+	Tracestate    string
+	PublishedAt   pgtype.Timestamptz
+}
+
+type CardsOutboxSequence struct {
+	AggregateType string
+	AggregateID   string
+	LastSequence  int64
+}

@@ -51,6 +51,9 @@ type DB struct {
 	Super *pgxpool.Pool
 	// App logs in as mizan_cards_app_login.
 	App *pgxpool.Pool
+	// Publisher is the DSN of mizan_cards_publisher_login, for the outbox
+	// publisher.
+	Publisher string
 }
 
 // RepoRoot is found from this file's location.
@@ -113,6 +116,7 @@ func NewDB(t testing.TB) DB {
 	for _, q := range []string{
 		fmt.Sprintf("ALTER ROLE mizan_cards_migrate PASSWORD '%s'", password),
 		fmt.Sprintf("ALTER ROLE mizan_cards_app_login PASSWORD '%s'", password),
+		fmt.Sprintf("ALTER ROLE mizan_cards_publisher_login PASSWORD '%s'", password),
 	} {
 		if _, err := out.Super.Exec(ctx, q); err != nil {
 			t.Fatal(err)
@@ -131,6 +135,7 @@ func NewDB(t testing.TB) DB {
 		t.Fatalf("migrate: %v", err)
 	}
 	out.App = open("mizan_cards_app_login", password)
+	out.Publisher = dsn("mizan_cards_publisher_login", password)
 	return out
 }
 

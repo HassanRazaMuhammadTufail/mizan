@@ -211,7 +211,7 @@ func (e *Engine) finishAuthorise(ctx context.Context, row sqlcgen.CardsMessage, 
 			return err
 		}
 	}
-	if err := e.markDone(ctx, row, steps, 0, code, resp, outcome, &a); err != nil {
+	if err := e.markDone(ctx, row, steps, 0, code, resp, outcome, &a, decidedEvent(a, false)); err != nil {
 		return err
 	}
 	e.log.Info("authorisation", "auth", a.ID.String(), "token", a.Token, "stan", row.Stan, "rrn", row.Rrn,
@@ -335,7 +335,7 @@ func (e *Engine) finishStandIn(ctx context.Context, row sqlcgen.CardsMessage, st
 			addFlag(&a, flagStandInUnfunded)
 		}
 	}
-	if err := e.markDone(ctx, row, steps, 0, netCode, nil, "stand-in advice applied", &a); err != nil {
+	if err := e.markDone(ctx, row, steps, 0, netCode, nil, "stand-in advice applied", &a, decidedEvent(a, true)); err != nil {
 		return err
 	}
 	e.log.Warn("stand-in advice", "auth", a.ID.String(), "stan", row.Stan, "rrn", row.Rrn, "network_code", netCode, "flags", a.Flags)

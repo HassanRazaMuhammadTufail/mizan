@@ -72,3 +72,19 @@ func TestConfigRejectsBadValues(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigPublisher(t *testing.T) {
+	c, err := loadCardsConfig(env(base), noFiles)
+	if err != nil || c.Publisher.enabled() {
+		t.Fatalf("default: publishing on (%+v) or %v", c.Publisher, err)
+	}
+	c, err = loadCardsConfig(env(with(map[string]string{"OUTBOX_DATABASE_URL": "postgres://p@db/cards", "KAFKA_BROKERS": "k:9093",
+		"KAFKA_SERVER_NAME": "broker"})), noFiles)
+	if err != nil || !c.Publisher.enabled() || c.Publisher.ServerName != "broker" {
+		t.Fatalf("publisher = %+v, %v", c.Publisher, err)
+	}
+	if _, err := loadCardsConfig(env(with(map[string]string{"KAFKA_BROKERS": "k:9093"})), noFiles); err == nil ||
+		!strings.Contains(err.Error(), "go together") {
+		t.Errorf("brokers alone: %v", err)
+	}
+}
