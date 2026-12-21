@@ -45,7 +45,7 @@ GOOSE_EOD = PGPASSWORD="$$(cat .secrets/eod_migrate_password)" \
 
 .PHONY: ready help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up down \
-        kafka-up kafka-init kafka-check edge-config edge-up edge-check console-test console-gen-check migrate migrate-status ledger-login customers-login payments-login \
+        kafka-up kafka-init kafka-check edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
         eod-login ledger-dsn service-dsns payments-env ledger-ready services-ready sims-up statements product-run eod-run smoke demo
 
 help: ## List targets
@@ -182,7 +182,7 @@ eod-run: eod-login ## Run the end-of-day orchestrator: ARGS='run -date open -sta
 # outbound payment over the rail through payments, then the ledger balances.
 # deploy/smoke runs in the pinned Go container on the compose network.
 smoke: ## Smoke the running stack: customers, internal transfer, outbound over the rail, ledger balances
-	docker run --rm --network mizan_default \
+	docker run --rm --network "$${COMPOSE_PROJECT_NAME:-mizan}_default" \
 	  -v "$(CURDIR)":/src:ro -w /src -v "$(CURDIR)/.certs:/certs:ro" \
 	  -v "$(CURDIR)/.secrets/payments_database_url:/run/secrets/payments_database_url:ro" \
 	  -v mizan-gomod:/go/pkg/mod -v mizan-gocache:/root/.cache/go-build \
@@ -222,6 +222,13 @@ edge-up: edge-config ## Start Kong, Keycloak, the staff API and the console (pro
 # pinned Playwright image (no host Node or browser needed).
 console-test: ## Console: typecheck, unit tests, build, Playwright (Docker)
 	console/test/e2e/run-in-docker.sh
+
+# The console's main staff path in a browser against the real stack, not the
+# mock: its own compose project (mizane2e) with the core and edge profiles,
+# make smoke's customer, Keycloak's login pages, then down -v (KEEP=1 keeps
+# the stack). See console/test/stack/run.sh.
+console-e2e: ## Console main path in Chromium against the real stack, own project mizane2e, torn down after (Docker)
+	console/test/stack/run.sh
 
 # The console's generated TypeScript (console/src/gen) from the same protos
 # as the Go code, with the pinned buf and the lockfile's protoc-gen-es. Needs

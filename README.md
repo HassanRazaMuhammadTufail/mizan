@@ -176,6 +176,7 @@ What runs where:
 | card network simulator | `make sims-up`; its issuer (the cards service) is not built, so journeys cannot complete |
 | Kafka | `make kafka-up`; no service publishes to it yet |
 | Kong, Keycloak | `make edge-up` |
+| console main path in Chromium (Keycloak login, customer lookup, maker-checker, an analyst refused) | `make console-e2e`: its own stack (project `mizane2e`), removed afterwards |
 
 ## Licence
 

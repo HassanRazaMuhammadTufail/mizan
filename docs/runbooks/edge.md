@@ -362,29 +362,54 @@ What it proves:
 
 ## The console against the real stack
 
-What was run for #136 (not a make target: the console's Playwright suite
-runs against its mock server, whose `/__mock` endpoints and fake Keycloak a
-real stack does not have). With `make up` and `make edge-up` running, a
-Playwright script in the pinned Playwright image on the Docker host's
-network (`--network host`, so `staff.localhost:8443` and `localhost:8543` are
-the published ports; the local CA is not in the browser's store, so it ran
-with `ignoreHTTPSErrors`) signed in through the real Keycloak login page with
-each demo user's password and TOTP (from `.secrets/`), checked PKCE S256 and
-the exact redirect URI, that nothing is left in the URL, web storage or
-cookies, that no CSP or Trusted Types violation occurs, looked up a customer
-made by `make smoke`, opened the AML queue, checked the navigation per role,
-and signed out.
+`make console-e2e` (#53) runs one Playwright test of the console's main
+staff path against the real stack: Kong, Keycloak's own login pages, the
+staff API, customers, payments and the ledger, nothing mocked
+(`console/test/stack/`). It needs only Docker and leaves nothing running:
 
-- With the services' policies as on this branch: every lookup shows
-  `Refused (permission_denied, RPC_NOT_ALLOWED)` and the service's message.
-- With `staffapi` added to the customers, payments and ledger policies
-  (locally, not committed): the masked customer, accounts, KYC and limits
-  show; GetAccount, ListEntries and ListPayments answer.
-- AML screens: `Refused (unavailable)`: there is no AML service in compose.
-- Sign-out first failed on the CSP: Keycloak answers the logout form POST
-  with a redirect back to the console, and Chromium applies `form-action` to
-  that redirect, so the console's CSP now has `form-action 'self'
-  https://localhost:8543`.
+1. `make up` and `make edge-up` as compose project `mizane2e`, with
+   `console/test/stack/compose.yaml` layered on through `COMPOSE_FILE`: its
+   own image names (`mizane2e/*:dev`, so `mizan/*:dev` is never retagged),
+   no published port for Postgres, OpenBao, Kong or Keycloak, and the health
+   ports moved to 18080-18185, so it runs next to a `make up` stack.
+2. `make smoke` on that network (`make smoke` now joins
+   `${COMPOSE_PROJECT_NAME:-mizan}_default`); the first customer it creates
+   (KYC verified, funded, an internal transfer and an outbound payment) is
+   the one the browser looks up.
+3. The spec in the pinned Playwright image on the compose network. Inside
+   that container 127.0.0.1:8443 is forwarded to `kong:8443` and
+   127.0.0.1:8543 to `keycloak:8443`, so the browser sees the same URLs as
+   on a laptop and the console image's `config.json` and CSP are used
+   unchanged. Chromium trusts only the local CA's, Kong's and Keycloak's
+   keys (`--ignore-certificate-errors-spki-list`), not every certificate.
+   Only the three users' password and TOTP files from `.secrets/` are
+   mounted.
+4. `down -v` for the project, pass or fail (`KEEP=1` keeps the stack).
+
+The test, each person signing in once through Keycloak's form (password,
+then a TOTP code computed from the seed; Keycloak refuses a code reused):
+
+- `ops1` (maker) looks up the customer and requests a single-payment limit
+  override; the request shows as pending, "you", with no Approve button, and
+  the limit is unchanged.
+- `analyst1` has no approvals queue, finds the customer (masked profile,
+  the AED account, KYC verified), is offered neither the change requests nor
+  the maker form, and lists the customer's payments (the internal transfer
+  and the outbound payment). The approve call is then sent anyway from the
+  same page with the analyst's own token: Kong passes it and the staff API's
+  role table refuses it (`grpc-status` 7, `permission denied`).
+- `supervisor1` (checker) sees the request still pending, made by `ops1`'s
+  actor, approves it, finds it under "approved", and the customer's limits
+  show 1,234.00 AED overridden.
+- No CSP or Trusted Types violation and no page error on the way; each
+  person signs out through Keycloak.
+
+Earlier, for #136, a one-off script did a similar run from the Docker host's
+network with `ignoreHTTPSErrors`; it found that sign-out needed
+`form-action 'self' https://localhost:8543` in the console's CSP (Keycloak
+answers the logout POST with a redirect, and Chromium applies `form-action`
+to it). Not covered by `make console-e2e`: the AML and STR screens (no AML
+service in compose; in the #136 run they showed `Refused (unavailable)`).
 
 ## Demo-grade, on purpose
 

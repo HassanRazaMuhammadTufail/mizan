@@ -246,17 +246,22 @@ certificate from `make certs`, and Kong's staff plane, which routes every
 console) to `staffapi:9090` as `console` and nothing to the services
 directly (`docs/runbooks/edge.md`). `make edge-check` proves the path.
 
-Still needed, in the services' own `authz.go` (open pull requests edit
-them, so not made here): `staffapi` next to `console` on the rows it
-fronts. Until then each service refuses the staff API with
-`PERMISSION_DENIED` / `RPC_NOT_ALLOWED`, and the console shows that reason.
+The services allow `staffapi` next to `console` on the rows it fronts
+(#175, merged into develop and into this branch):
 
-| Service | Rows that need `staffapi` |
+| Service | Rows that allow `staffapi` |
 |---|---|
 | customers | GetCustomer, GetKycStatus, GetCustomerLimits, ListScreeningCases, ResolveScreeningMatch, ApproveScreeningDismissal, Request/Approve/Reject/ListCustomerChanges (not RevealCustomerPii) |
 | payments | GetPayment, ListPayments |
 | ledger | GetAccount, ListEntries |
-| aml | ListAlerts, GetAlert, AssignAlert, CloseAlert, EscalateAlert, and the seven STR RPCs once #145 adds their rows |
+| aml | ListAlerts, GetAlert, AssignAlert, CloseAlert, EscalateAlert, and the seven STR RPCs |
 
 The AML service is not in compose yet, so the staff API's AML calls fail
 `UNAVAILABLE` in the stack today.
+
+`make console-e2e` (#53) drives the main staff path through this service in
+Chromium against the real stack: GetCustomer, GetKycStatus,
+GetCustomerLimits, ListCustomerChanges, RequestCustomerChange (operations),
+ListPayments (analyst), ApproveCustomerChange (supervisor), and
+ApproveCustomerChange refused by the role table for an analyst
+(`PERMISSION_DENIED`, `permission denied`). See `docs/runbooks/edge.md`.
