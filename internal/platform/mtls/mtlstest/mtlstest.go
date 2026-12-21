@@ -62,7 +62,8 @@ func NewCA(t testing.TB, name string) *CA {
 
 // Options changes a leaf from the certs.sh shape.
 type Options struct {
-	URIs []string // URI SANs to add
+	URIs    []string // URI SANs to add
+	Expired bool     // validity ended a minute ago
 }
 
 // Issue makes a leaf for service name and returns its files, with this CA
@@ -86,6 +87,9 @@ func (ca *CA) IssueWith(name string, o Options) mtls.Files {
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
 		DNSNames:     []string{name, "localhost"},
 		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	if o.Expired {
+		tmpl.NotBefore, tmpl.NotAfter = time.Now().Add(-2*time.Hour), time.Now().Add(-time.Minute)
 	}
 	for _, u := range o.URIs {
 		pu, err := url.Parse(u)
