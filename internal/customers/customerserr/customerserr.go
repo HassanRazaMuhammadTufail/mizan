@@ -102,14 +102,19 @@ func ReasonName(r customersv1.ErrorReason) string {
 
 // Reason returns the customers ErrorInfo reason of err, or "" if it has none.
 func Reason(err error) string {
+	return Info(err).GetReason()
+}
+
+// Info returns the customers ErrorInfo of err, or nil if it has none.
+func Info(err error) *errdetails.ErrorInfo {
 	st, ok := status.FromError(err)
 	if !ok {
-		return ""
+		return nil
 	}
 	for _, d := range st.Details() {
 		if info, ok := d.(*errdetails.ErrorInfo); ok && info.GetDomain() == Domain {
-			return info.GetReason()
+			return info
 		}
 	}
-	return ""
+	return nil
 }

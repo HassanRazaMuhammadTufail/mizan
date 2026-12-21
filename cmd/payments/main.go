@@ -38,8 +38,6 @@
 //	RAIL_BIC             Mizan's BIC as a rail participant (required with RAIL_URL)
 //	RAIL_SETTLEMENT_ACCOUNT_ID  the ledger account of Mizan's position at the rail
 //	                     (settlement:aani:AED), a UUID (required with RAIL_URL)
-//	RAIL_ORIGINATOR_NAME the pacs.008 debtor name, default "Mizan Bank"
-//	RAIL_ORIGINATOR_IBAN the pacs.008 debtor account: the bank's own (required with RAIL_URL)
 //	RAIL_SUBMIT_TIMEOUT  how long one pacs.008 submission may take before its outcome
 //	                     is unknown, default 5s
 //	RAIL_CALLBACK_ADDR   mutual-TLS listen address for the rail's pacs.002, default :8443
@@ -175,11 +173,9 @@ func loadPaymentsConfig(lookup func(string) (string, bool), readFile func(string
 		} else {
 			c.Rail.TLS = c.TLS
 		}
-		c.Rail.Service = service.RailConfig{
-			BIC:            l.Required("RAIL_BIC"),
-			OriginatorName: l.Optional("RAIL_ORIGINATOR_NAME", "Mizan Bank"),
-			OriginatorIBAN: l.Required("RAIL_ORIGINATOR_IBAN"),
-		}
+		// The pacs.008 debtor is the customer, from the customers service
+		// per payment (issue #128); the bank appears only as debtor agent.
+		c.Rail.Service = service.RailConfig{BIC: l.Required("RAIL_BIC")}
 		if s := l.Required("RAIL_SETTLEMENT_ACCOUNT_ID"); s != "" {
 			id, err := uuid.Parse(s)
 			if err != nil || id == uuid.Nil {

@@ -22,12 +22,29 @@ func checkSettlement(path string, m SettlementMethod) error {
 	return checkOneOf(path, string(m), "INDA", "INGA", "COVE", "CLRG")
 }
 
-// Party is a debtor or creditor: name, account IBAN and the agent's BIC.
+// Party is a debtor or creditor: name, account IBAN and the agent's BIC,
+// and optionally an identification of the person (Id/PrvtId/Othr).
 type Party struct {
 	Name     string
 	IBAN     string
 	AgentBIC string
+	// ID is the party's identification, for example the originator's
+	// customer identification number (FATF R.16). Zero: none sent.
+	ID PersonID
 }
+
+// PersonID is one PartyIdentification135 Id/PrvtId/Othr: an identifier,
+// the code of its scheme (ExternalPersonIdentification1Code, for example
+// CUST for a customer identification number or NIDN for a national
+// identity number) and who issued it.
+type PersonID struct {
+	ID     string // Max35Text
+	Scheme string // a code of 1 to 4 upper-case letters
+	Issuer string // optional, Max35Text, for example the issuing bank's BIC
+}
+
+// IsZero reports whether no identification is set.
+func (p PersonID) IsZero() bool { return p == PersonID{} }
 
 // CreditTransfer is a pacs.008.001.08 with exactly one transaction. Charge
 // bearer is always SLEV.
@@ -76,15 +93,60 @@ type rmtInfXML struct {
 	Ustrd string `xml:"Ustrd"`
 }
 
+// partyXML is PartyIdentification135 as far as Mizan uses it: Nm, then
+// (PstlAdr not sent) Id/PrvtId/Othr.
+type partyXML struct {
+	Nm string      `xml:"Nm"`
+	ID *partyIDXML `xml:"Id,omitempty"`
+}
+
+type partyIDXML struct {
+	PrvtID prvtIDXML `xml:"PrvtId"`
+}
+
+type prvtIDXML struct {
+	Othr othrIDXML `xml:"Othr"`
+}
+
+type othrIDXML struct {
+	ID      string `xml:"Id"`
+	SchmeNm cdXML  `xml:"SchmeNm"`
+	Issr    string `xml:"Issr,omitempty"`
+}
+
+func partyOut(p Party) partyXML {
+	x := partyXML{Nm: p.Name}
+	if !p.ID.IsZero() {
+		x.ID = &partyIDXML{PrvtID: prvtIDXML{Othr: othrIDXML{ID: p.ID.ID, SchmeNm: cdXML{Cd: p.ID.Scheme}, Issr: p.ID.Issuer}}}
+	}
+	return x
+}
+
+// partyIn reads the one identification Mizan models. Any other form a
+// sender may use (OrgId, a proprietary scheme, date and place of birth)
+// is not modelled and is dropped rather than refused, so a valid message
+// from another bank is never rejected for it.
+func partyIn(x partyXML) PersonID {
+	if x.ID == nil {
+		return PersonID{}
+	}
+	o := x.ID.PrvtID.Othr
+	id := PersonID{ID: o.ID, Scheme: o.SchmeNm.Cd, Issuer: o.Issr}
+	if checkPersonID("", id) != nil {
+		return PersonID{}
+	}
+	return id
+}
+
 type pacs008Tx struct {
 	PmtID    pmtIDXML   `xml:"PmtId"`
 	Amt      amtXML     `xml:"IntrBkSttlmAmt"`
 	ChrgBr   string     `xml:"ChrgBr"`
-	Dbtr     nameXML    `xml:"Dbtr"`
+	Dbtr     partyXML   `xml:"Dbtr"`
 	DbtrAcct acctXML    `xml:"DbtrAcct"`
 	DbtrAgt  agentXML   `xml:"DbtrAgt"`
 	CdtrAgt  agentXML   `xml:"CdtrAgt"`
-	Cdtr     nameXML    `xml:"Cdtr"`
+	Cdtr     partyXML   `xml:"Cdtr"`
 	CdtrAcct acctXML    `xml:"CdtrAcct"`
 	RmtInf   *rmtInfXML `xml:"RmtInf,omitempty"`
 }
@@ -97,8 +159,20 @@ const (
 func checkParty(tx, party, acct, agent string, p Party) error {
 	return firstErr(
 		checkText(tx+party+"/Nm", p.Name, max140, true),
+		checkPersonID(tx+party+"/Id/PrvtId/Othr/", p.ID),
 		checkIBAN(tx+acct+"/Id/IBAN", p.IBAN),
 		checkBIC(tx+agent+"/FinInstnId/BICFI", p.AgentBIC),
+	)
+}
+
+func checkPersonID(path string, id PersonID) error {
+	if id.IsZero() {
+		return nil
+	}
+	return firstErr(
+		checkText(path+"Id", id.ID, max35, true),
+		checkPattern(path+"SchmeNm/Cd", id.Scheme, schemeRE, "person identification scheme code"),
+		checkText(path+"Issr", id.Issuer, max35, false),
 	)
 }
 
@@ -130,11 +204,11 @@ func BuildCreditTransfer(m CreditTransfer) ([]byte, error) {
 		PmtID:    pmtIDXML{InstrID: m.InstructionID, EndToEndID: m.EndToEndID, UETR: m.UETR},
 		Amt:      amt,
 		ChrgBr:   "SLEV",
-		Dbtr:     nameXML{Nm: m.Debtor.Name},
+		Dbtr:     partyOut(m.Debtor),
 		DbtrAcct: acctXML{ID: ibanXML{IBAN: m.Debtor.IBAN}},
 		DbtrAgt:  agentXML{FinInstnID: bicXML{BICFI: m.Debtor.AgentBIC}},
 		CdtrAgt:  agentXML{FinInstnID: bicXML{BICFI: m.Creditor.AgentBIC}},
-		Cdtr:     nameXML{Nm: m.Creditor.Name},
+		Cdtr:     partyOut(m.Creditor),
 		CdtrAcct: acctXML{ID: ibanXML{IBAN: m.Creditor.IBAN}},
 	}
 	if m.RemittanceInfo != "" {
@@ -184,8 +258,10 @@ func ParseCreditTransfer(data []byte) (CreditTransfer, error) {
 		EndToEndID:       tx.PmtID.EndToEndID,
 		UETR:             tx.PmtID.UETR,
 		Amount:           amt,
-		Debtor:           Party{Name: tx.Dbtr.Nm, IBAN: tx.DbtrAcct.ID.IBAN, AgentBIC: tx.DbtrAgt.FinInstnID.BICFI},
-		Creditor:         Party{Name: tx.Cdtr.Nm, IBAN: tx.CdtrAcct.ID.IBAN, AgentBIC: tx.CdtrAgt.FinInstnID.BICFI},
+		Debtor: Party{Name: tx.Dbtr.Nm, IBAN: tx.DbtrAcct.ID.IBAN, AgentBIC: tx.DbtrAgt.FinInstnID.BICFI,
+			ID: partyIn(tx.Dbtr)},
+		Creditor: Party{Name: tx.Cdtr.Nm, IBAN: tx.CdtrAcct.ID.IBAN, AgentBIC: tx.CdtrAgt.FinInstnID.BICFI,
+			ID: partyIn(tx.Cdtr)},
 	}
 	if tx.RmtInf != nil {
 		m.RemittanceInfo = tx.RmtInf.Ustrd

@@ -19,6 +19,17 @@
       <ChrgBr>SLEV</ChrgBr>
       <Dbtr>
         <Nm>Layla Example</Nm>
+        <Id>
+          <PrvtId>
+            <Othr>
+              <Id>0190a5dcac96774bbccebb02099a8057</Id>
+              <SchmeNm>
+                <Cd>CUST</Cd>
+              </SchmeNm>
+              <Issr>MIZNAEA0XXX</Issr>
+            </Othr>
+          </PrvtId>
+        </Id>
       </Dbtr>
       <DbtrAcct>
         <Id>

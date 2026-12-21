@@ -218,8 +218,6 @@ services:
       CUSTOMERS_ADDR: customers:9090
       RAIL_URL: https://rail:8443
       RAIL_BIC: MIZNAEA0XXX
-      # Mizan's own IBAN (bank code 999, account 1), the pacs.008 debtor account.
-      RAIL_ORIGINATOR_IBAN: AE879990000000000000001
       RAIL_CALLBACK_ADDR: ":8443"
       # The local stack pays a new payee at once so make smoke can add one and
       # pay it in the same run; the service's own default is 1h

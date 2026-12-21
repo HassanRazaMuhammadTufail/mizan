@@ -61,6 +61,7 @@ var (
 	uetrRE    = regexp.MustCompile(`^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$`)
 	reasonRE  = regexp.MustCompile(`^[A-Z0-9]{2,4}$`)
 	msgNameRE = regexp.MustCompile(`^[a-z]{4}\.[0-9]{3}\.[0-9]{3}\.[0-9]{2}$`)
+	schemeRE  = regexp.MustCompile(`^[A-Z]{1,4}$`)
 )
 
 const (
@@ -283,10 +284,6 @@ type bicXML struct {
 
 type agentXML struct {
 	FinInstnID bicXML `xml:"FinInstnId"`
-}
-
-type nameXML struct {
-	Nm string `xml:"Nm"`
 }
 
 type cdXML struct {

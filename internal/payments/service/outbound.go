@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 	"unicode"
@@ -15,11 +16,13 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
-	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/ledgererr"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/railclient"
@@ -56,20 +59,22 @@ const (
 	reasonRailRejected   = "rail_rejected"   // the rail's pacs.002 RJCT
 	reasonRailRefused    = "rail_refused"    // the rail refused the message outright (4xx)
 	reasonMessageInvalid = "message_invalid" // the pacs.008 could not be built; never sent
+	// The customers service refused the originator (issue #128): the
+	// reason is this prefix and its cause, for example
+	// originator_customer_frozen or originator_account_not_found. Never sent.
+	reasonOriginatorPrefix = "originator_"
 )
 
+// originatorCause is the shape of a refusal cause from customers that is
+// used in a payment's reason as is.
+var originatorCause = regexp.MustCompile(`^[a-z][a-z_]{0,40}$`)
+
 func (c RailConfig) validate() error {
-	i, err := iban.Parse(c.OriginatorIBAN)
 	switch {
 	case !bicPattern.MatchString(c.BIC):
 		return errors.New("payments service: the rail BIC is not a BIC")
 	case c.SettlementAccountID == uuid.Nil:
 		return errors.New("payments service: the rail settlement account is required")
-	case err != nil || i.Electronic() != c.OriginatorIBAN:
-		return errors.New("payments service: the originator IBAN is not a valid IBAN in electronic form")
-	case c.OriginatorName == "" || utf8.RuneCountInString(c.OriginatorName) > 140 ||
-		strings.TrimSpace(c.OriginatorName) != c.OriginatorName || strings.IndexFunc(c.OriginatorName, unicode.IsControl) >= 0:
-		return errors.New("payments service: the originator name must be 1 to 140 characters")
 	}
 	return nil
 }
@@ -354,8 +359,25 @@ func payeeNotScreened(status string) refusal {
 // send submits the pacs.008 of a held payment and records what the rail's
 // answer means: sent (202), unknown (no answer; the hold is kept) or, if
 // the rail refused the message itself, voided after releasing the hold.
+//
+// The originator (the customer's name, IBAN and reference) is asked of
+// customers first, for this send only: payments never stores it. If
+// customers does not answer nothing is sent and the payment stays held for
+// a retry or recovery; if it refuses (the account is not the customer's,
+// or the customer may no longer send: frozen, suspended, closed, KYC
+// lapsed) nothing is sent and the hold is released (voided, reason
+// originator_<cause>).
 func (s *Service) send(ctx context.Context, id db.Identity, p store.Payment) (store.Payment, error) {
-	outcome, reason, err := s.submit(ctx, p)
+	o, refused, err := s.originatorOf(ctx, id.Actor, p)
+	if err != nil {
+		return p, s.dependencyError(ctx, p, "the customers service", err)
+	}
+	if refused != "" {
+		s.log.WarnContext(ctx, "originator refused; outbound payment not sent, releasing the hold", "payment_id", p.ID.String(),
+			"reason", refused)
+		return s.voidRefused(ctx, id, p, refused)
+	}
+	outcome, reason, err := s.submit(ctx, p, o)
 	if s.crashed("after_send") {
 		return p, errCrash()
 	}
@@ -373,11 +395,35 @@ func (s *Service) send(ctx context.Context, id db.Identity, p store.Payment) (st
 	return s.move(ctx, id, p, store.StateUnknown)
 }
 
-// submit builds the payment's pacs.008 and submits it. A message that
-// cannot be built never reached the rail: it is Refused, and since the
-// message is built from the payment row alone, no retry would differ.
-func (s *Service) submit(ctx context.Context, p store.Payment) (railclient.Outcome, string, error) {
-	body, err := railclient.Pacs008(s.transferOf(p))
+// originatorOf asks customers for the payment's originator. A refusal is
+// returned as the payment reason to record (originator_<cause>), with no
+// error; err is customers not answering or failing, which a retry may cure.
+func (s *Service) originatorOf(ctx context.Context, actor string, p store.Payment) (customersclient.Originator, string, error) {
+	o, err := s.customers.PaymentOriginator(ctx, actor, p.CustomerID.Bytes, p.DebtorAccountID.Bytes, p.ID)
+	if err == nil {
+		return o, "", nil
+	}
+	switch customerserr.Reason(err) {
+	case customerserr.ReasonName(customersv1.ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND):
+		return o, reasonOriginatorPrefix + "customer_not_found", nil
+	case customerserr.ReasonName(customersv1.ErrorReason_ERROR_REASON_ACCOUNT_NOT_FOUND):
+		return o, reasonOriginatorPrefix + "account_not_found", nil
+	case customerserr.ReasonName(customersv1.ErrorReason_ERROR_REASON_ORIGINATOR_NOT_ALLOWED):
+		cause := customerserr.Info(err).GetMetadata()["cause"]
+		if !originatorCause.MatchString(cause) {
+			cause = "not_allowed"
+		}
+		return o, reasonOriginatorPrefix + cause, nil
+	}
+	return o, "", err
+}
+
+// submit builds the payment's pacs.008 with the originator and submits it.
+// A message that cannot be built never reached the rail: it is Refused,
+// and since the message is built from the payment row and the originator,
+// which do not change, no retry would differ.
+func (s *Service) submit(ctx context.Context, p store.Payment, o customersclient.Originator) (railclient.Outcome, string, error) {
+	body, err := railclient.Pacs008(s.transferOf(p, o))
 	if err != nil {
 		// iso20022 errors name the XML path, never a value.
 		return railclient.Refused, reasonMessageInvalid, err
@@ -386,11 +432,16 @@ func (s *Service) submit(ctx context.Context, p store.Payment) (railclient.Outco
 	return outcome, reasonRailRefused, err
 }
 
-func (s *Service) transferOf(p store.Payment) railclient.Transfer {
+// transferOf is the pacs.008 content of an outbound payment: the debtor is
+// the customer (FATF R.16 originator information: name, account and
+// customer identification number, scheme CUST issued by Mizan's BIC), and
+// Mizan is the debtor agent.
+func (s *Service) transferOf(p store.Payment, o customersclient.Originator) railclient.Transfer {
 	return railclient.Transfer{
 		PaymentID: p.ID, CreatedAt: p.CreatedAt.Time, UETR: p.Uetr.String, EndToEndID: p.EndToEndID.String,
 		Amount: iso20022.Amount{Minor: p.AmountMinor, Currency: p.Currency},
-		Debtor: railclient.Party{Name: s.railCfg.OriginatorName, IBAN: s.railCfg.OriginatorIBAN, AgentBIC: s.railCfg.BIC},
+		Debtor: railclient.Party{Name: o.FullName, IBAN: o.IBAN, AgentBIC: s.railCfg.BIC,
+			ID: iso20022.PersonID{ID: o.CustomerReference, Scheme: "CUST", Issuer: s.railCfg.BIC}},
 		Creditor: railclient.Party{Name: p.CounterpartyName.String, IBAN: p.CounterpartyIban.String,
 			AgentBIC: p.CounterpartyAgentBic.String},
 		Reference: p.RemittanceInfo.String,

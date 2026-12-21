@@ -465,6 +465,14 @@ func TestNoPersonalDataInLogs(t *testing.T) {
 	_, _ = e.client.GetCustomerLimits(e.customerAs("sub-log-0"), &customersv1.GetCustomerLimitsRequest{CustomerId: b.String()})
 	_, _ = e.client.ResolveCustomerActor(e.as(Payments, "customer:sub-log-1"), &customersv1.ResolveCustomerActorRequest{})
 	_, _ = e.client.ResolveCustomerActor(e.as(Payments, "customer:sub-nobody"), &customersv1.ResolveCustomerActorRequest{})
+	// The payment originator: disclosed, a foreign account, and a customer
+	// who may not originate (listed: suspended by screening, no account).
+	for _, q := range [][2]uuid.UUID{{a, e.accountOf(t, a)}, {b, e.accountOf(t, a)}, {listedID, e.accountOf(t, b)}} {
+		_, _ = e.client.GetPaymentOriginator(e.as(Payments, "customer:sub-log-0"), &customersv1.GetPaymentOriginatorRequest{
+			CustomerId: q[0].String(), LedgerAccountId: q[1].String(), PaymentId: uuid.NewString()})
+		_, _ = e.client.GetPaymentOriginator(e.as(Payments, "system:payments-recovery"), &customersv1.GetPaymentOriginatorRequest{
+			CustomerId: q[0].String(), LedgerAccountId: q[1].String(), PaymentId: uuid.NewString()})
+	}
 	for _, cid := range []uuid.UUID{a, b, listedID} {
 		if _, err := reveal(e, "user:staff-a", cid, "LOG-1"); err != nil {
 			t.Fatal(err)

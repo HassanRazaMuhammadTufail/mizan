@@ -98,6 +98,10 @@ type Customers interface {
 	// ResolveActor is the customer bound to a customer actor's login
 	// subject; the actor is never read as a customer id (issue #123).
 	ResolveActor(ctx context.Context, actor string) (uuid.UUID, error)
+	// PaymentOriginator is the customer's name, IBAN and reference for one
+	// outbound payment's pacs.008 (issue #128). Used, never stored or
+	// logged.
+	PaymentOriginator(ctx context.Context, actor string, customerID, accountID, paymentID uuid.UUID) (customersclient.Originator, error)
 }
 
 var _ Customers = (*customersclient.Client)(nil)
@@ -148,12 +152,6 @@ type RailConfig struct {
 	// SettlementAccountID is the ledger account of Mizan's position at the
 	// rail (settlement:aani:AED): outbound holds are credited to it.
 	SettlementAccountID uuid.UUID
-	// OriginatorName and OriginatorIBAN are the pacs.008 debtor. Payments
-	// cannot read the customer's name or full IBAN (ADR-007), so the bank
-	// is named as the originator until the customers service offers
-	// payments a way to (docs/design/payments.md, decision 23).
-	OriginatorName string
-	OriginatorIBAN string
 	// SuspenseAccountID is the ledger's suspense account (suspense:AED):
 	// inbound payments whose sender is a potential sanctions match wait
 	// there for compliance. Needed to credit inbound payments.

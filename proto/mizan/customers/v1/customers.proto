@@ -122,6 +122,23 @@ service CustomerService {
   // CUSTOMER_NOT_FOUND if the subject is bound to no customer (not yet
   // onboarded); INVALID_REQUEST for a staff or job actor, which has none.
   rpc ResolveCustomerActor(ResolveCustomerActorRequest) returns (ResolveCustomerActorResponse);
+
+  // GetPaymentOriginator returns the originator information an outbound
+  // credit transfer must carry (FATF Recommendation 16, the UAE wire
+  // transfer rule): the customer's full name, the full IBAN of the debtor
+  // account and the customer identification number. Payments only, for one
+  // payment it is about to send; payments never stores the answer. Every
+  // call that names an existing customer writes an audit row (ids and an
+  // outcome code only, purpose "payment_originator") in the same
+  // transaction as the read, refusals included.
+  //
+  // CUSTOMER_NOT_FOUND: no such customer (or, for a customer actor, not
+  // theirs). ACCOUNT_NOT_FOUND: the account is not this customer's.
+  // ORIGINATOR_NOT_ALLOWED: the customer may not originate a payment now;
+  // the ErrorInfo metadata `cause` says why: `kyc_not_verified`,
+  // `customer_pending`, `customer_suspended`, `customer_frozen` (a confirmed
+  // sanctions match) or `customer_closed`.
+  rpc GetPaymentOriginator(GetPaymentOriginatorRequest) returns (GetPaymentOriginatorResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -328,6 +345,11 @@ enum ErrorReason {
   // RESOURCE_EXHAUSTED. This person has used today's allowance of
   // RevealCustomerPii calls. Nothing was revealed or recorded.
   ERROR_REASON_PII_REVEAL_LIMIT_REACHED = 24;
+  // NOT_FOUND. The account is not one of this customer's.
+  ERROR_REASON_ACCOUNT_NOT_FOUND = 25;
+  // FAILED_PRECONDITION. The customer may not originate a payment now (KYC
+  // not verified, or not active). The ErrorInfo metadata `cause` says which.
+  ERROR_REASON_ORIGINATOR_NOT_ALLOWED = 26;
 }
 
 // ---------------------------------------------------------------------------
@@ -702,4 +724,23 @@ message ListCustomerChangesRequest {
 
 message ListCustomerChangesResponse {
   repeated CustomerChange changes = 1;
+}
+
+message GetPaymentOriginatorRequest {
+  string customer_id = 1;
+  // The debtor account: the ledger's account id. Must be this customer's.
+  string ledger_account_id = 2;
+  // The payment the originator is for. Recorded in the audit row.
+  string payment_id = 3;
+}
+
+message GetPaymentOriginatorResponse {
+  // As on the Emirates ID.
+  string full_name = 1;
+  // The debtor account's IBAN in electronic form (no spaces).
+  string iban = 2;
+  // The customer identification number: the customer id without hyphens
+  // (32 characters, fits the ISO 20022 Max35Text identification). Sent as
+  // Dbtr/Id/PrvtId/Othr with scheme CUST, issued by Mizan.
+  string customer_reference = 3;
 }

@@ -13,7 +13,9 @@
 //  4. A saved, screened payee for the first customer, written through the
 //     payments store as the api service would (there is no AddPayee RPC
 //     yet), then api -> payments: an outbound payment over the rail
-//     simulator, polled until the rail's pacs.002 settles it.
+//     simulator, polled until the rail's pacs.002 settles it. Its pacs.008
+//     names the customer (KYC-verified in step 2) as debtor, from
+//     customers GetPaymentOriginator, not the bank (issue #128).
 //  5. payments -> ledger: the balances of both accounts and of the
 //     settlement account.
 //

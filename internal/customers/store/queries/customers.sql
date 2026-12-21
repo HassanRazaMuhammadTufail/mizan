@@ -66,3 +66,14 @@ WHERE action = 'pii.revealed' AND actor = @actor AND at >= @since;
 
 -- name: AnonymiseContact :one
 SELECT customers.anonymise_contact(@customer_id)::boolean AS found;
+
+-- name: GetOriginatorCustomer :one
+-- What GetPaymentOriginator needs of the customer: whether they may
+-- originate a payment, and their name.
+SELECT status, screening_status, full_name FROM customers.customers WHERE id = @id;
+
+-- name: GetOriginatorAccountIBAN :one
+-- The IBAN of one of the customer's accounts; no row if the account is not
+-- theirs.
+SELECT iban FROM customers.customer_accounts
+WHERE customer_id = @customer_id AND ledger_account_id = @ledger_account_id;

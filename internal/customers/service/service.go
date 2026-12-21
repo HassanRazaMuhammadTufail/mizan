@@ -44,6 +44,9 @@ type Store interface {
 type PiiStore interface {
 	RevealCustomer(ctx context.Context, id db.Identity, r store.Reveal) (store.CustomerPii, int, error)
 	AnonymiseContact(ctx context.Context, id db.Identity, customerID uuid.UUID) error
+	// PaymentOriginator reads a payment's originator and audits the read
+	// (issue #128).
+	PaymentOriginator(ctx context.Context, id db.Identity, r store.OriginatorRead) (store.Originator, error)
 }
 
 var _ PiiStore = (*store.Store)(nil)
