@@ -18,10 +18,16 @@ export const PERMISSIONS = {
   decideCustomerChange: ["supervisor"],
   readPayments: ALL,
   readLedger: ALL,
-  // Not built (no AML service API in the staff API yet); who would see them,
-  // per ADR-007: STRs are visible to the compliance role only.
+  // AML alerts: not operations (tipping-off).
   amlAlerts: ["analyst", "compliance-officer", "supervisor"],
-  strApprovals: ["compliance-officer"],
+  decideAlert: ["analyst", "compliance-officer", "supervisor"],
+  // STRs (ADR-007: the compliance role). An analyst drafts, and reads and
+  // withdraws only the reports they drafted (the staff API filters).
+  draftStr: ["analyst", "compliance-officer"],
+  readStrs: ["analyst", "compliance-officer"],
+  withdrawStr: ["analyst", "compliance-officer"],
+  decideStr: ["compliance-officer"],
+  exportStr: ["compliance-officer"],
 } satisfies Record<string, Role[]>;
 
 export type Permission = keyof typeof PERMISSIONS;

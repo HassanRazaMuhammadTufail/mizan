@@ -20,6 +20,21 @@ import { Code, ConnectError, type HandlerContext } from "@connectrpc/connect";
 import { connectNodeAdapter } from "@connectrpc/connect-node";
 import { ErrorInfoSchema } from "../../src/gen/google/rpc/error_details_pb.ts";
 import {
+  AlertEventKind,
+  AlertEventSchema,
+  AlertSchema,
+  AlertStatus,
+  CloseReason,
+  StrCaseSchema,
+  StrEndReason,
+  StrExportSchema,
+  StrState,
+  type Alert,
+  type AlertEvent,
+  type StrCase,
+  type StrExport,
+} from "../../src/gen/mizan/aml/v1/aml_pb.ts";
+import {
   ChangeKind,
   ChangeState,
   CustomerChangeSchema,
@@ -82,7 +97,23 @@ const POLICY: Record<string, string[]> = {
   ListPayments: ALL,
   GetAccount: ALL,
   ListEntries: ALL,
+  ListAlerts: ["analyst", "compliance-officer", "supervisor"],
+  GetAlert: ["analyst", "compliance-officer", "supervisor"],
+  AssignAlert: ["analyst", "compliance-officer", "supervisor"],
+  CloseAlert: ["analyst", "compliance-officer", "supervisor"],
+  EscalateAlert: ["analyst", "compliance-officer", "supervisor"],
+  DraftStr: ["analyst", "compliance-officer"],
+  GetStr: ["analyst", "compliance-officer"],
+  ListStrs: ["analyst", "compliance-officer"],
+  ApproveStr: ["compliance-officer"],
+  RejectStr: ["compliance-officer"],
+  WithdrawStr: ["analyst", "compliance-officer"],
+  ExportStr: ["compliance-officer"],
 };
+// Who reads every STR at the staff API (StrReaders); others see their own.
+const STR_READERS = ["compliance-officer"];
+// The AML service's compliance officer register (aml.compliance_officers).
+const CO_REGISTER = new Set(["compliance1", "compliance2"]);
 const MAKER: Record<number, string[]> = {
   [ChangeKind.LIMIT_OVERRIDE]: ["operations"],
   [ChangeKind.TIER_CHANGE]: ["operations"],
@@ -97,6 +128,14 @@ export const C1 = "0198c000-0000-7000-8000-0000000000c1";
 export const C2 = "0198c000-0000-7000-8000-0000000000c2";
 export const A1 = "0198d000-0000-7000-8000-0000000000a1";
 export const P1 = "0198e000-0000-7000-8000-0000000000b1";
+export const AL_OPEN = "0198aa00-0000-7000-8000-0000000000e1";
+export const AL_REVIEW = "0198aa00-0000-7000-8000-0000000000e2";
+export const AL_ESC_ANALYST = "0198aa00-0000-7000-8000-0000000000e3";
+export const AL_ESC_CO = "0198aa00-0000-7000-8000-0000000000e4";
+export const STR_ANALYST = "0198ab00-0000-7000-8000-0000000000f1";
+export const STR_CO = "0198ab00-0000-7000-8000-0000000000f2";
+// Typed by a person, but still attacker-influenced as far as the console is concerned.
+export const XSS_NARRATIVE = `Nine cash deposits just under 10,000 AED in 24h <img src=x onerror="document.title='pwned'"><script>document.title='pwned'</script>`;
 
 interface Issued {
   user: string;
@@ -157,7 +196,27 @@ function fixtures() {
       expiresAt: timestampFromDate(new Date(now - 6 * hour)),
     }),
   ];
-  return { cases, changes };
+  const ts = (ms: number) => timestampFromDate(new Date(now - ms));
+  const alert = (id: string, rule: string, status: AlertStatus, assignedTo: string, evidence: string[], reason: string) =>
+    create(AlertSchema, {
+      alertId: id, rule, customerId: C1, customerIds: rule === "ring" ? [C1, C2] : [C1], windowStart: ts(30 * hour), windowEnd: ts(6 * hour),
+      evidenceEventIds: evidence, reason, version: 1, status, assignedTo, createdAt: ts(5 * hour), updatedAt: ts(4 * hour),
+    });
+  const alerts: Alert[] = [
+    alert(AL_OPEN, "structuring", AlertStatus.OPEN, "", [`${P1}:in`, "0198e000-0000-7000-8000-0000000000b2:in"], "9 cash deposits between 9,000.00 and 9,999.00 AED in 24h, total 87,300.00 AED"),
+    alert(AL_REVIEW, "rapid_in_out", AlertStatus.UNDER_REVIEW, actor("compliance1"), [`${P1}:in`, `${P1}:out`], "50,000.00 AED in and 49,500.00 AED out within 2h"),
+    alert(AL_ESC_ANALYST, "ring", AlertStatus.ESCALATED, actor("analyst1"), ["0198e000-0000-7000-8000-0000000000b3:out"], "3 customers moved 120,000.00 AED in a cycle"),
+    alert(AL_ESC_CO, "structuring", AlertStatus.ESCALATED, actor("compliance1"), ["0198e000-0000-7000-8000-0000000000b4:in"], "6 deposits under threshold, total 58,000.00 AED"),
+  ];
+  const history = new Map<string, AlertEvent[]>(alerts.map((a) => [a.alertId, [create(AlertEventSchema, { kind: AlertEventKind.RAISED, toStatus: AlertStatus.OPEN, version: 1, service: "aml", actor: "system:aml-engine", at: ts(5 * hour) })]]));
+  const str = (id: string, alertId: string, by: string, narrative: string) =>
+    create(StrCaseSchema, { strId: id, alertId, typology: "STRUCTURING", narrative, alertReason: "as raised", evidenceEventIds: alerts.find((a) => a.alertId === alertId)!.evidenceEventIds, state: StrState.DRAFTED, draftedBy: actor(by), draftedAt: ts(2 * hour) });
+  const strs: StrCase[] = [
+    str(STR_ANALYST, AL_ESC_ANALYST, "analyst1", XSS_NARRATIVE),
+    str(STR_CO, AL_ESC_CO, "compliance1", "Deposits structured to stay under the reporting threshold."),
+  ];
+  const exports = new Map<string, StrExport[]>();
+  return { cases, changes, alerts, history, strs, exports };
 }
 
 let state = fixtures();
@@ -165,7 +224,7 @@ let settings = { idleTimeoutSeconds: 600, tokenTtlSeconds: 300 };
 const codes = new Map<string, { user: string; challenge: string; nonce: string; redirect: string }>();
 const tokens = new Map<string, Issued>();
 const refreshTokens = new Map<string, string>(); // refresh -> user
-const stats = { authRequests: [] as Record<string, string>[], tokenGrants: [] as string[], logouts: [] as Record<string, string>[], apiCalls: [] as { rpc: string; user: string }[] };
+const stats = { authRequests: [] as Record<string, string>[], tokenGrants: [] as string[], logouts: [] as Record<string, string>[], apiCalls: [] as { rpc: string; user: string }[], exports: [] as { strId: string; sha256: string }[] };
 
 function reset(body: Partial<typeof settings>) {
   state = fixtures();
@@ -177,6 +236,7 @@ function reset(body: Partial<typeof settings>) {
   stats.tokenGrants = [];
   stats.logouts = [];
   stats.apiCalls = [];
+  stats.exports = [];
 }
 
 // ---------------------------------------------------------------- tokens
@@ -243,9 +303,178 @@ function caller(ctx: HandlerContext, rpc: string): { user: string; sub: string; 
   return { user: t.user, sub: u.sub, roles: u.roles };
 }
 
-function refused(code: Code, reason: string, message: string): ConnectError {
-  return new ConnectError(message, code, undefined, [{ desc: ErrorInfoSchema, value: { reason, domain: "customers.mizan" } }]);
+function refused(code: Code, reason: string, message: string, domain = "customers.mizan"): ConnectError {
+  return new ConnectError(message, code, undefined, [{ desc: ErrorInfoSchema, value: { reason, domain } }]);
 }
+
+// ---------------------------------------------------------------- AML (the AML service's rules, as in internal/aml)
+
+const amlRefused = (code: Code, reason: string, message: string) => refused(code, reason, message, "aml.mizan");
+const LIVE = new Set([StrState.DRAFTED, StrState.APPROVED, StrState.EXPORTED]);
+
+function findAlert(id: string): Alert {
+  const a = state.alerts.find((x) => x.alertId === id);
+  if (!a) throw amlRefused(Code.NotFound, "ALERT_NOT_FOUND", "no such alert");
+  return a;
+}
+
+function findStr(id: string): StrCase {
+  const s = state.strs.find((x) => x.strId === id);
+  if (!s) throw amlRefused(Code.NotFound, "STR_NOT_FOUND", "no such STR");
+  return s;
+}
+
+function changeAlert(a: Alert, kind: AlertEventKind, to: AlertStatus, who: string, extra: { assignedTo?: string; closeReason?: CloseReason } = {}) {
+  state.history.get(a.alertId)!.push(create(AlertEventSchema, { kind, fromStatus: a.status, toStatus: to, version: a.version, service: "staffapi", actor: who, at: timestampFromDate(new Date()), ...extra }));
+  a.status = to;
+  a.updatedAt = timestampFromDate(new Date());
+}
+
+function coRegistered(user: string) {
+  if (!CO_REGISTER.has(user)) throw amlRefused(Code.PermissionDenied, "NOT_COMPLIANCE_OFFICER", "not a registered compliance officer");
+}
+
+/** The staff API's filter: only STR readers see other people's reports. */
+function visible(me: { sub: string; roles: string[] }, s: StrCase): boolean {
+  return me.roles.some((r) => STR_READERS.includes(r)) || s.draftedBy === `user:${me.sub}`;
+}
+
+function goamlXml(s: StrCase): Uint8Array {
+  const x = (v: string) => v.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+  return new TextEncoder().encode(
+    `<?xml version="1.0" encoding="UTF-8"?>\n<report><rentity_id>MOCK-ENTITY</rentity_id><submission_code>E</submission_code><report_code>STR</report_code>` +
+      `<entity_reference>${x(s.strId)}</entity_reference><reason>${x(s.narrative)}</reason><report_indicators><indicator>${x(s.typology)}</indicator></report_indicators></report>\n`,
+  );
+}
+
+const amlImpl = {
+  listAlerts(req: { statuses: AlertStatus[]; assignedTo: string; customerId: string }, ctx: HandlerContext) {
+    caller(ctx, "ListAlerts");
+    return {
+      alerts: state.alerts.filter((a) => (!req.statuses.length || req.statuses.includes(a.status)) && (!req.assignedTo || a.assignedTo === req.assignedTo) && (!req.customerId || a.customerIds.includes(req.customerId))),
+      nextPageToken: "",
+    };
+  },
+  getAlert(req: { alertId: string }, ctx: HandlerContext) {
+    caller(ctx, "GetAlert");
+    const a = findAlert(req.alertId);
+    return { alert: a, history: state.history.get(a.alertId) ?? [] };
+  },
+  assignAlert(req: { alertId: string; assignee: string }, ctx: HandlerContext) {
+    const me = caller(ctx, "AssignAlert");
+    const a = findAlert(req.alertId);
+    if (a.status !== AlertStatus.OPEN && a.status !== AlertStatus.UNDER_REVIEW) throw amlRefused(Code.FailedPrecondition, "ALERT_STATUS", "alert is not open or under review");
+    const to = req.assignee || `user:${me.sub}`;
+    changeAlert(a, AlertEventKind.ASSIGNED, AlertStatus.UNDER_REVIEW, `user:${me.sub}`, { assignedTo: to });
+    a.assignedTo = to;
+    return { alert: a };
+  },
+  closeAlert(req: { alertId: string; reason: CloseReason }, ctx: HandlerContext) {
+    const me = caller(ctx, "CloseAlert");
+    const a = findAlert(req.alertId);
+    if (!req.reason) throw amlRefused(Code.InvalidArgument, "INVALID_REQUEST", "reason is required");
+    if (a.status === AlertStatus.ESCALATED) {
+      if (state.strs.some((s) => s.alertId === a.alertId && LIVE.has(s.state))) throw amlRefused(Code.FailedPrecondition, "ALERT_HAS_LIVE_STR", "alert has a live STR");
+    } else if (a.status !== AlertStatus.OPEN && a.status !== AlertStatus.UNDER_REVIEW) {
+      throw amlRefused(Code.FailedPrecondition, "ALERT_STATUS", "alert cannot be closed");
+    }
+    changeAlert(a, AlertEventKind.CLOSED, AlertStatus.CLOSED_NO_ACTION, `user:${me.sub}`, { closeReason: req.reason });
+    a.closeReason = req.reason;
+    return { alert: a };
+  },
+  escalateAlert(req: { alertId: string }, ctx: HandlerContext) {
+    const me = caller(ctx, "EscalateAlert");
+    const a = findAlert(req.alertId);
+    if (a.status !== AlertStatus.OPEN && a.status !== AlertStatus.UNDER_REVIEW) throw amlRefused(Code.FailedPrecondition, "ALERT_STATUS", "alert cannot be escalated");
+    changeAlert(a, AlertEventKind.ESCALATED, AlertStatus.ESCALATED, `user:${me.sub}`);
+    return { alert: a };
+  },
+  draftStr(req: { alertId: string; typology: string; narrative: string }, ctx: HandlerContext) {
+    const me = caller(ctx, "DraftStr");
+    const a = findAlert(req.alertId);
+    if (!/^[A-Z0-9_]{1,20}$/.test(req.typology)) throw amlRefused(Code.InvalidArgument, "INVALID_REQUEST", "typology must be 1 to 20 of A-Z, 0-9 and _");
+    if (!req.narrative.trim() || [...req.narrative].length > 3000 || /[\u0000-\u0008\u000b-\u001f\u007f]/.test(req.narrative)) {
+      throw amlRefused(Code.InvalidArgument, "INVALID_REQUEST", "narrative must be 1 to 3000 characters, with no control characters but newline and tab");
+    }
+    if (a.status !== AlertStatus.ESCALATED) throw amlRefused(Code.FailedPrecondition, "ALERT_STATUS", "alert is not escalated");
+    if (state.strs.some((s) => s.alertId === a.alertId && LIVE.has(s.state))) throw amlRefused(Code.FailedPrecondition, "ALERT_HAS_LIVE_STR", "alert has a live STR");
+    const s = create(StrCaseSchema, {
+      strId: randomUUID(), alertId: a.alertId, typology: req.typology, narrative: req.narrative, alertReason: a.reason, evidenceEventIds: [...a.evidenceEventIds],
+      state: StrState.DRAFTED, draftedBy: `user:${me.sub}`, draftedAt: timestampFromDate(new Date()),
+    });
+    state.strs.unshift(s);
+    return { str: s };
+  },
+  getStr(req: { strId: string }, ctx: HandlerContext) {
+    const me = caller(ctx, "GetStr");
+    const s = findStr(req.strId);
+    if (!visible(me, s)) throw amlRefused(Code.NotFound, "STR_NOT_FOUND", "no such STR");
+    return { str: s, exports: state.exports.get(s.strId) ?? [] };
+  },
+  listStrs(req: { alertId: string; states: StrState[] }, ctx: HandlerContext) {
+    const me = caller(ctx, "ListStrs");
+    return { strs: state.strs.filter((s) => (!req.alertId || s.alertId === req.alertId) && (!req.states.length || req.states.includes(s.state)) && visible(me, s)) };
+  },
+  approveStr(req: { strId: string }, ctx: HandlerContext) {
+    const me = caller(ctx, "ApproveStr");
+    coRegistered(me.user);
+    const s = findStr(req.strId);
+    if (s.state !== StrState.DRAFTED) throw amlRefused(Code.FailedPrecondition, "STR_STATE", "STR is not drafted");
+    if (s.draftedBy === `user:${me.sub}`) throw amlRefused(Code.PermissionDenied, "SEPARATION_OF_DUTIES", "the drafter may not decide the STR");
+    s.state = StrState.APPROVED;
+    s.approvedBy = `user:${me.sub}`;
+    s.approvedAt = timestampFromDate(new Date());
+    return { str: s };
+  },
+  rejectStr(req: { strId: string; reason: StrEndReason }, ctx: HandlerContext) {
+    const me = caller(ctx, "RejectStr");
+    coRegistered(me.user);
+    const s = findStr(req.strId);
+    if (!req.reason) throw amlRefused(Code.InvalidArgument, "INVALID_REQUEST", "reason is required");
+    if (s.state !== StrState.DRAFTED) throw amlRefused(Code.FailedPrecondition, "STR_STATE", "STR is not drafted");
+    if (s.draftedBy === `user:${me.sub}`) throw amlRefused(Code.PermissionDenied, "SEPARATION_OF_DUTIES", "the drafter may not decide the STR");
+    s.state = StrState.REJECTED;
+    s.decidedBy = `user:${me.sub}`;
+    s.decidedAt = timestampFromDate(new Date());
+    s.endReason = req.reason;
+    return { str: s };
+  },
+  withdrawStr(req: { strId: string; reason: StrEndReason }, ctx: HandlerContext) {
+    const me = caller(ctx, "WithdrawStr");
+    const s = findStr(req.strId);
+    if (!req.reason) throw amlRefused(Code.InvalidArgument, "INVALID_REQUEST", "reason is required");
+    if (s.state === StrState.DRAFTED) {
+      if (s.draftedBy !== `user:${me.sub}`) throw amlRefused(Code.PermissionDenied, "SEPARATION_OF_DUTIES", "only the drafter withdraws a draft");
+    } else if (s.state === StrState.APPROVED) {
+      coRegistered(me.user);
+    } else {
+      throw amlRefused(Code.FailedPrecondition, "STR_STATE", "STR cannot be withdrawn");
+    }
+    s.state = StrState.WITHDRAWN;
+    s.decidedBy = `user:${me.sub}`;
+    s.decidedAt = timestampFromDate(new Date());
+    s.endReason = req.reason;
+    return { str: s };
+  },
+  exportStr(req: { strId: string }, ctx: HandlerContext) {
+    const me = caller(ctx, "ExportStr");
+    coRegistered(me.user);
+    const s = findStr(req.strId);
+    if (s.state !== StrState.APPROVED && s.state !== StrState.EXPORTED) throw amlRefused(Code.FailedPrecondition, "STR_STATE", "STR is not approved");
+    const xml = goamlXml(s);
+    const sha = createHash("sha256").update(xml).digest("hex");
+    const now = timestampFromDate(new Date());
+    const list = state.exports.get(s.strId) ?? [];
+    list.push(create(StrExportSchema, { xmlSha256: sha, xmlBytes: xml.length, exportedBy: `user:${me.sub}`, exportedAt: now }));
+    state.exports.set(s.strId, list);
+    if (s.state === StrState.APPROVED) {
+      s.state = StrState.EXPORTED;
+      s.exportedAt = now;
+    }
+    stats.exports.push({ strId: s.strId, sha256: sha });
+    return { str: s, xml, xmlSha256: sha };
+  },
+};
 
 const customers: Record<string, ReturnType<typeof create<typeof CustomerSchema>>> = {
   [C1]: create(CustomerSchema, {
@@ -393,7 +622,7 @@ function payment() {
 }
 
 const grpcWeb = connectNodeAdapter({
-  routes: (router) => router.service(StaffService, staffImpl as never),
+  routes: (router) => router.service(StaffService, { ...staffImpl, ...amlImpl } as never),
   grpcWeb: true,
   connect: false,
   grpc: false,

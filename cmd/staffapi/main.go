@@ -1,8 +1,8 @@
 // Command staffapi runs the staff API (P6.3, docs/design/staff-api.md): the
 // operations console's backend behind Kong's staff plane. It verifies each
 // person's Keycloak access token itself, checks their realm roles against
-// the role table, and calls the customers, payments and ledger services over
-// mutual TLS as itself, with x-mizan-actor: user:<sub>. It holds no data and
+// the role table, and calls the customers, payments, ledger and AML services
+// over mutual TLS as itself, with x-mizan-actor: user:<sub>. It holds no data and
 // no database.
 //
 // Configuration (environment):
@@ -20,8 +20,8 @@
 //	STAFF_TOKEN_KEY_FILE   the realm's RS256 public key, PEM (required; the same file
 //	                       Kong pins, .secrets/keycloak_realm_rsa.pub)
 //	STAFF_TOKEN_MAX_LIFETIME  longest exp - iat accepted, default 5m, at most 15m
-//	CUSTOMERS_ADDR, PAYMENTS_ADDR, LEDGER_ADDR  backends, host:port (required)
-//	CUSTOMERS_SERVER_NAME, PAYMENTS_SERVER_NAME, LEDGER_SERVER_NAME
+//	CUSTOMERS_ADDR, PAYMENTS_ADDR, LEDGER_ADDR, AML_ADDR  backends, host:port (required)
+//	CUSTOMERS_SERVER_NAME, PAYMENTS_SERVER_NAME, LEDGER_SERVER_NAME, AML_SERVER_NAME
 //	                       names their certificates must carry, default the service name
 //	BACKEND_TIMEOUT        per backend call, default 10s
 //	GRPC_INSECURE_FOR_TESTS  "true": plaintext both ways and the caller's service from
@@ -44,6 +44,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 
+	amlv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/aml/v1"
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
@@ -73,6 +74,7 @@ type staffConfig struct {
 	Customers          backend
 	Payments           backend
 	Ledger             backend
+	Aml                backend
 	BackendTimeout     time.Duration
 	LogLevel           slog.Level
 	ShutdownTimeout    time.Duration
@@ -92,6 +94,7 @@ func loadConfig(lookup func(string) (string, bool), readFile func(string) ([]byt
 		Customers:       backend{l.Required("CUSTOMERS_ADDR"), l.Optional("CUSTOMERS_SERVER_NAME", "customers")},
 		Payments:        backend{l.Required("PAYMENTS_ADDR"), l.Optional("PAYMENTS_SERVER_NAME", "payments")},
 		Ledger:          backend{l.Required("LEDGER_ADDR"), l.Optional("LEDGER_SERVER_NAME", "ledger")},
+		Aml:             backend{l.Required("AML_ADDR"), l.Optional("AML_SERVER_NAME", "aml")},
 	}
 	insecure, err := strconv.ParseBool(l.Optional("GRPC_INSECURE_FOR_TESTS", "false"))
 	if err != nil {
@@ -198,10 +201,16 @@ func setup(cfg staffConfig, log *slog.Logger) (*grpc.Server, []*grpc.ClientConn,
 		closeAll()
 		return nil, nil, err
 	}
+	ac, err := dial(cfg.Aml)
+	if err != nil {
+		closeAll()
+		return nil, nil, err
+	}
 	srv := staffapi.NewServer(staffapi.Backends{
 		Customers: customersv1.NewCustomerServiceClient(cc),
 		Payments:  paymentsv1.NewPaymentServiceClient(pc),
 		Ledger:    ledgerv1.NewLedgerServiceClient(lc),
+		Aml:       amlv1.NewAmlServiceClient(ac),
 	})
 	srv.SetTimeout(cfg.BackendTimeout)
 	return staffapi.NewGRPCServer(srv, opts), conns, nil

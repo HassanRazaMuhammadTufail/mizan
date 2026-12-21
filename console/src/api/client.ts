@@ -76,6 +76,17 @@ const REASON_TEXT: Record<string, string> = {
   CUSTOMER_NOT_FOUND: "No customer with that id.",
   IDEMPOTENCY_KEY_REUSED: "This request id was already used. Try again.",
   INVALID_REQUEST: "The request was not valid.",
+  // The AML service (domain aml.mizan).
+  ALERT_NOT_FOUND: "No such alert.",
+  ALERT_STATUS: "The alert's status does not allow this.",
+  ALERT_HAS_LIVE_STR: "This alert has a report in progress, so it cannot be closed or drafted again.",
+  STR_NOT_FOUND: "No such report.",
+  STR_STATE: "The report's state does not allow this.",
+  SEPARATION_OF_DUTIES: "You drafted this report, so a different compliance officer must decide it (only the drafter withdraws a draft).",
+  NOT_COMPLIANCE_OFFICER: "You are not in the compliance officer register.",
+  EVIDENCE_NOT_REPORTABLE: "The alert's evidence cannot be reported as it is.",
+  REPORTING_NOT_CONFIGURED: "Reporting is not configured, so the report cannot be exported.",
+  STAFF_ONLY: "Only staff may do this.",
 };
 
 const CODE_TEXT: Partial<Record<Code, string>> = {

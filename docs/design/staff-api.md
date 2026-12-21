@@ -1,12 +1,12 @@
 # Staff API (P6.3)
 
 The staff API is the operations console's backend. It sits behind Kong's
-staff plane (`staff.localhost`) and in front of the customers, payments and
-ledger services. Contract: `proto/mizan/staff/v1/staff.proto`. Code:
+staff plane (`staff.localhost`) and in front of the customers, payments,
+ledger and AML services. Contract: `proto/mizan/staff/v1/staff.proto`. Code:
 `internal/staffapi`, `cmd/staffapi`. Task #51.
 
 ```
-console (P6.4) --Keycloak token--> Kong (staff plane) --mTLS as "console"--> staffapi --mTLS as "staffapi"--> customers / payments / ledger
+console (P6.4) --Keycloak token--> Kong (staff plane) --mTLS as "console"--> staffapi --mTLS as "staffapi"--> customers / payments / ledger / aml
                                     checks token, coarse role,                re-verifies token,          x-mizan-actor: user:<sub>
                                     strips x-mizan-*, sets actor              role table per RPC
 ```
@@ -92,6 +92,18 @@ nothing).
 | ListPayments | payments | x | x | x | x |
 | GetAccount (balance, status) | ledger | x | x | x | x |
 | ListEntries | ledger | x | x | x | x |
+| ListAlerts (AML alert queue) | aml | x | x | - | x |
+| GetAlert (with history) | aml | x | x | - | x |
+| AssignAlert | aml | x | x | - | x |
+| CloseAlert (reason code) | aml | x | x | - | x |
+| EscalateAlert | aml | x | x | - | x |
+| DraftStr | aml | x | x | - | - |
+| GetStr | aml | x+ | x | - | - |
+| ListStrs | aml | x+ | x | - | - |
+| ApproveStr | aml | - | x | - | - |
+| RejectStr (reason code) | aml | - | x | - | - |
+| WithdrawStr (reason code) | aml | x | x | - | - |
+| ExportStr (goAML XML) | aml | - | x | - | - |
 
 \* by kind (`MakerRoles`): operations requests limit overrides, tier changes
 and contact changes; compliance requests freeze lifts and EDD clears. Only a
@@ -99,6 +111,8 @@ supervisor approves or rejects, so every change takes two people in two
 roles. The customers service separately refuses the maker as checker
 (`SAME_MAKER_AND_CHECKER`), which matters because nothing stops one Keycloak
 user from holding two roles in a future realm.
+
+\+ only the STRs the person drafted (`StrReaders`, below).
 
 Choices worth a second look:
 
@@ -110,6 +124,43 @@ Choices worth a second look:
   need a lookup the customers contract does not offer (no GetCustomerChange).
 - Analysts read payments and ledger entries (investigations). Nobody gets
   RevealCustomerPii (below).
+- Operations has no AML row (tipping-off: it talks to customers and has no
+  AML decision to make). Supervisors work the alert queue (assign, close,
+  escalate) but see no STR (ADR-007: reports are the compliance role's).
+
+## AML alerts and STRs
+
+The AML RPCs pass `mizan.aml.v1` messages through unchanged: ids, amounts,
+codes and times, never names. The AML service is the one that enforces the
+STR workflow (`docs/design/aml.md`, "STR cases"); the staff API adds the
+role check in front of it, so the STR decisions are checked twice:
+
+- **Approve, reject, export**: the `compliance-officer` role here; the AML
+  service then refuses the drafter (`SEPARATION_OF_DUTIES`) and anyone not
+  in its register `aml.compliance_officers` (`NOT_COMPLIANCE_OFFICER`). The
+  register is kept by hand in step with Keycloak, so a person with the
+  role but not in the register is refused there, and the reverse here.
+- **Draft**: analysts and compliance officers. **Withdraw**: the same; the
+  AML service lets only the drafter withdraw a draft, and only a registered
+  compliance officer withdraw an approved report.
+- **Reading STRs (`StrReaders`)**: ADR-007 keeps reports to the compliance
+  role, but the analyst who drafted one needs to see it (and withdraw it).
+  So a caller without `compliance-officer` gets from ListStrs only the cases
+  they drafted, and from GetStr of someone else's case the same
+  `NOT_FOUND` / `aml.mizan` / `STR_NOT_FOUND` as for a case that does not
+  exist (the audit line has `refusal: str drafted by someone else`). The
+  filter runs on the AML service's page of at most 200, so an analyst may
+  not see an old draft of theirs behind 200 newer ones; the AML contract
+  has no `drafted_by` filter.
+- **The narrative** (DraftStr) and **the XML** (ExportStr) are never logged:
+  the audit line has the alert or STR id only
+  (`TestStrAuditHasNoNarrativeOrReport`).
+- **The triage agent's draft** (P5.4) has no read RPC yet; the console shows
+  "no agent draft". Fronting it later is one row and one handler.
+
+The AML service on develop lets only `console` call it. Calling it as
+`staffapi` needs one change in `internal/aml/service/authz.go` (not made
+here; see the pull request).
 
 ## Calling the backends
 
@@ -149,13 +200,13 @@ the platform logger (which masks sensitive keys as a safety net):
 | `actor` | `user:<sub>` (only when the token verified) |
 | `roles`, `granted_by` | all realm roles in the token; the ones that allowed this RPC |
 | `client_id` | the token's `azp` |
-| `target` | `customer_id`, `case_id`, `change_id`, `payment_id`, `account_id`, whichever the request has (ids only, at most 64 characters) |
+| `target` | `customer_id`, `case_id`, `change_id`, `payment_id`, `account_id`, `alert_id`, `str_id`, whichever the request has (ids only, at most 64 characters) |
 | `correlation_id` | Kong's |
 | `refusal` | why it was refused, e.g. `token: expired`, `x-mizan-actor does not match the token`, `no role allows this rpc` (WARN level) |
 | `duration_ms` | |
 
-Never logged: request bodies (contact details, limit amounts, reason codes),
-responses (masked names), the token. `TestAuditLineHasNoPII` sends a contact
+Never logged: request bodies (contact details, limit amounts, reason codes,
+STR narratives), responses (masked names, the goAML XML), the token. `TestAuditLineHasNoPII` sends a contact
 change with a full mobile number and email and checks neither appears, nor
 the token or its signature.
 
@@ -166,10 +217,7 @@ that the `console` identity (or a read-only identity) is meant to use.
 
 Not built, because no backend offers it on develop:
 
-- **AML alerts and cases** (issue subtasks "alerts, cases"): `internal/aml`
-  has rules and the goAML export but no gRPC service. The console's alert
-  queue and case view (with the agent's draft) need an AML service contract
-  first.
+- **The triage agent's draft** (P5.4): no read RPC on the AML service yet.
 - **Account freezes outside sanctions**: a freeze happens today only through
   `ResolveScreeningMatch` (CONFIRM) and is lifted through a `FREEZE_LIFT`
   change request, both fronted. The ledger's `RequestAccountChange` /
@@ -181,19 +229,17 @@ Not built, because no backend offers it on develop:
   purpose and a case reference from the console, a role decision (probably
   compliance only), and a decision on whether full PII may transit a BFF at
   all. The customers service audits every reveal.
-- **Approving a report** (phase 6 demo, "approve a report"): needs the AML
-  service above (goAML report approval).
 
 ## Running it
 
 ```
 STAFF_TOKEN_ISSUER=https://localhost:8543/realms/mizan-staff
 STAFF_TOKEN_KEY_FILE=/run/secrets/keycloak_realm_rsa.pub
-CUSTOMERS_ADDR=customers:9090 PAYMENTS_ADDR=payments:9090 LEDGER_ADDR=ledger:9090
+CUSTOMERS_ADDR=customers:9090 PAYMENTS_ADDR=payments:9090 LEDGER_ADDR=ledger:9090 AML_ADDR=aml:9090
 TLS_CERT_FILE=/certs/staffapi.crt TLS_KEY_FILE=/certs/staffapi.key TLS_CA_FILE=/certs/ca.crt
 ```
 
 The full list is in `cmd/staffapi/main.go`. Not yet in compose, certs or
 Kong: those changes are listed in the P6.3 pull request for the files'
 owners to apply (Kong routes to `staffapi:9090`, a `staffapi` certificate,
-backend policy rows).
+backend policy rows, including `staffapi` on the AML RPCs).

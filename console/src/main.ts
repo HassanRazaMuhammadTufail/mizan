@@ -1,6 +1,6 @@
 // Entry point: configuration, sign-in, and the console shell.
 
-import { AmlNotBuilt } from "./api/aml.ts";
+import { NoAgentDrafts } from "./api/aml.ts";
 import { newStaffClient, toUiError } from "./api/client.ts";
 import { LoginError, Oidc, type TokenSet } from "./auth/oidc.ts";
 import { SessionManager, type SignOutReason } from "./auth/session.ts";
@@ -23,7 +23,7 @@ const NAV: { route: Route; label: string; perm: Permission }[] = [
   { route: "payments", label: "Payments", perm: "readPayments" },
   { route: "ledger", label: "Ledger", perm: "readLedger" },
   { route: "aml-alerts", label: "AML alerts", perm: "amlAlerts" },
-  { route: "aml-str", label: "STR approvals", perm: "strApprovals" },
+  { route: "aml-str", label: "STRs", perm: "readStrs" },
 ];
 
 function root(): HTMLElement {
@@ -76,7 +76,7 @@ const SIGNED_OUT_TEXT: Record<SignOutReason, string> = {
 };
 
 function startShell(cfg: ConsoleConfig, oidc: Oidc, tokens: TokenSet): void {
-  const aml = new AmlNotBuilt();
+  const aml = new NoAgentDrafts();
   let route: Route = "customers";
   let routeId: string | undefined;
 
@@ -178,10 +178,10 @@ function startShell(cfg: ConsoleConfig, oidc: Oidc, tokens: TokenSet): void {
         v = ledgerView(ctx, id);
         break;
       case "aml-alerts":
-        v = amlAlertsView(ctx);
+        v = amlAlertsView(ctx, id);
         break;
       case "aml-str":
-        v = strView(ctx);
+        v = strView(ctx, id);
         break;
       default:
         v = customersView(ctx, id);

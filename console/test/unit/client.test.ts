@@ -91,3 +91,12 @@ test("toUiError: staff API refusal, session end, odd reasons, non-Connect errors
   assert.equal(toUiError(new Error("boom")).code, "unknown");
   assert.equal(toUiError(new ConnectError("x".repeat(500), Code.Internal)).detail.length, 200);
 });
+
+test("toUiError explains the AML service's separation of duties", () => {
+  const e = new ConnectError("the drafter may not decide the STR", Code.PermissionDenied, undefined, [
+    { desc: ErrorInfoSchema, value: { reason: "SEPARATION_OF_DUTIES", domain: "aml.mizan" } },
+  ]);
+  const u = toUiError(e);
+  assert.equal(u.reason, "SEPARATION_OF_DUTIES");
+  assert.match(u.text, /different compliance officer/);
+});

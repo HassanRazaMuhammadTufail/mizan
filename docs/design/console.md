@@ -23,18 +23,45 @@ browser ── https://staff.localhost:8443 ──> Kong ──┬─ "/" "/app.
 | Approvals queue (checker): approve or reject | ListCustomerChanges, ApproveCustomerChange, RejectCustomerChange | Built |
 | Payment lookup; a customer's payments | GetPayment, ListPayments | Built |
 | Ledger account and its entries | GetAccount, ListEntries | Built |
-| AML alert queue, case view with the agent's draft | none yet | **NOT BUILT** |
-| STR approval ("approve a report", the phase 6 demo) | none yet | **NOT BUILT** |
+| AML alert queue (status filter, "assigned to me", paging) | ListAlerts | Built |
+| Alert case view: what the rule saw, evidence ids, window, history; assign to me, close (reason code), escalate | GetAlert, AssignAlert, CloseAlert, EscalateAlert | Built |
+| The triage agent's draft in the case view | none yet (P5.4) | Shows "No agent draft" |
+| STR drafting from an escalated alert | ListStrs, DraftStr | Built |
+| STR screen: queue by state, report view, approve / reject (reason), withdraw (reason), export the goAML XML as a file | ListStrs, GetStr, ApproveStr, RejectStr, WithdrawStr, ExportStr | Built |
 
-The AML screens are written against a typed interface (`console/src/api/aml.ts`:
-alerts, cases, the agent's draft, STR approvals). The product build has one
-implementation of it, `AmlNotBuilt`, which refuses every call, so those
-screens show "NOT BUILT: AML service API not exposed through the staff API
-yet" and never sample data. When an AML service contract exists and the staff
-API fronts it, the work is one implementation of `AmlApi` backed by the staff
-client, plus role rows. The draft is rendered strictly as text in a `<pre>`,
-labelled as a draft for a person (ADR-007: the agent's output goes only to a
-person and is attacker-influenced).
+**AML screens** (`src/ui/views/aml.ts`). Who sees what follows the staff
+API's table: analysts, compliance officers and supervisors work alerts;
+operations sees no AML screen (tipping-off). STRs are for the compliance
+role; an analyst drafts them and sees and withdraws only their own (the
+staff API filters, the screen does not). Supervisors see no STR.
+
+- **No PII**: alerts and reports carry ids, amounts, codes and times. The
+  customer ids are pseudonymous; nothing here shows a name.
+- **Drafting** is a plain form: a typology code (`A-Z0-9_`, prefilled from
+  the rule) and a textarea for the narrative, `maxlength` 3000, with a
+  character count. The console checks the AML service's rules first (1 to
+  3000 characters, no control characters but newline and tab) and says
+  why before anything is sent; the AML service checks again. No
+  "don't name the customer" lint: the label asks for ids and amounts, and
+  the narrative is the analyst's responsibility.
+- **The narrative and the agent's draft are shown as text** in a `<pre>`,
+  never as markup (`h()` only makes text nodes; the browser test feeds a
+  narrative with `<img onerror>` and `<script>`).
+- **Separation of duties in the UI**: Approve and Reject are never rendered
+  on a report the signed-in person drafted ("You drafted this report;
+  another compliance officer must decide it."), and decisions are only
+  offered on the report view, so the narrative is on screen when deciding.
+  The AML service refuses the drafter anyway (`SEPARATION_OF_DUTIES`).
+- **Export** calls ExportStr (a POST), checks the XML's SHA-256 against the
+  hash the AML service recorded, and saves it with a `blob:` URL and
+  `<a download="str-<id>.xml">` (`src/ui/download.ts`). No id or content in
+  a server URL; the CSP is unchanged (a download is not a fetch). A
+  mismatching hash is refused and nothing is saved.
+- **The agent's draft**: the case view asks `AgentDrafts.draftFor(alertId)`
+  (`src/api/aml.ts`). The product build's `NoAgentDrafts` always answers
+  none, and the screen says "No agent draft for this alert". When P5.4's
+  read RPC is fronted, that is one implementation backed by the staff
+  client; it never shows sample data.
 
 Not offered either, as in the staff API: RevealCustomerPii, operational
 freezes outside sanctions, manual postings.
@@ -187,7 +214,14 @@ redirect and PKCE, nothing in the URL or web storage after login, a forged
 person holding two roles, refused errors with their reason, `UNAUTHENTICATED`
 ending the session, token refresh (the mock revokes the old token, so the
 next call proves the new one is used), idle timeout with Keycloak logout,
-escaping, and the NOT BUILT state. Screenshots go to
+escaping, and the AML screens (implemented in the mock with the AML
+service's rules: alert states, live STR, the compliance officer register,
+separation of duties, deterministic export): role-gated AML navigation, an
+analyst assigning, escalating and drafting and seeing only their own
+reports, the drafter never offered Approve, a second officer approving and
+downloading the XML (hash checked against the mock's record), a narrative
+with markup shown as text, and an AML refusal (`ALERT_HAS_LIVE_STR`) with
+its reason. Screenshots go to
 `console/test-results/` (git-ignored).
 
 ## Wiring it into the stack (not done here)

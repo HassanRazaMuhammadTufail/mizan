@@ -7,12 +7,13 @@
 // itself (signature, issuer, audience, expiry, lifetime) and decides from
 // the token's realm roles whether the person may call the RPC; it never
 // takes a person or a role from any other header. It then calls the
-// customers, payments and ledger services over mutual TLS as itself, with
-// `x-mizan-actor: user:<the token's subject>`.
+// customers, payments, ledger and AML services over mutual TLS as itself,
+// with `x-mizan-actor: user:<the token's subject>`.
 //
 // Responses carry the backends' own messages unchanged: personal data is
-// masked there (customers) or absent (payments, ledger). This contract has
-// no RPC that returns personal data in full.
+// masked there (customers) or absent (payments, ledger, AML). This contract
+// has no RPC that returns personal data in full. The one free text staff
+// type is an STR's narrative; it is never logged.
 //
 // Errors are gRPC statuses. The staff API's own refusals are
 // UNAUTHENTICATED (no, or a bad, token) and PERMISSION_DENIED (the person's
@@ -28,6 +29,8 @@
 
 import type { GenFile, GenMessage, GenService } from "@bufbuild/protobuf/codegenv2";
 import { fileDesc, messageDesc, serviceDesc } from "@bufbuild/protobuf/codegenv2";
+import type { Alert, AlertEvent, AlertStatus, CloseReason, StrCase, StrEndReason, StrExport, StrState } from "../../aml/v1/aml_pb.ts";
+import { file_mizan_aml_v1_aml } from "../../aml/v1/aml_pb.ts";
 import type { ChangeState, ContactChange, Customer, CustomerAccount, CustomerChange, CustomerStatus, EddClear, FreezeLift, KycRecord, KycState, Limit, LimitOverride, ScreeningCase, ScreeningCaseState, ScreeningDecision, TierChange } from "../../customers/v1/customers_pb.ts";
 import { file_mizan_customers_v1_customers } from "../../customers/v1/customers_pb.ts";
 import type { Account, ListEntriesResponse_Item } from "../../ledger/v1/ledger_pb.ts";
@@ -40,7 +43,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file mizan/staff/v1/staff.proto.
  */
 export const file_mizan_staff_v1_staff: GenFile = /*@__PURE__*/
-  fileDesc("ChptaXphbi9zdGFmZi92MS9zdGFmZi5wcm90bxIObWl6YW4uc3RhZmYudjEiKQoSR2V0Q3VzdG9tZXJSZXF1ZXN0EhMKC2N1c3RvbWVyX2lkGAEgASgJIkUKE0dldEN1c3RvbWVyUmVzcG9uc2USLgoIY3VzdG9tZXIYASABKAsyHC5taXphbi5jdXN0b21lcnMudjEuQ3VzdG9tZXIiKgoTR2V0S3ljU3RhdHVzUmVxdWVzdBITCgtjdXN0b21lcl9pZBgBIAEoCSLmAQoUR2V0S3ljU3RhdHVzUmVzcG9uc2USKwoFc3RhdGUYASABKA4yHC5taXphbi5jdXN0b21lcnMudjEuS3ljU3RhdGUSLQoGbGF0ZXN0GAIgASgLMh0ubWl6YW4uY3VzdG9tZXJzLnYxLkt5Y1JlY29yZBI7Cg9jdXN0b21lcl9zdGF0dXMYAyABKA4yIi5taXphbi5jdXN0b21lcnMudjEuQ3VzdG9tZXJTdGF0dXMSNQoIYWNjb3VudHMYBCADKAsyIy5taXphbi5jdXN0b21lcnMudjEuQ3VzdG9tZXJBY2NvdW50Ii8KGEdldEN1c3RvbWVyTGltaXRzUmVxdWVzdBITCgtjdXN0b21lcl9pZBgBIAEoCSJUChlHZXRDdXN0b21lckxpbWl0c1Jlc3BvbnNlEgwKBHRpZXIYASABKAkSKQoGbGltaXRzGAIgAygLMhkubWl6YW4uY3VzdG9tZXJzLnYxLkxpbWl0InoKGUxpc3RTY3JlZW5pbmdDYXNlc1JlcXVlc3QSNQoFc3RhdGUYASABKA4yJi5taXphbi5jdXN0b21lcnMudjEuU2NyZWVuaW5nQ2FzZVN0YXRlEhMKC2N1c3RvbWVyX2lkGAIgASgJEhEKCXBhZ2Vfc2l6ZRgDIAEoBSJOChpMaXN0U2NyZWVuaW5nQ2FzZXNSZXNwb25zZRIwCgVjYXNlcxgBIAMoCzIhLm1pemFuLmN1c3RvbWVycy52MS5TY3JlZW5pbmdDYXNlImgKHFJlc29sdmVTY3JlZW5pbmdNYXRjaFJlcXVlc3QSDwoHY2FzZV9pZBgBIAEoCRI3CghkZWNpc2lvbhgCIAEoDjIlLm1pemFuLmN1c3RvbWVycy52MS5TY3JlZW5pbmdEZWNpc2lvbiJaCh1SZXNvbHZlU2NyZWVuaW5nTWF0Y2hSZXNwb25zZRI5Cg5zY3JlZW5pbmdfY2FzZRgBIAEoCzIhLm1pemFuLmN1c3RvbWVycy52MS5TY3JlZW5pbmdDYXNlIjMKIEFwcHJvdmVTY3JlZW5pbmdEaXNtaXNzYWxSZXF1ZXN0Eg8KB2Nhc2VfaWQYASABKAkiXgohQXBwcm92ZVNjcmVlbmluZ0Rpc21pc3NhbFJlc3BvbnNlEjkKDnNjcmVlbmluZ19jYXNlGAEgASgLMiEubWl6YW4uY3VzdG9tZXJzLnYxLlNjcmVlbmluZ0Nhc2UihgMKHFJlcXVlc3RDdXN0b21lckNoYW5nZVJlcXVlc3QSFwoPaWRlbXBvdGVuY3lfa2V5GAEgASgJEhMKC2N1c3RvbWVyX2lkGAIgASgJEjsKDmxpbWl0X292ZXJyaWRlGAMgASgLMiEubWl6YW4uY3VzdG9tZXJzLnYxLkxpbWl0T3ZlcnJpZGVIABI1Cgt0aWVyX2NoYW5nZRgEIAEoCzIeLm1pemFuLmN1c3RvbWVycy52MS5UaWVyQ2hhbmdlSAASNQoLZnJlZXplX2xpZnQYBSABKAsyHi5taXphbi5jdXN0b21lcnMudjEuRnJlZXplTGlmdEgAEjEKCWVkZF9jbGVhchgGIAEoCzIcLm1pemFuLmN1c3RvbWVycy52MS5FZGRDbGVhckgAEjsKDmNvbnRhY3RfY2hhbmdlGAcgASgLMiEubWl6YW4uY3VzdG9tZXJzLnYxLkNvbnRhY3RDaGFuZ2VIABITCgtyZWFzb25fY29kZRgIIAEoCUIICgZjaGFuZ2UiZQodUmVxdWVzdEN1c3RvbWVyQ2hhbmdlUmVzcG9uc2USMgoGY2hhbmdlGAEgASgLMiIubWl6YW4uY3VzdG9tZXJzLnYxLkN1c3RvbWVyQ2hhbmdlEhAKCHJlcGxheWVkGAIgASgIIjEKHEFwcHJvdmVDdXN0b21lckNoYW5nZVJlcXVlc3QSEQoJY2hhbmdlX2lkGAEgASgJIlMKHUFwcHJvdmVDdXN0b21lckNoYW5nZVJlc3BvbnNlEjIKBmNoYW5nZRgBIAEoCzIiLm1pemFuLmN1c3RvbWVycy52MS5DdXN0b21lckNoYW5nZSJFChtSZWplY3RDdXN0b21lckNoYW5nZVJlcXVlc3QSEQoJY2hhbmdlX2lkGAEgASgJEhMKC3JlYXNvbl9jb2RlGAIgASgJIlIKHFJlamVjdEN1c3RvbWVyQ2hhbmdlUmVzcG9uc2USMgoGY2hhbmdlGAEgASgLMiIubWl6YW4uY3VzdG9tZXJzLnYxLkN1c3RvbWVyQ2hhbmdlInQKGkxpc3RDdXN0b21lckNoYW5nZXNSZXF1ZXN0EhMKC2N1c3RvbWVyX2lkGAEgASgJEi4KBXN0YXRlGAIgASgOMh8ubWl6YW4uY3VzdG9tZXJzLnYxLkNoYW5nZVN0YXRlEhEKCXBhZ2Vfc2l6ZRgDIAEoBSJSChtMaXN0Q3VzdG9tZXJDaGFuZ2VzUmVzcG9uc2USMwoHY2hhbmdlcxgBIAMoCzIiLm1pemFuLmN1c3RvbWVycy52MS5DdXN0b21lckNoYW5nZSInChFHZXRQYXltZW50UmVxdWVzdBISCgpwYXltZW50X2lkGAEgASgJIkEKEkdldFBheW1lbnRSZXNwb25zZRIrCgdwYXltZW50GAEgASgLMhoubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudCJRChNMaXN0UGF5bWVudHNSZXF1ZXN0EhMKC2N1c3RvbWVyX2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIl0KFExpc3RQYXltZW50c1Jlc3BvbnNlEiwKCHBheW1lbnRzGAEgAygLMhoubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiJwoRR2V0QWNjb3VudFJlcXVlc3QSEgoKYWNjb3VudF9pZBgBIAEoCSI/ChJHZXRBY2NvdW50UmVzcG9uc2USKQoHYWNjb3VudBgBIAEoCzIYLm1pemFuLmxlZGdlci52MS5BY2NvdW50Ik8KEkxpc3RFbnRyaWVzUmVxdWVzdBISCgphY2NvdW50X2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJImgKE0xpc3RFbnRyaWVzUmVzcG9uc2USOAoFaXRlbXMYASADKAsyKS5taXphbi5sZWRnZXIudjEuTGlzdEVudHJpZXNSZXNwb25zZS5JdGVtEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCTK9CwoMU3RhZmZTZXJ2aWNlElYKC0dldEN1c3RvbWVyEiIubWl6YW4uc3RhZmYudjEuR2V0Q3VzdG9tZXJSZXF1ZXN0GiMubWl6YW4uc3RhZmYudjEuR2V0Q3VzdG9tZXJSZXNwb25zZRJZCgxHZXRLeWNTdGF0dXMSIy5taXphbi5zdGFmZi52MS5HZXRLeWNTdGF0dXNSZXF1ZXN0GiQubWl6YW4uc3RhZmYudjEuR2V0S3ljU3RhdHVzUmVzcG9uc2USaAoRR2V0Q3VzdG9tZXJMaW1pdHMSKC5taXphbi5zdGFmZi52MS5HZXRDdXN0b21lckxpbWl0c1JlcXVlc3QaKS5taXphbi5zdGFmZi52MS5HZXRDdXN0b21lckxpbWl0c1Jlc3BvbnNlEmsKEkxpc3RTY3JlZW5pbmdDYXNlcxIpLm1pemFuLnN0YWZmLnYxLkxpc3RTY3JlZW5pbmdDYXNlc1JlcXVlc3QaKi5taXphbi5zdGFmZi52MS5MaXN0U2NyZWVuaW5nQ2FzZXNSZXNwb25zZRJ0ChVSZXNvbHZlU2NyZWVuaW5nTWF0Y2gSLC5taXphbi5zdGFmZi52MS5SZXNvbHZlU2NyZWVuaW5nTWF0Y2hSZXF1ZXN0Gi0ubWl6YW4uc3RhZmYudjEuUmVzb2x2ZVNjcmVlbmluZ01hdGNoUmVzcG9uc2USgAEKGUFwcHJvdmVTY3JlZW5pbmdEaXNtaXNzYWwSMC5taXphbi5zdGFmZi52MS5BcHByb3ZlU2NyZWVuaW5nRGlzbWlzc2FsUmVxdWVzdBoxLm1pemFuLnN0YWZmLnYxLkFwcHJvdmVTY3JlZW5pbmdEaXNtaXNzYWxSZXNwb25zZRJ0ChVSZXF1ZXN0Q3VzdG9tZXJDaGFuZ2USLC5taXphbi5zdGFmZi52MS5SZXF1ZXN0Q3VzdG9tZXJDaGFuZ2VSZXF1ZXN0Gi0ubWl6YW4uc3RhZmYudjEuUmVxdWVzdEN1c3RvbWVyQ2hhbmdlUmVzcG9uc2USdAoVQXBwcm92ZUN1c3RvbWVyQ2hhbmdlEiwubWl6YW4uc3RhZmYudjEuQXBwcm92ZUN1c3RvbWVyQ2hhbmdlUmVxdWVzdBotLm1pemFuLnN0YWZmLnYxLkFwcHJvdmVDdXN0b21lckNoYW5nZVJlc3BvbnNlEnEKFFJlamVjdEN1c3RvbWVyQ2hhbmdlEisubWl6YW4uc3RhZmYudjEuUmVqZWN0Q3VzdG9tZXJDaGFuZ2VSZXF1ZXN0GiwubWl6YW4uc3RhZmYudjEuUmVqZWN0Q3VzdG9tZXJDaGFuZ2VSZXNwb25zZRJuChNMaXN0Q3VzdG9tZXJDaGFuZ2VzEioubWl6YW4uc3RhZmYudjEuTGlzdEN1c3RvbWVyQ2hhbmdlc1JlcXVlc3QaKy5taXphbi5zdGFmZi52MS5MaXN0Q3VzdG9tZXJDaGFuZ2VzUmVzcG9uc2USUwoKR2V0UGF5bWVudBIhLm1pemFuLnN0YWZmLnYxLkdldFBheW1lbnRSZXF1ZXN0GiIubWl6YW4uc3RhZmYudjEuR2V0UGF5bWVudFJlc3BvbnNlElkKDExpc3RQYXltZW50cxIjLm1pemFuLnN0YWZmLnYxLkxpc3RQYXltZW50c1JlcXVlc3QaJC5taXphbi5zdGFmZi52MS5MaXN0UGF5bWVudHNSZXNwb25zZRJTCgpHZXRBY2NvdW50EiEubWl6YW4uc3RhZmYudjEuR2V0QWNjb3VudFJlcXVlc3QaIi5taXphbi5zdGFmZi52MS5HZXRBY2NvdW50UmVzcG9uc2USVgoLTGlzdEVudHJpZXMSIi5taXphbi5zdGFmZi52MS5MaXN0RW50cmllc1JlcXVlc3QaIy5taXphbi5zdGFmZi52MS5MaXN0RW50cmllc1Jlc3BvbnNlQkZaRGdpdGh1Yi5jb20vSGFzc2FuUmF6YU11aGFtbWFkVHVmYWlsL21pemFuL2dlbi9taXphbi9zdGFmZi92MTtzdGFmZnYxYgZwcm90bzM", [file_mizan_customers_v1_customers, file_mizan_ledger_v1_ledger, file_mizan_payments_v1_payments]);
+  fileDesc("ChptaXphbi9zdGFmZi92MS9zdGFmZi5wcm90bxIObWl6YW4uc3RhZmYudjEiKQoSR2V0Q3VzdG9tZXJSZXF1ZXN0EhMKC2N1c3RvbWVyX2lkGAEgASgJIkUKE0dldEN1c3RvbWVyUmVzcG9uc2USLgoIY3VzdG9tZXIYASABKAsyHC5taXphbi5jdXN0b21lcnMudjEuQ3VzdG9tZXIiKgoTR2V0S3ljU3RhdHVzUmVxdWVzdBITCgtjdXN0b21lcl9pZBgBIAEoCSLmAQoUR2V0S3ljU3RhdHVzUmVzcG9uc2USKwoFc3RhdGUYASABKA4yHC5taXphbi5jdXN0b21lcnMudjEuS3ljU3RhdGUSLQoGbGF0ZXN0GAIgASgLMh0ubWl6YW4uY3VzdG9tZXJzLnYxLkt5Y1JlY29yZBI7Cg9jdXN0b21lcl9zdGF0dXMYAyABKA4yIi5taXphbi5jdXN0b21lcnMudjEuQ3VzdG9tZXJTdGF0dXMSNQoIYWNjb3VudHMYBCADKAsyIy5taXphbi5jdXN0b21lcnMudjEuQ3VzdG9tZXJBY2NvdW50Ii8KGEdldEN1c3RvbWVyTGltaXRzUmVxdWVzdBITCgtjdXN0b21lcl9pZBgBIAEoCSJUChlHZXRDdXN0b21lckxpbWl0c1Jlc3BvbnNlEgwKBHRpZXIYASABKAkSKQoGbGltaXRzGAIgAygLMhkubWl6YW4uY3VzdG9tZXJzLnYxLkxpbWl0InoKGUxpc3RTY3JlZW5pbmdDYXNlc1JlcXVlc3QSNQoFc3RhdGUYASABKA4yJi5taXphbi5jdXN0b21lcnMudjEuU2NyZWVuaW5nQ2FzZVN0YXRlEhMKC2N1c3RvbWVyX2lkGAIgASgJEhEKCXBhZ2Vfc2l6ZRgDIAEoBSJOChpMaXN0U2NyZWVuaW5nQ2FzZXNSZXNwb25zZRIwCgVjYXNlcxgBIAMoCzIhLm1pemFuLmN1c3RvbWVycy52MS5TY3JlZW5pbmdDYXNlImgKHFJlc29sdmVTY3JlZW5pbmdNYXRjaFJlcXVlc3QSDwoHY2FzZV9pZBgBIAEoCRI3CghkZWNpc2lvbhgCIAEoDjIlLm1pemFuLmN1c3RvbWVycy52MS5TY3JlZW5pbmdEZWNpc2lvbiJaCh1SZXNvbHZlU2NyZWVuaW5nTWF0Y2hSZXNwb25zZRI5Cg5zY3JlZW5pbmdfY2FzZRgBIAEoCzIhLm1pemFuLmN1c3RvbWVycy52MS5TY3JlZW5pbmdDYXNlIjMKIEFwcHJvdmVTY3JlZW5pbmdEaXNtaXNzYWxSZXF1ZXN0Eg8KB2Nhc2VfaWQYASABKAkiXgohQXBwcm92ZVNjcmVlbmluZ0Rpc21pc3NhbFJlc3BvbnNlEjkKDnNjcmVlbmluZ19jYXNlGAEgASgLMiEubWl6YW4uY3VzdG9tZXJzLnYxLlNjcmVlbmluZ0Nhc2UihgMKHFJlcXVlc3RDdXN0b21lckNoYW5nZVJlcXVlc3QSFwoPaWRlbXBvdGVuY3lfa2V5GAEgASgJEhMKC2N1c3RvbWVyX2lkGAIgASgJEjsKDmxpbWl0X292ZXJyaWRlGAMgASgLMiEubWl6YW4uY3VzdG9tZXJzLnYxLkxpbWl0T3ZlcnJpZGVIABI1Cgt0aWVyX2NoYW5nZRgEIAEoCzIeLm1pemFuLmN1c3RvbWVycy52MS5UaWVyQ2hhbmdlSAASNQoLZnJlZXplX2xpZnQYBSABKAsyHi5taXphbi5jdXN0b21lcnMudjEuRnJlZXplTGlmdEgAEjEKCWVkZF9jbGVhchgGIAEoCzIcLm1pemFuLmN1c3RvbWVycy52MS5FZGRDbGVhckgAEjsKDmNvbnRhY3RfY2hhbmdlGAcgASgLMiEubWl6YW4uY3VzdG9tZXJzLnYxLkNvbnRhY3RDaGFuZ2VIABITCgtyZWFzb25fY29kZRgIIAEoCUIICgZjaGFuZ2UiZQodUmVxdWVzdEN1c3RvbWVyQ2hhbmdlUmVzcG9uc2USMgoGY2hhbmdlGAEgASgLMiIubWl6YW4uY3VzdG9tZXJzLnYxLkN1c3RvbWVyQ2hhbmdlEhAKCHJlcGxheWVkGAIgASgIIjEKHEFwcHJvdmVDdXN0b21lckNoYW5nZVJlcXVlc3QSEQoJY2hhbmdlX2lkGAEgASgJIlMKHUFwcHJvdmVDdXN0b21lckNoYW5nZVJlc3BvbnNlEjIKBmNoYW5nZRgBIAEoCzIiLm1pemFuLmN1c3RvbWVycy52MS5DdXN0b21lckNoYW5nZSJFChtSZWplY3RDdXN0b21lckNoYW5nZVJlcXVlc3QSEQoJY2hhbmdlX2lkGAEgASgJEhMKC3JlYXNvbl9jb2RlGAIgASgJIlIKHFJlamVjdEN1c3RvbWVyQ2hhbmdlUmVzcG9uc2USMgoGY2hhbmdlGAEgASgLMiIubWl6YW4uY3VzdG9tZXJzLnYxLkN1c3RvbWVyQ2hhbmdlInQKGkxpc3RDdXN0b21lckNoYW5nZXNSZXF1ZXN0EhMKC2N1c3RvbWVyX2lkGAEgASgJEi4KBXN0YXRlGAIgASgOMh8ubWl6YW4uY3VzdG9tZXJzLnYxLkNoYW5nZVN0YXRlEhEKCXBhZ2Vfc2l6ZRgDIAEoBSJSChtMaXN0Q3VzdG9tZXJDaGFuZ2VzUmVzcG9uc2USMwoHY2hhbmdlcxgBIAMoCzIiLm1pemFuLmN1c3RvbWVycy52MS5DdXN0b21lckNoYW5nZSInChFHZXRQYXltZW50UmVxdWVzdBISCgpwYXltZW50X2lkGAEgASgJIkEKEkdldFBheW1lbnRSZXNwb25zZRIrCgdwYXltZW50GAEgASgLMhoubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudCJRChNMaXN0UGF5bWVudHNSZXF1ZXN0EhMKC2N1c3RvbWVyX2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJIl0KFExpc3RQYXltZW50c1Jlc3BvbnNlEiwKCHBheW1lbnRzGAEgAygLMhoubWl6YW4ucGF5bWVudHMudjEuUGF5bWVudBIXCg9uZXh0X3BhZ2VfdG9rZW4YAiABKAkiJwoRR2V0QWNjb3VudFJlcXVlc3QSEgoKYWNjb3VudF9pZBgBIAEoCSI/ChJHZXRBY2NvdW50UmVzcG9uc2USKQoHYWNjb3VudBgBIAEoCzIYLm1pemFuLmxlZGdlci52MS5BY2NvdW50Ik8KEkxpc3RFbnRyaWVzUmVxdWVzdBISCgphY2NvdW50X2lkGAEgASgJEhEKCXBhZ2Vfc2l6ZRgCIAEoBRISCgpwYWdlX3Rva2VuGAMgASgJImgKE0xpc3RFbnRyaWVzUmVzcG9uc2USOAoFaXRlbXMYASADKAsyKS5taXphbi5sZWRnZXIudjEuTGlzdEVudHJpZXNSZXNwb25zZS5JdGVtEhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSKfAQoRTGlzdEFsZXJ0c1JlcXVlc3QSKwoIc3RhdHVzZXMYASADKA4yGS5taXphbi5hbWwudjEuQWxlcnRTdGF0dXMSDAoEcnVsZRgCIAEoCRITCgtjdXN0b21lcl9pZBgDIAEoCRITCgthc3NpZ25lZF90bxgEIAEoCRIRCglwYWdlX3NpemUYBSABKAUSEgoKcGFnZV90b2tlbhgGIAEoCSJSChJMaXN0QWxlcnRzUmVzcG9uc2USIwoGYWxlcnRzGAEgAygLMhMubWl6YW4uYW1sLnYxLkFsZXJ0EhcKD25leHRfcGFnZV90b2tlbhgCIAEoCSIjCg9HZXRBbGVydFJlcXVlc3QSEAoIYWxlcnRfaWQYASABKAkiYQoQR2V0QWxlcnRSZXNwb25zZRIiCgVhbGVydBgBIAEoCzITLm1pemFuLmFtbC52MS5BbGVydBIpCgdoaXN0b3J5GAIgAygLMhgubWl6YW4uYW1sLnYxLkFsZXJ0RXZlbnQiOAoSQXNzaWduQWxlcnRSZXF1ZXN0EhAKCGFsZXJ0X2lkGAEgASgJEhAKCGFzc2lnbmVlGAIgASgJIjkKE0Fzc2lnbkFsZXJ0UmVzcG9uc2USIgoFYWxlcnQYASABKAsyEy5taXphbi5hbWwudjEuQWxlcnQiUAoRQ2xvc2VBbGVydFJlcXVlc3QSEAoIYWxlcnRfaWQYASABKAkSKQoGcmVhc29uGAIgASgOMhkubWl6YW4uYW1sLnYxLkNsb3NlUmVhc29uIjgKEkNsb3NlQWxlcnRSZXNwb25zZRIiCgVhbGVydBgBIAEoCzITLm1pemFuLmFtbC52MS5BbGVydCIoChRFc2NhbGF0ZUFsZXJ0UmVxdWVzdBIQCghhbGVydF9pZBgBIAEoCSI7ChVFc2NhbGF0ZUFsZXJ0UmVzcG9uc2USIgoFYWxlcnQYASABKAsyEy5taXphbi5hbWwudjEuQWxlcnQiSAoPRHJhZnRTdHJSZXF1ZXN0EhAKCGFsZXJ0X2lkGAEgASgJEhAKCHR5cG9sb2d5GAIgASgJEhEKCW5hcnJhdGl2ZRgDIAEoCSI2ChBEcmFmdFN0clJlc3BvbnNlEiIKA3N0chgBIAEoCzIVLm1pemFuLmFtbC52MS5TdHJDYXNlIh8KDUdldFN0clJlcXVlc3QSDgoGc3RyX2lkGAEgASgJIl4KDkdldFN0clJlc3BvbnNlEiIKA3N0chgBIAEoCzIVLm1pemFuLmFtbC52MS5TdHJDYXNlEigKB2V4cG9ydHMYAiADKAsyFy5taXphbi5hbWwudjEuU3RyRXhwb3J0IksKD0xpc3RTdHJzUmVxdWVzdBIQCghhbGVydF9pZBgBIAEoCRImCgZzdGF0ZXMYAiADKA4yFi5taXphbi5hbWwudjEuU3RyU3RhdGUiNwoQTGlzdFN0cnNSZXNwb25zZRIjCgRzdHJzGAEgAygLMhUubWl6YW4uYW1sLnYxLlN0ckNhc2UiIwoRQXBwcm92ZVN0clJlcXVlc3QSDgoGc3RyX2lkGAEgASgJIjgKEkFwcHJvdmVTdHJSZXNwb25zZRIiCgNzdHIYASABKAsyFS5taXphbi5hbWwudjEuU3RyQ2FzZSJOChBSZWplY3RTdHJSZXF1ZXN0Eg4KBnN0cl9pZBgBIAEoCRIqCgZyZWFzb24YAiABKA4yGi5taXphbi5hbWwudjEuU3RyRW5kUmVhc29uIjcKEVJlamVjdFN0clJlc3BvbnNlEiIKA3N0chgBIAEoCzIVLm1pemFuLmFtbC52MS5TdHJDYXNlIlAKEldpdGhkcmF3U3RyUmVxdWVzdBIOCgZzdHJfaWQYASABKAkSKgoGcmVhc29uGAIgASgOMhoubWl6YW4uYW1sLnYxLlN0ckVuZFJlYXNvbiI5ChNXaXRoZHJhd1N0clJlc3BvbnNlEiIKA3N0chgBIAEoCzIVLm1pemFuLmFtbC52MS5TdHJDYXNlIiIKEEV4cG9ydFN0clJlcXVlc3QSDgoGc3RyX2lkGAEgASgJIlgKEUV4cG9ydFN0clJlc3BvbnNlEiIKA3N0chgBIAEoCzIVLm1pemFuLmFtbC52MS5TdHJDYXNlEgsKA3htbBgCIAEoDBISCgp4bWxfc2hhMjU2GAMgASgJMqQTCgxTdGFmZlNlcnZpY2USVgoLR2V0Q3VzdG9tZXISIi5taXphbi5zdGFmZi52MS5HZXRDdXN0b21lclJlcXVlc3QaIy5taXphbi5zdGFmZi52MS5HZXRDdXN0b21lclJlc3BvbnNlElkKDEdldEt5Y1N0YXR1cxIjLm1pemFuLnN0YWZmLnYxLkdldEt5Y1N0YXR1c1JlcXVlc3QaJC5taXphbi5zdGFmZi52MS5HZXRLeWNTdGF0dXNSZXNwb25zZRJoChFHZXRDdXN0b21lckxpbWl0cxIoLm1pemFuLnN0YWZmLnYxLkdldEN1c3RvbWVyTGltaXRzUmVxdWVzdBopLm1pemFuLnN0YWZmLnYxLkdldEN1c3RvbWVyTGltaXRzUmVzcG9uc2USawoSTGlzdFNjcmVlbmluZ0Nhc2VzEikubWl6YW4uc3RhZmYudjEuTGlzdFNjcmVlbmluZ0Nhc2VzUmVxdWVzdBoqLm1pemFuLnN0YWZmLnYxLkxpc3RTY3JlZW5pbmdDYXNlc1Jlc3BvbnNlEnQKFVJlc29sdmVTY3JlZW5pbmdNYXRjaBIsLm1pemFuLnN0YWZmLnYxLlJlc29sdmVTY3JlZW5pbmdNYXRjaFJlcXVlc3QaLS5taXphbi5zdGFmZi52MS5SZXNvbHZlU2NyZWVuaW5nTWF0Y2hSZXNwb25zZRKAAQoZQXBwcm92ZVNjcmVlbmluZ0Rpc21pc3NhbBIwLm1pemFuLnN0YWZmLnYxLkFwcHJvdmVTY3JlZW5pbmdEaXNtaXNzYWxSZXF1ZXN0GjEubWl6YW4uc3RhZmYudjEuQXBwcm92ZVNjcmVlbmluZ0Rpc21pc3NhbFJlc3BvbnNlEnQKFVJlcXVlc3RDdXN0b21lckNoYW5nZRIsLm1pemFuLnN0YWZmLnYxLlJlcXVlc3RDdXN0b21lckNoYW5nZVJlcXVlc3QaLS5taXphbi5zdGFmZi52MS5SZXF1ZXN0Q3VzdG9tZXJDaGFuZ2VSZXNwb25zZRJ0ChVBcHByb3ZlQ3VzdG9tZXJDaGFuZ2USLC5taXphbi5zdGFmZi52MS5BcHByb3ZlQ3VzdG9tZXJDaGFuZ2VSZXF1ZXN0Gi0ubWl6YW4uc3RhZmYudjEuQXBwcm92ZUN1c3RvbWVyQ2hhbmdlUmVzcG9uc2UScQoUUmVqZWN0Q3VzdG9tZXJDaGFuZ2USKy5taXphbi5zdGFmZi52MS5SZWplY3RDdXN0b21lckNoYW5nZVJlcXVlc3QaLC5taXphbi5zdGFmZi52MS5SZWplY3RDdXN0b21lckNoYW5nZVJlc3BvbnNlEm4KE0xpc3RDdXN0b21lckNoYW5nZXMSKi5taXphbi5zdGFmZi52MS5MaXN0Q3VzdG9tZXJDaGFuZ2VzUmVxdWVzdBorLm1pemFuLnN0YWZmLnYxLkxpc3RDdXN0b21lckNoYW5nZXNSZXNwb25zZRJTCgpHZXRQYXltZW50EiEubWl6YW4uc3RhZmYudjEuR2V0UGF5bWVudFJlcXVlc3QaIi5taXphbi5zdGFmZi52MS5HZXRQYXltZW50UmVzcG9uc2USWQoMTGlzdFBheW1lbnRzEiMubWl6YW4uc3RhZmYudjEuTGlzdFBheW1lbnRzUmVxdWVzdBokLm1pemFuLnN0YWZmLnYxLkxpc3RQYXltZW50c1Jlc3BvbnNlElMKCkdldEFjY291bnQSIS5taXphbi5zdGFmZi52MS5HZXRBY2NvdW50UmVxdWVzdBoiLm1pemFuLnN0YWZmLnYxLkdldEFjY291bnRSZXNwb25zZRJWCgtMaXN0RW50cmllcxIiLm1pemFuLnN0YWZmLnYxLkxpc3RFbnRyaWVzUmVxdWVzdBojLm1pemFuLnN0YWZmLnYxLkxpc3RFbnRyaWVzUmVzcG9uc2USUwoKTGlzdEFsZXJ0cxIhLm1pemFuLnN0YWZmLnYxLkxpc3RBbGVydHNSZXF1ZXN0GiIubWl6YW4uc3RhZmYudjEuTGlzdEFsZXJ0c1Jlc3BvbnNlEk0KCEdldEFsZXJ0Eh8ubWl6YW4uc3RhZmYudjEuR2V0QWxlcnRSZXF1ZXN0GiAubWl6YW4uc3RhZmYudjEuR2V0QWxlcnRSZXNwb25zZRJWCgtBc3NpZ25BbGVydBIiLm1pemFuLnN0YWZmLnYxLkFzc2lnbkFsZXJ0UmVxdWVzdBojLm1pemFuLnN0YWZmLnYxLkFzc2lnbkFsZXJ0UmVzcG9uc2USUwoKQ2xvc2VBbGVydBIhLm1pemFuLnN0YWZmLnYxLkNsb3NlQWxlcnRSZXF1ZXN0GiIubWl6YW4uc3RhZmYudjEuQ2xvc2VBbGVydFJlc3BvbnNlElwKDUVzY2FsYXRlQWxlcnQSJC5taXphbi5zdGFmZi52MS5Fc2NhbGF0ZUFsZXJ0UmVxdWVzdBolLm1pemFuLnN0YWZmLnYxLkVzY2FsYXRlQWxlcnRSZXNwb25zZRJNCghEcmFmdFN0chIfLm1pemFuLnN0YWZmLnYxLkRyYWZ0U3RyUmVxdWVzdBogLm1pemFuLnN0YWZmLnYxLkRyYWZ0U3RyUmVzcG9uc2USRwoGR2V0U3RyEh0ubWl6YW4uc3RhZmYudjEuR2V0U3RyUmVxdWVzdBoeLm1pemFuLnN0YWZmLnYxLkdldFN0clJlc3BvbnNlEk0KCExpc3RTdHJzEh8ubWl6YW4uc3RhZmYudjEuTGlzdFN0cnNSZXF1ZXN0GiAubWl6YW4uc3RhZmYudjEuTGlzdFN0cnNSZXNwb25zZRJTCgpBcHByb3ZlU3RyEiEubWl6YW4uc3RhZmYudjEuQXBwcm92ZVN0clJlcXVlc3QaIi5taXphbi5zdGFmZi52MS5BcHByb3ZlU3RyUmVzcG9uc2USUAoJUmVqZWN0U3RyEiAubWl6YW4uc3RhZmYudjEuUmVqZWN0U3RyUmVxdWVzdBohLm1pemFuLnN0YWZmLnYxLlJlamVjdFN0clJlc3BvbnNlElYKC1dpdGhkcmF3U3RyEiIubWl6YW4uc3RhZmYudjEuV2l0aGRyYXdTdHJSZXF1ZXN0GiMubWl6YW4uc3RhZmYudjEuV2l0aGRyYXdTdHJSZXNwb25zZRJQCglFeHBvcnRTdHISIC5taXphbi5zdGFmZi52MS5FeHBvcnRTdHJSZXF1ZXN0GiEubWl6YW4uc3RhZmYudjEuRXhwb3J0U3RyUmVzcG9uc2VCRlpEZ2l0aHViLmNvbS9IYXNzYW5SYXphTXVoYW1tYWRUdWZhaWwvbWl6YW4vZ2VuL21pemFuL3N0YWZmL3YxO3N0YWZmdjFiBnByb3RvMw", [file_mizan_aml_v1_aml, file_mizan_customers_v1_customers, file_mizan_ledger_v1_ledger, file_mizan_payments_v1_payments]);
 
 /**
  * @generated from message mizan.staff.v1.GetCustomerRequest
@@ -659,6 +662,511 @@ export const ListEntriesResponseSchema: GenMessage<ListEntriesResponse> = /*@__P
   messageDesc(file_mizan_staff_v1_staff, 27);
 
 /**
+ * @generated from message mizan.staff.v1.ListAlertsRequest
+ */
+export type ListAlertsRequest = Message<"mizan.staff.v1.ListAlertsRequest"> & {
+  /**
+   * @generated from field: repeated mizan.aml.v1.AlertStatus statuses = 1;
+   */
+  statuses: AlertStatus[];
+
+  /**
+   * @generated from field: string rule = 2;
+   */
+  rule: string;
+
+  /**
+   * @generated from field: string customer_id = 3;
+   */
+  customerId: string;
+
+  /**
+   * `user:<id>`; empty means everyone's.
+   *
+   * @generated from field: string assigned_to = 4;
+   */
+  assignedTo: string;
+
+  /**
+   * @generated from field: int32 page_size = 5;
+   */
+  pageSize: number;
+
+  /**
+   * @generated from field: string page_token = 6;
+   */
+  pageToken: string;
+};
+
+/**
+ * Describes the message mizan.staff.v1.ListAlertsRequest.
+ * Use `create(ListAlertsRequestSchema)` to create a new message.
+ */
+export const ListAlertsRequestSchema: GenMessage<ListAlertsRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 28);
+
+/**
+ * @generated from message mizan.staff.v1.ListAlertsResponse
+ */
+export type ListAlertsResponse = Message<"mizan.staff.v1.ListAlertsResponse"> & {
+  /**
+   * @generated from field: repeated mizan.aml.v1.Alert alerts = 1;
+   */
+  alerts: Alert[];
+
+  /**
+   * @generated from field: string next_page_token = 2;
+   */
+  nextPageToken: string;
+};
+
+/**
+ * Describes the message mizan.staff.v1.ListAlertsResponse.
+ * Use `create(ListAlertsResponseSchema)` to create a new message.
+ */
+export const ListAlertsResponseSchema: GenMessage<ListAlertsResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 29);
+
+/**
+ * @generated from message mizan.staff.v1.GetAlertRequest
+ */
+export type GetAlertRequest = Message<"mizan.staff.v1.GetAlertRequest"> & {
+  /**
+   * @generated from field: string alert_id = 1;
+   */
+  alertId: string;
+};
+
+/**
+ * Describes the message mizan.staff.v1.GetAlertRequest.
+ * Use `create(GetAlertRequestSchema)` to create a new message.
+ */
+export const GetAlertRequestSchema: GenMessage<GetAlertRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 30);
+
+/**
+ * @generated from message mizan.staff.v1.GetAlertResponse
+ */
+export type GetAlertResponse = Message<"mizan.staff.v1.GetAlertResponse"> & {
+  /**
+   * @generated from field: mizan.aml.v1.Alert alert = 1;
+   */
+  alert?: Alert | undefined;
+
+  /**
+   * @generated from field: repeated mizan.aml.v1.AlertEvent history = 2;
+   */
+  history: AlertEvent[];
+};
+
+/**
+ * Describes the message mizan.staff.v1.GetAlertResponse.
+ * Use `create(GetAlertResponseSchema)` to create a new message.
+ */
+export const GetAlertResponseSchema: GenMessage<GetAlertResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 31);
+
+/**
+ * @generated from message mizan.staff.v1.AssignAlertRequest
+ */
+export type AssignAlertRequest = Message<"mizan.staff.v1.AssignAlertRequest"> & {
+  /**
+   * @generated from field: string alert_id = 1;
+   */
+  alertId: string;
+
+  /**
+   * `user:<id>`; empty means the caller.
+   *
+   * @generated from field: string assignee = 2;
+   */
+  assignee: string;
+};
+
+/**
+ * Describes the message mizan.staff.v1.AssignAlertRequest.
+ * Use `create(AssignAlertRequestSchema)` to create a new message.
+ */
+export const AssignAlertRequestSchema: GenMessage<AssignAlertRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 32);
+
+/**
+ * @generated from message mizan.staff.v1.AssignAlertResponse
+ */
+export type AssignAlertResponse = Message<"mizan.staff.v1.AssignAlertResponse"> & {
+  /**
+   * @generated from field: mizan.aml.v1.Alert alert = 1;
+   */
+  alert?: Alert | undefined;
+};
+
+/**
+ * Describes the message mizan.staff.v1.AssignAlertResponse.
+ * Use `create(AssignAlertResponseSchema)` to create a new message.
+ */
+export const AssignAlertResponseSchema: GenMessage<AssignAlertResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 33);
+
+/**
+ * @generated from message mizan.staff.v1.CloseAlertRequest
+ */
+export type CloseAlertRequest = Message<"mizan.staff.v1.CloseAlertRequest"> & {
+  /**
+   * @generated from field: string alert_id = 1;
+   */
+  alertId: string;
+
+  /**
+   * @generated from field: mizan.aml.v1.CloseReason reason = 2;
+   */
+  reason: CloseReason;
+};
+
+/**
+ * Describes the message mizan.staff.v1.CloseAlertRequest.
+ * Use `create(CloseAlertRequestSchema)` to create a new message.
+ */
+export const CloseAlertRequestSchema: GenMessage<CloseAlertRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 34);
+
+/**
+ * @generated from message mizan.staff.v1.CloseAlertResponse
+ */
+export type CloseAlertResponse = Message<"mizan.staff.v1.CloseAlertResponse"> & {
+  /**
+   * @generated from field: mizan.aml.v1.Alert alert = 1;
+   */
+  alert?: Alert | undefined;
+};
+
+/**
+ * Describes the message mizan.staff.v1.CloseAlertResponse.
+ * Use `create(CloseAlertResponseSchema)` to create a new message.
+ */
+export const CloseAlertResponseSchema: GenMessage<CloseAlertResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 35);
+
+/**
+ * @generated from message mizan.staff.v1.EscalateAlertRequest
+ */
+export type EscalateAlertRequest = Message<"mizan.staff.v1.EscalateAlertRequest"> & {
+  /**
+   * @generated from field: string alert_id = 1;
+   */
+  alertId: string;
+};
+
+/**
+ * Describes the message mizan.staff.v1.EscalateAlertRequest.
+ * Use `create(EscalateAlertRequestSchema)` to create a new message.
+ */
+export const EscalateAlertRequestSchema: GenMessage<EscalateAlertRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 36);
+
+/**
+ * @generated from message mizan.staff.v1.EscalateAlertResponse
+ */
+export type EscalateAlertResponse = Message<"mizan.staff.v1.EscalateAlertResponse"> & {
+  /**
+   * @generated from field: mizan.aml.v1.Alert alert = 1;
+   */
+  alert?: Alert | undefined;
+};
+
+/**
+ * Describes the message mizan.staff.v1.EscalateAlertResponse.
+ * Use `create(EscalateAlertResponseSchema)` to create a new message.
+ */
+export const EscalateAlertResponseSchema: GenMessage<EscalateAlertResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 37);
+
+/**
+ * @generated from message mizan.staff.v1.DraftStrRequest
+ */
+export type DraftStrRequest = Message<"mizan.staff.v1.DraftStrRequest"> & {
+  /**
+   * @generated from field: string alert_id = 1;
+   */
+  alertId: string;
+
+  /**
+   * 1 to 20 of A-Z, 0-9 and _, for example STRUCTURING.
+   *
+   * @generated from field: string typology = 2;
+   */
+  typology: string;
+
+  /**
+   * 1 to 3000 characters, typed by the member of staff. Never logged.
+   *
+   * @generated from field: string narrative = 3;
+   */
+  narrative: string;
+};
+
+/**
+ * Describes the message mizan.staff.v1.DraftStrRequest.
+ * Use `create(DraftStrRequestSchema)` to create a new message.
+ */
+export const DraftStrRequestSchema: GenMessage<DraftStrRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 38);
+
+/**
+ * @generated from message mizan.staff.v1.DraftStrResponse
+ */
+export type DraftStrResponse = Message<"mizan.staff.v1.DraftStrResponse"> & {
+  /**
+   * @generated from field: mizan.aml.v1.StrCase str = 1;
+   */
+  str?: StrCase | undefined;
+};
+
+/**
+ * Describes the message mizan.staff.v1.DraftStrResponse.
+ * Use `create(DraftStrResponseSchema)` to create a new message.
+ */
+export const DraftStrResponseSchema: GenMessage<DraftStrResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 39);
+
+/**
+ * @generated from message mizan.staff.v1.GetStrRequest
+ */
+export type GetStrRequest = Message<"mizan.staff.v1.GetStrRequest"> & {
+  /**
+   * @generated from field: string str_id = 1;
+   */
+  strId: string;
+};
+
+/**
+ * Describes the message mizan.staff.v1.GetStrRequest.
+ * Use `create(GetStrRequestSchema)` to create a new message.
+ */
+export const GetStrRequestSchema: GenMessage<GetStrRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 40);
+
+/**
+ * @generated from message mizan.staff.v1.GetStrResponse
+ */
+export type GetStrResponse = Message<"mizan.staff.v1.GetStrResponse"> & {
+  /**
+   * @generated from field: mizan.aml.v1.StrCase str = 1;
+   */
+  str?: StrCase | undefined;
+
+  /**
+   * @generated from field: repeated mizan.aml.v1.StrExport exports = 2;
+   */
+  exports: StrExport[];
+};
+
+/**
+ * Describes the message mizan.staff.v1.GetStrResponse.
+ * Use `create(GetStrResponseSchema)` to create a new message.
+ */
+export const GetStrResponseSchema: GenMessage<GetStrResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 41);
+
+/**
+ * @generated from message mizan.staff.v1.ListStrsRequest
+ */
+export type ListStrsRequest = Message<"mizan.staff.v1.ListStrsRequest"> & {
+  /**
+   * @generated from field: string alert_id = 1;
+   */
+  alertId: string;
+
+  /**
+   * @generated from field: repeated mizan.aml.v1.StrState states = 2;
+   */
+  states: StrState[];
+};
+
+/**
+ * Describes the message mizan.staff.v1.ListStrsRequest.
+ * Use `create(ListStrsRequestSchema)` to create a new message.
+ */
+export const ListStrsRequestSchema: GenMessage<ListStrsRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 42);
+
+/**
+ * @generated from message mizan.staff.v1.ListStrsResponse
+ */
+export type ListStrsResponse = Message<"mizan.staff.v1.ListStrsResponse"> & {
+  /**
+   * @generated from field: repeated mizan.aml.v1.StrCase strs = 1;
+   */
+  strs: StrCase[];
+};
+
+/**
+ * Describes the message mizan.staff.v1.ListStrsResponse.
+ * Use `create(ListStrsResponseSchema)` to create a new message.
+ */
+export const ListStrsResponseSchema: GenMessage<ListStrsResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 43);
+
+/**
+ * @generated from message mizan.staff.v1.ApproveStrRequest
+ */
+export type ApproveStrRequest = Message<"mizan.staff.v1.ApproveStrRequest"> & {
+  /**
+   * @generated from field: string str_id = 1;
+   */
+  strId: string;
+};
+
+/**
+ * Describes the message mizan.staff.v1.ApproveStrRequest.
+ * Use `create(ApproveStrRequestSchema)` to create a new message.
+ */
+export const ApproveStrRequestSchema: GenMessage<ApproveStrRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 44);
+
+/**
+ * @generated from message mizan.staff.v1.ApproveStrResponse
+ */
+export type ApproveStrResponse = Message<"mizan.staff.v1.ApproveStrResponse"> & {
+  /**
+   * @generated from field: mizan.aml.v1.StrCase str = 1;
+   */
+  str?: StrCase | undefined;
+};
+
+/**
+ * Describes the message mizan.staff.v1.ApproveStrResponse.
+ * Use `create(ApproveStrResponseSchema)` to create a new message.
+ */
+export const ApproveStrResponseSchema: GenMessage<ApproveStrResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 45);
+
+/**
+ * @generated from message mizan.staff.v1.RejectStrRequest
+ */
+export type RejectStrRequest = Message<"mizan.staff.v1.RejectStrRequest"> & {
+  /**
+   * @generated from field: string str_id = 1;
+   */
+  strId: string;
+
+  /**
+   * @generated from field: mizan.aml.v1.StrEndReason reason = 2;
+   */
+  reason: StrEndReason;
+};
+
+/**
+ * Describes the message mizan.staff.v1.RejectStrRequest.
+ * Use `create(RejectStrRequestSchema)` to create a new message.
+ */
+export const RejectStrRequestSchema: GenMessage<RejectStrRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 46);
+
+/**
+ * @generated from message mizan.staff.v1.RejectStrResponse
+ */
+export type RejectStrResponse = Message<"mizan.staff.v1.RejectStrResponse"> & {
+  /**
+   * @generated from field: mizan.aml.v1.StrCase str = 1;
+   */
+  str?: StrCase | undefined;
+};
+
+/**
+ * Describes the message mizan.staff.v1.RejectStrResponse.
+ * Use `create(RejectStrResponseSchema)` to create a new message.
+ */
+export const RejectStrResponseSchema: GenMessage<RejectStrResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 47);
+
+/**
+ * @generated from message mizan.staff.v1.WithdrawStrRequest
+ */
+export type WithdrawStrRequest = Message<"mizan.staff.v1.WithdrawStrRequest"> & {
+  /**
+   * @generated from field: string str_id = 1;
+   */
+  strId: string;
+
+  /**
+   * @generated from field: mizan.aml.v1.StrEndReason reason = 2;
+   */
+  reason: StrEndReason;
+};
+
+/**
+ * Describes the message mizan.staff.v1.WithdrawStrRequest.
+ * Use `create(WithdrawStrRequestSchema)` to create a new message.
+ */
+export const WithdrawStrRequestSchema: GenMessage<WithdrawStrRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 48);
+
+/**
+ * @generated from message mizan.staff.v1.WithdrawStrResponse
+ */
+export type WithdrawStrResponse = Message<"mizan.staff.v1.WithdrawStrResponse"> & {
+  /**
+   * @generated from field: mizan.aml.v1.StrCase str = 1;
+   */
+  str?: StrCase | undefined;
+};
+
+/**
+ * Describes the message mizan.staff.v1.WithdrawStrResponse.
+ * Use `create(WithdrawStrResponseSchema)` to create a new message.
+ */
+export const WithdrawStrResponseSchema: GenMessage<WithdrawStrResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 49);
+
+/**
+ * @generated from message mizan.staff.v1.ExportStrRequest
+ */
+export type ExportStrRequest = Message<"mizan.staff.v1.ExportStrRequest"> & {
+  /**
+   * @generated from field: string str_id = 1;
+   */
+  strId: string;
+};
+
+/**
+ * Describes the message mizan.staff.v1.ExportStrRequest.
+ * Use `create(ExportStrRequestSchema)` to create a new message.
+ */
+export const ExportStrRequestSchema: GenMessage<ExportStrRequest> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 50);
+
+/**
+ * @generated from message mizan.staff.v1.ExportStrResponse
+ */
+export type ExportStrResponse = Message<"mizan.staff.v1.ExportStrResponse"> & {
+  /**
+   * @generated from field: mizan.aml.v1.StrCase str = 1;
+   */
+  str?: StrCase | undefined;
+
+  /**
+   * The goAML-style report (UTF-8 XML), as the AML service returned it.
+   *
+   * @generated from field: bytes xml = 2;
+   */
+  xml: Uint8Array;
+
+  /**
+   * Hex SHA-256 of xml, as recorded by the AML service.
+   *
+   * @generated from field: string xml_sha256 = 3;
+   */
+  xmlSha256: string;
+};
+
+/**
+ * Describes the message mizan.staff.v1.ExportStrResponse.
+ * Use `create(ExportStrResponseSchema)` to create a new message.
+ */
+export const ExportStrResponseSchema: GenMessage<ExportStrResponse> = /*@__PURE__*/
+  messageDesc(file_mizan_staff_v1_staff, 51);
+
+/**
  * StaffService is what a member of staff can see and do. Which roles may
  * call each RPC is in docs/design/staff-api.md ("Role table"); a role the
  * table does not list for an RPC is refused.
@@ -809,6 +1317,135 @@ export const StaffService: GenService<{
     methodKind: "unary";
     input: typeof ListEntriesRequestSchema;
     output: typeof ListEntriesResponseSchema;
+  },
+  /**
+   * ListAlerts is the AML alert queue, newest first, one page at a time.
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.ListAlerts
+   */
+  listAlerts: {
+    methodKind: "unary";
+    input: typeof ListAlertsRequestSchema;
+    output: typeof ListAlertsResponseSchema;
+  },
+  /**
+   * GetAlert returns one AML alert with its history.
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.GetAlert
+   */
+  getAlert: {
+    methodKind: "unary";
+    input: typeof GetAlertRequestSchema;
+    output: typeof GetAlertResponseSchema;
+  },
+  /**
+   * AssignAlert gives an OPEN or UNDER_REVIEW alert to an analyst (default:
+   * the caller) and puts it UNDER_REVIEW.
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.AssignAlert
+   */
+  assignAlert: {
+    methodKind: "unary";
+    input: typeof AssignAlertRequestSchema;
+    output: typeof AssignAlertResponseSchema;
+  },
+  /**
+   * CloseAlert closes an alert with no further action, with a reason code.
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.CloseAlert
+   */
+  closeAlert: {
+    methodKind: "unary";
+    input: typeof CloseAlertRequestSchema;
+    output: typeof CloseAlertResponseSchema;
+  },
+  /**
+   * EscalateAlert sends an alert to suspicious transaction report drafting.
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.EscalateAlert
+   */
+  escalateAlert: {
+    methodKind: "unary";
+    input: typeof EscalateAlertRequestSchema;
+    output: typeof EscalateAlertResponseSchema;
+  },
+  /**
+   * DraftStr drafts a suspicious transaction report from an escalated
+   * alert. The narrative is typed by the member of staff.
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.DraftStr
+   */
+  draftStr: {
+    methodKind: "unary";
+    input: typeof DraftStrRequestSchema;
+    output: typeof DraftStrResponseSchema;
+  },
+  /**
+   * GetStr returns one STR case with its exports. A person without the
+   * compliance-officer role sees only cases they drafted (NOT_FOUND
+   * otherwise, as for a case that does not exist).
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.GetStr
+   */
+  getStr: {
+    methodKind: "unary";
+    input: typeof GetStrRequestSchema;
+    output: typeof GetStrResponseSchema;
+  },
+  /**
+   * ListStrs lists STR cases, newest first, at most 200. A person without
+   * the compliance-officer role gets only the cases they drafted among them.
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.ListStrs
+   */
+  listStrs: {
+    methodKind: "unary";
+    input: typeof ListStrsRequestSchema;
+    output: typeof ListStrsResponseSchema;
+  },
+  /**
+   * ApproveStr approves a drafted STR. The AML service refuses the drafter
+   * (SEPARATION_OF_DUTIES) and anyone not in its compliance officer
+   * register (NOT_COMPLIANCE_OFFICER).
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.ApproveStr
+   */
+  approveStr: {
+    methodKind: "unary";
+    input: typeof ApproveStrRequestSchema;
+    output: typeof ApproveStrResponseSchema;
+  },
+  /**
+   * RejectStr rejects a drafted STR, with a reason code; as ApproveStr.
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.RejectStr
+   */
+  rejectStr: {
+    methodKind: "unary";
+    input: typeof RejectStrRequestSchema;
+    output: typeof RejectStrResponseSchema;
+  },
+  /**
+   * WithdrawStr withdraws a drafted STR (its drafter) or an approved one (a
+   * compliance officer), with a reason code.
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.WithdrawStr
+   */
+  withdrawStr: {
+    methodKind: "unary";
+    input: typeof WithdrawStrRequestSchema;
+    output: typeof WithdrawStrResponseSchema;
+  },
+  /**
+   * ExportStr returns the goAML-style XML of an approved or exported STR,
+   * for the console to save as a file.
+   *
+   * @generated from rpc mizan.staff.v1.StaffService.ExportStr
+   */
+  exportStr: {
+    methodKind: "unary";
+    input: typeof ExportStrRequestSchema;
+    output: typeof ExportStrResponseSchema;
   },
 }> = /*@__PURE__*/
   serviceDesc(file_mizan_staff_v1_staff, 0);

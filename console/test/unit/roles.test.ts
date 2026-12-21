@@ -19,7 +19,7 @@ test("the console's table matches the staff API's role table", (t) => {
     const roles = rhs === "all" ? allRoles : [...rhs.matchAll(/\b(Analyst|Compliance|Operations|Supervisor)\b/g)].map((x) => roleConst[x[1]!]!);
     rows.set(m[1]!, roles.sort());
   }
-  assert.ok(rows.size >= 14, `parsed ${rows.size} rows`);
+  assert.ok(rows.size >= 26, `parsed ${rows.size} rows`);
   const map: Record<string, keyof typeof PERMISSIONS> = {
     GetCustomer: "readCustomer",
     ListScreeningCases: "listScreeningCases",
@@ -30,6 +30,18 @@ test("the console's table matches the staff API's role table", (t) => {
     RejectCustomerChange: "decideCustomerChange",
     GetPayment: "readPayments",
     ListEntries: "readLedger",
+    ListAlerts: "amlAlerts",
+    GetAlert: "amlAlerts",
+    AssignAlert: "decideAlert",
+    CloseAlert: "decideAlert",
+    EscalateAlert: "decideAlert",
+    DraftStr: "draftStr",
+    GetStr: "readStrs",
+    ListStrs: "readStrs",
+    ApproveStr: "decideStr",
+    RejectStr: "decideStr",
+    WithdrawStr: "withdrawStr",
+    ExportStr: "exportStr",
   };
   for (const [rpc, perm] of Object.entries(map)) {
     assert.deepEqual([...PERMISSIONS[perm]].sort(), rows.get(rpc), rpc);
@@ -47,7 +59,10 @@ test("allowed and isSelf", () => {
   assert.equal(allowed(["operations"], "listScreeningCases"), false);
   assert.equal(allowed(["supervisor"], "decideCustomerChange"), true);
   assert.equal(allowed([], "readCustomer"), false);
-  assert.equal(allowed(["analyst"], "strApprovals"), false);
+  assert.equal(allowed(["analyst"], "decideStr"), false);
+  assert.equal(allowed(["analyst"], "draftStr"), true);
+  assert.equal(allowed(["operations"], "amlAlerts"), false);
+  assert.equal(allowed(["supervisor"], "readStrs"), false);
   assert.equal(isSelf("user:abc", "abc"), true);
   assert.equal(isSelf("user:abcd", "abc"), false);
   assert.equal(isSelf("abc", "abc"), false);

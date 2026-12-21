@@ -38,6 +38,7 @@ func base() map[string]string {
 		"CUSTOMERS_ADDR":       "customers:9090",
 		"PAYMENTS_ADDR":        "payments:9090",
 		"LEDGER_ADDR":          "ledger:9090",
+		"AML_ADDR":             "aml:9090",
 		"TLS_CERT_FILE":        "/c", "TLS_KEY_FILE": "/k", "TLS_CA_FILE": "/ca",
 	}
 }
@@ -55,7 +56,7 @@ func TestLoadConfigDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if c.Audience != "mizan-staff-api" || c.MaxLifetime != 5*time.Minute || len(c.Callers) != 1 || c.Callers[0] != "console" ||
-		c.Ledger.ServerName != "ledger" || c.Insecure || c.TLS.CA != "/ca" {
+		c.Ledger.ServerName != "ledger" || c.Aml.ServerName != "aml" || c.Aml.Addr != "aml:9090" || c.Insecure || c.TLS.CA != "/ca" {
 		t.Fatalf("config = %+v", c)
 	}
 }
@@ -66,7 +67,7 @@ func TestLoadConfigRefuses(t *testing.T) {
 	if err == nil {
 		t.Fatal("empty environment accepted")
 	}
-	for _, want := range []string{"STAFF_TOKEN_ISSUER", "STAFF_TOKEN_KEY_FILE", "CUSTOMERS_ADDR", "PAYMENTS_ADDR", "LEDGER_ADDR", "TLS_CERT_FILE"} {
+	for _, want := range []string{"STAFF_TOKEN_ISSUER", "STAFF_TOKEN_KEY_FILE", "CUSTOMERS_ADDR", "PAYMENTS_ADDR", "LEDGER_ADDR", "AML_ADDR", "TLS_CERT_FILE"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error does not name %s: %v", want, err)
 		}
@@ -109,7 +110,7 @@ func TestSetupInsecure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer gs.Stop()
-	if len(conns) != 3 {
+	if len(conns) != 4 {
 		t.Fatalf("%d backend connections", len(conns))
 	}
 	for _, cn := range conns {

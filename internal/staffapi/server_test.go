@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/grpc/test/bufconn"
 
+	amlv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/aml/v1"
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
@@ -122,6 +123,85 @@ func (f fakeLedger) ListEntries(ctx context.Context, _ *ledgerv1.ListEntriesRequ
 	return &ledgerv1.ListEntriesResponse{}, f.r.record(ctx)
 }
 
+type fakeAml struct {
+	amlv1.UnimplementedAmlServiceServer
+	r *recorder
+}
+
+// actorOf is the x-mizan-actor the staff API sent.
+func actorOf(ctx context.Context) string {
+	md, _ := metadata.FromIncomingContext(ctx)
+	if v := md.Get("x-mizan-actor"); len(v) == 1 {
+		return v[0]
+	}
+	return ""
+}
+
+func (f fakeAml) ListAlerts(ctx context.Context, _ *amlv1.ListAlertsRequest) (*amlv1.ListAlertsResponse, error) {
+	return &amlv1.ListAlertsResponse{}, f.r.record(ctx)
+}
+func (f fakeAml) GetAlert(ctx context.Context, _ *amlv1.GetAlertRequest) (*amlv1.GetAlertResponse, error) {
+	return &amlv1.GetAlertResponse{}, f.r.record(ctx)
+}
+func (f fakeAml) AssignAlert(ctx context.Context, _ *amlv1.AssignAlertRequest) (*amlv1.AssignAlertResponse, error) {
+	return &amlv1.AssignAlertResponse{}, f.r.record(ctx)
+}
+func (f fakeAml) CloseAlert(ctx context.Context, _ *amlv1.CloseAlertRequest) (*amlv1.CloseAlertResponse, error) {
+	return &amlv1.CloseAlertResponse{}, f.r.record(ctx)
+}
+func (f fakeAml) EscalateAlert(ctx context.Context, _ *amlv1.EscalateAlertRequest) (*amlv1.EscalateAlertResponse, error) {
+	return &amlv1.EscalateAlertResponse{}, f.r.record(ctx)
+}
+func (f fakeAml) DraftStr(ctx context.Context, req *amlv1.DraftStrRequest) (*amlv1.DraftStrResponse, error) {
+	if err := f.r.record(ctx); err != nil {
+		return nil, err
+	}
+	return &amlv1.DraftStrResponse{Str: &amlv1.StrCase{StrId: "str-new", AlertId: req.GetAlertId(), Narrative: req.GetNarrative(), DraftedBy: actorOf(ctx)}}, nil
+}
+
+// GetStr: "str-own" was drafted by the caller, anything else by someone else.
+func (f fakeAml) GetStr(ctx context.Context, req *amlv1.GetStrRequest) (*amlv1.GetStrResponse, error) {
+	if err := f.r.record(ctx); err != nil {
+		return nil, err
+	}
+	by := "user:someone-else"
+	if req.GetStrId() == "str-own" {
+		by = actorOf(ctx)
+	}
+	return &amlv1.GetStrResponse{Str: &amlv1.StrCase{StrId: req.GetStrId(), DraftedBy: by, Narrative: "n"}}, nil
+}
+
+// ListStrs: one case drafted by the caller, two by others.
+func (f fakeAml) ListStrs(ctx context.Context, _ *amlv1.ListStrsRequest) (*amlv1.ListStrsResponse, error) {
+	if err := f.r.record(ctx); err != nil {
+		return nil, err
+	}
+	return &amlv1.ListStrsResponse{Strs: []*amlv1.StrCase{
+		{StrId: "str-a", DraftedBy: "user:someone-else"},
+		{StrId: "str-b", DraftedBy: actorOf(ctx)},
+		{StrId: "str-c", DraftedBy: "user:another"},
+	}}, nil
+}
+func (f fakeAml) ApproveStr(ctx context.Context, _ *amlv1.ApproveStrRequest) (*amlv1.ApproveStrResponse, error) {
+	return &amlv1.ApproveStrResponse{}, f.r.record(ctx)
+}
+func (f fakeAml) RejectStr(ctx context.Context, _ *amlv1.RejectStrRequest) (*amlv1.RejectStrResponse, error) {
+	return &amlv1.RejectStrResponse{}, f.r.record(ctx)
+}
+func (f fakeAml) WithdrawStr(ctx context.Context, _ *amlv1.WithdrawStrRequest) (*amlv1.WithdrawStrResponse, error) {
+	return &amlv1.WithdrawStrResponse{}, f.r.record(ctx)
+}
+
+// exportXML stands in for a goAML file; it must never reach the log.
+const exportXML = `<report><rentity_id>FIU-TEST-ENTITY</rentity_id><reason>exported-body-marker</reason></report>`
+
+func (f fakeAml) ExportStr(ctx context.Context, req *amlv1.ExportStrRequest) (*amlv1.ExportStrResponse, error) {
+	if err := f.r.record(ctx); err != nil {
+		return nil, err
+	}
+	return &amlv1.ExportStrResponse{Str: &amlv1.StrCase{StrId: req.GetStrId()}, Xml: []byte(exportXML), XmlSha256: "ab12"}, nil
+}
+
 // syncBuffer is a log sink safe for the server's goroutines.
 type syncBuffer struct {
 	mu sync.Mutex
@@ -180,6 +260,7 @@ func newEnv(t *testing.T) *env {
 		customersv1.RegisterCustomerServiceServer(s, fakeCustomers{r: rec})
 		paymentsv1.RegisterPaymentServiceServer(s, fakePayments{r: rec})
 		ledgerv1.RegisterLedgerServiceServer(s, fakeLedger{r: rec})
+		amlv1.RegisterAmlServiceServer(s, fakeAml{r: rec})
 	})
 	bc := bufDial(t, backend, insecure.NewCredentials())
 
@@ -197,6 +278,7 @@ func newEnv(t *testing.T) *env {
 		Customers: customersv1.NewCustomerServiceClient(bc),
 		Payments:  paymentsv1.NewPaymentServiceClient(bc),
 		Ledger:    ledgerv1.NewLedgerServiceClient(bc),
+		Aml:       amlv1.NewAmlServiceClient(bc),
 	})
 	gs := staffapi.NewGRPCServer(srv, staffapi.ServerOptions{Credentials: credentials.NewTLS(serverTLS), Guard: guard})
 	lis := bufconn.Listen(1 << 20)
@@ -288,6 +370,55 @@ var rpcs = map[string]func(context.Context, staffv1.StaffServiceClient) error{
 		_, err := c.ListEntries(ctx, &staffv1.ListEntriesRequest{AccountId: "acct-1"})
 		return err
 	},
+	staffv1.StaffService_ListAlerts_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.ListAlerts(ctx, &staffv1.ListAlertsRequest{Statuses: []amlv1.AlertStatus{amlv1.AlertStatus_ALERT_STATUS_OPEN}})
+		return err
+	},
+	staffv1.StaffService_GetAlert_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.GetAlert(ctx, &staffv1.GetAlertRequest{AlertId: "alert-1"})
+		return err
+	},
+	staffv1.StaffService_AssignAlert_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.AssignAlert(ctx, &staffv1.AssignAlertRequest{AlertId: "alert-1"})
+		return err
+	},
+	staffv1.StaffService_CloseAlert_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.CloseAlert(ctx, &staffv1.CloseAlertRequest{AlertId: "alert-1", Reason: amlv1.CloseReason_CLOSE_REASON_FALSE_POSITIVE})
+		return err
+	},
+	staffv1.StaffService_EscalateAlert_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.EscalateAlert(ctx, &staffv1.EscalateAlertRequest{AlertId: "alert-1"})
+		return err
+	},
+	staffv1.StaffService_DraftStr_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.DraftStr(ctx, &staffv1.DraftStrRequest{AlertId: "alert-1", Typology: "STRUCTURING", Narrative: "Cash deposits under the threshold."})
+		return err
+	},
+	// "str-own" is the caller's own draft, so an analyst may read it.
+	staffv1.StaffService_GetStr_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.GetStr(ctx, &staffv1.GetStrRequest{StrId: "str-own"})
+		return err
+	},
+	staffv1.StaffService_ListStrs_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.ListStrs(ctx, &staffv1.ListStrsRequest{})
+		return err
+	},
+	staffv1.StaffService_ApproveStr_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.ApproveStr(ctx, &staffv1.ApproveStrRequest{StrId: "str-1"})
+		return err
+	},
+	staffv1.StaffService_RejectStr_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.RejectStr(ctx, &staffv1.RejectStrRequest{StrId: "str-1", Reason: amlv1.StrEndReason_STR_END_REASON_NOT_SUSPICIOUS})
+		return err
+	},
+	staffv1.StaffService_WithdrawStr_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.WithdrawStr(ctx, &staffv1.WithdrawStrRequest{StrId: "str-1", Reason: amlv1.StrEndReason_STR_END_REASON_DRAFTED_IN_ERROR})
+		return err
+	},
+	staffv1.StaffService_ExportStr_FullMethodName: func(ctx context.Context, c staffv1.StaffServiceClient) error {
+		_, err := c.ExportStr(ctx, &staffv1.ExportStrRequest{StrId: "str-1"})
+		return err
+	},
 }
 
 // expected is the role table written out independently of StaffPolicy, so a
@@ -308,6 +439,18 @@ var expected = map[string][]string{
 	"ListPayments":              {"analyst", "compliance-officer", "operations", "supervisor"},
 	"GetAccount":                {"analyst", "compliance-officer", "operations", "supervisor"},
 	"ListEntries":               {"analyst", "compliance-officer", "operations", "supervisor"},
+	"ListAlerts":                {"analyst", "compliance-officer", "supervisor"},
+	"GetAlert":                  {"analyst", "compliance-officer", "supervisor"},
+	"AssignAlert":               {"analyst", "compliance-officer", "supervisor"},
+	"CloseAlert":                {"analyst", "compliance-officer", "supervisor"},
+	"EscalateAlert":             {"analyst", "compliance-officer", "supervisor"},
+	"DraftStr":                  {"analyst", "compliance-officer"},
+	"GetStr":                    {"analyst", "compliance-officer"},
+	"ListStrs":                  {"analyst", "compliance-officer"},
+	"ApproveStr":                {"compliance-officer"},
+	"RejectStr":                 {"compliance-officer"},
+	"WithdrawStr":               {"analyst", "compliance-officer"},
+	"ExportStr":                 {"compliance-officer"},
 }
 
 func TestPolicyCoversEveryRPC(t *testing.T) {
@@ -561,5 +704,112 @@ func TestAuditLineHasNoPII(t *testing.T) {
 	}
 	if n := strings.Count(logs, `"msg":"staff call"`); n != 2 {
 		t.Fatalf("%d audit lines for 2 calls", n)
+	}
+}
+
+func TestStrReadsAreOwnUnlessCompliance(t *testing.T) {
+	e := newEnv(t)
+	ids := func(role string) []string {
+		res, err := e.kong.ListStrs(withToken(mint(t, claims("u-"+role, role)), ""), &staffv1.ListStrsRequest{})
+		if err != nil {
+			t.Fatalf("%s: %v", role, err)
+		}
+		var out []string
+		for _, c := range res.GetStrs() {
+			out = append(out, c.GetStrId())
+		}
+		return out
+	}
+	if got := ids("analyst"); !slices.Equal(got, []string{"str-b"}) {
+		t.Fatalf("analyst sees %v, want only their own draft", got)
+	}
+	if got := ids("compliance-officer"); !slices.Equal(got, []string{"str-a", "str-b", "str-c"}) {
+		t.Fatalf("compliance sees %v, want all", got)
+	}
+
+	analyst := withToken(mint(t, claims("u-analyst", "analyst")), "")
+	if _, err := e.kong.GetStr(analyst, &staffv1.GetStrRequest{StrId: "str-own"}); err != nil {
+		t.Fatalf("analyst reading their own draft: %v", err)
+	}
+	// Someone else's STR looks exactly like one that does not exist.
+	_, err := e.kong.GetStr(analyst, &staffv1.GetStrRequest{StrId: "str-other"})
+	st := status.Convert(err)
+	if st.Code() != codes.NotFound || len(st.Details()) != 1 {
+		t.Fatalf("analyst reading another's STR: %v %v", st.Code(), st.Details())
+	}
+	if info, ok := st.Details()[0].(*errdetails.ErrorInfo); !ok || info.GetReason() != "STR_NOT_FOUND" || info.GetDomain() != "aml.mizan" {
+		t.Fatalf("details = %v", st.Details())
+	}
+	if _, err := e.kong.GetStr(withToken(mint(t, claims("u-co", "compliance-officer")), ""), &staffv1.GetStrRequest{StrId: "str-other"}); err != nil {
+		t.Fatalf("compliance reading any STR: %v", err)
+	}
+	if !strings.Contains(e.logs.String(), `"refusal":"str drafted by someone else"`) {
+		t.Fatal("the hidden read is not in the audit log")
+	}
+}
+
+func TestStrAuditHasNoNarrativeOrReport(t *testing.T) {
+	e := newEnv(t)
+	const narrative = "Mariam Ahmed deposited 9,900 AED nine times; see attached."
+	analyst := withToken(mint(t, claims("0198b000-0000-7000-8000-000000000001", "analyst")), "")
+	res, err := e.kong.DraftStr(analyst, &staffv1.DraftStrRequest{AlertId: "alert-77", Typology: "STRUCTURING", Narrative: narrative})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.GetStr().GetNarrative() != narrative {
+		t.Fatal("the narrative was not passed to the AML service unchanged")
+	}
+	co := withToken(mint(t, claims("0198b000-0000-7000-8000-000000000002", "compliance-officer")), "")
+	exp, err := e.kong.ExportStr(co, &staffv1.ExportStrRequest{StrId: "str-9"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(exp.GetXml()) != exportXML || exp.GetXmlSha256() != "ab12" {
+		t.Fatal("the export was not passed through unchanged")
+	}
+	logs := e.logs.String()
+	for _, secret := range []string{"Mariam", "9,900", "exported-body-marker", "FIU-TEST-ENTITY", "STRUCTURING"} {
+		if strings.Contains(logs, secret) {
+			t.Fatalf("log contains %q:\n%s", secret, logs)
+		}
+	}
+	for _, want := range []string{`"target":{"alert_id":"alert-77"}`, `"target":{"str_id":"str-9"}`, `"granted_by":["compliance-officer"]`} {
+		if !strings.Contains(logs, want) {
+			t.Errorf("audit log lacks %s:\n%s", want, logs)
+		}
+	}
+}
+
+func TestStrSeparationOfDutiesIsPassedOn(t *testing.T) {
+	e := newEnv(t)
+	st, err := status.New(codes.PermissionDenied, "the drafter may not decide the STR").WithDetails(&errdetails.ErrorInfo{
+		Domain: "aml.mizan", Reason: "SEPARATION_OF_DUTIES",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.rec.setErr(st.Err())
+	_, err = e.kong.ApproveStr(withToken(mint(t, claims("u1", "compliance-officer")), ""), &staffv1.ApproveStrRequest{StrId: "str-1"})
+	got := status.Convert(err)
+	if got.Code() != codes.PermissionDenied || len(got.Details()) != 1 {
+		t.Fatalf("passed on as %v %v", got.Code(), got.Details())
+	}
+	if info, ok := got.Details()[0].(*errdetails.ErrorInfo); !ok || info.GetReason() != "SEPARATION_OF_DUTIES" {
+		t.Fatalf("details = %v", got.Details())
+	}
+	e.rec.setErr(nil)
+	for name, f := range map[string]func() error{
+		"GetAlert": func() error {
+			_, err := e.kong.GetAlert(withToken(mint(t, claims("u1", "analyst")), ""), &staffv1.GetAlertRequest{})
+			return err
+		},
+		"ExportStr": func() error {
+			_, err := e.kong.ExportStr(withToken(mint(t, claims("u1", "compliance-officer")), ""), &staffv1.ExportStrRequest{})
+			return err
+		},
+	} {
+		if err := f(); status.Code(err) != codes.InvalidArgument {
+			t.Fatalf("%s with no id: %v", name, err)
+		}
 	}
 }
