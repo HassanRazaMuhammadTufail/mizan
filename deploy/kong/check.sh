@@ -115,12 +115,18 @@ KEY_PARTNER=$(cat .secrets/kong_key_partner_demo)
 CTOK=$(customer_token login-0001)
 api() { call api.localhost "$@"; }
 
+# The echo runs as 65532 and gets only the files it reads, as compose's
+# services do: .certs itself is 0700 (scripts/certs.sh), which another uid
+# cannot enter on Linux.
 start_echo() { # NAMES ANY_SNI [REFUSE]
   docker rm -f "$ECHO" >/dev/null 2>&1
   docker run -d --name "$ECHO" --network "$NET" --network-alias customers --network-alias payments \
     --user 65532:65532 --read-only --cap-drop ALL --security-opt no-new-privileges \
     -e ECHO_NAMES="$1" -e ECHO_ANY_SNI="$2" -e ECHO_REFUSE="${3:-}" \
-    -v "$PWD/bin/edge-echo:/edge-echo:ro" -v "$PWD/.certs:/certs:ro" \
+    -v "$PWD/bin/edge-echo:/edge-echo:ro" \
+    -v "$PWD/.certs/ca.crt:/certs/ca.crt:ro" \
+    -v "$PWD/.certs/customers.crt:/certs/customers.crt:ro" -v "$PWD/.certs/customers.key:/certs/customers.key:ro" \
+    -v "$PWD/.certs/payments.crt:/certs/payments.crt:ro" -v "$PWD/.certs/payments.key:/certs/payments.key:ro" \
     --entrypoint /edge-echo "$GO_IMAGE" >/dev/null
 }
 # echo_diag: what to look at when Kong cannot reach the echo (CI keeps
