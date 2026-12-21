@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { NARRATIVE_MAX, NoAgentDrafts, TYPOLOGY_RE, narrativeProblem, sha256Hex, strFileName } from "../../src/api/aml.ts";
+import { create } from "@bufbuild/protobuf";
+import { timestampFromDate } from "@bufbuild/protobuf/wkt";
+import { Code, ConnectError } from "@connectrpc/connect";
+import { NARRATIVE_MAX, StaffDrafts, TYPOLOGY_RE, narrativeProblem, sha256Hex, strFileName, toAgentDraft } from "../../src/api/aml.ts";
+import { ErrorInfoSchema } from "../../src/gen/google/rpc/error_details_pb.ts";
+import { TriageAction, TriageDraftSchema, TriageOutcome, TriagePointSchema, TriageRisk } from "../../src/gen/mizan/aml/v1/aml_pb.ts";
 
 test("narratives follow the AML service's rules", () => {
   assert.equal(narrativeProblem("Nine deposits under the threshold.\n\tTotal 87,300 AED."), null);
@@ -36,6 +41,43 @@ test("sha256Hex matches node's hash", async () => {
   assert.equal(await sha256Hex(data), createHash("sha256").update(data).digest("hex"));
 });
 
-test("until the triage agent has a read RPC, no alert has a draft", async () => {
-  assert.equal(await new NoAgentDrafts().draftFor("any"), null);
+const drafted = create(TriageDraftSchema, {
+  alertId: "a1", alertVersion: 2, outcome: TriageOutcome.DRAFTED, riskLevel: TriageRisk.MEDIUM,
+  recommendedAction: TriageAction.NEEDS_REVIEW, confidence: 0.5,
+  rationale: [create(TriagePointSchema, { point: "C1 sent E1.", evidenceEventIds: ["p1:out"] })],
+  references: { E1: "p1:out", C1: "c1" }, model: "deepseek/deepseek-flash",
+  createdAt: timestampFromDate(new Date("2026-12-21T10:00:00Z")),
+});
+
+test("a drafted triage reads as labels, points and sorted references", () => {
+  const d = toAgentDraft(drafted, true);
+  assert.equal(d.drafted, true);
+  assert.equal(d.recommendation, "needs review");
+  assert.equal(d.risk, "medium");
+  assert.equal(d.confidence, 0.5);
+  assert.deepEqual(d.points, [{ text: "C1 sent E1.", evidenceIds: ["p1:out"] }]);
+  assert.deepEqual(d.references, [["C1", "c1"], ["E1", "p1:out"]]);
+  assert.equal(d.generatedAt?.toISOString(), "2026-12-21T10:00:00.000Z");
+  assert.equal(d.stale, true);
+});
+
+test("a refused triage carries its code and nothing else", () => {
+  const d = toAgentDraft(create(TriageDraftSchema, { alertId: "a1", outcome: TriageOutcome.REFUSED, refusalCode: "unknown_evidence", model: "m" }), false);
+  assert.equal(d.drafted, false);
+  assert.equal(d.refusalCode, "unknown_evidence");
+  assert.deepEqual([d.recommendation, d.risk, d.points, d.references], ["", "", [], []]);
+});
+
+const refusal = (code: Code, reason: string) =>
+  new ConnectError("refused", code, undefined, [{ desc: ErrorInfoSchema, value: { reason, domain: "aml.mizan" } }]);
+
+test("StaffDrafts: a draft, no draft yet, and a failure that is not hidden", async () => {
+  const answer = (f: () => unknown) => new StaffDrafts({ getTriageDraft: async () => f() as never });
+  const d = await answer(() => ({ draft: drafted, stale: false })).draftFor("a1");
+  assert.equal(d?.recommendation, "needs review");
+  assert.equal(await answer(() => { throw refusal(Code.NotFound, "TRIAGE_DRAFT_NOT_FOUND"); }).draftFor("a1"), null);
+  // Any other refusal (an unknown alert, no AML role, the service down) is thrown, not shown as "no draft".
+  await assert.rejects(answer(() => { throw refusal(Code.NotFound, "ALERT_NOT_FOUND"); }).draftFor("a1"));
+  await assert.rejects(answer(() => { throw refusal(Code.PermissionDenied, "RPC_NOT_ALLOWED"); }).draftFor("a1"));
+  await assert.rejects(answer(() => { throw new ConnectError("down", Code.Unavailable); }).draftFor("a1"));
 });

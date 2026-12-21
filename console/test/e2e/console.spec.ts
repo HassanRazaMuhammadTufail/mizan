@@ -7,6 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 const C1 = "0198c000-0000-7000-8000-0000000000c1";
 const EXPIRED_CHANGE = "0198f100-0000-7000-8000-000000000062";
 const AL_OPEN = "0198aa00-0000-7000-8000-0000000000e1";
+const AL_REVIEW = "0198aa00-0000-7000-8000-0000000000e2";
 const AL_ESC_ANALYST = "0198aa00-0000-7000-8000-0000000000e3";
 const STR_ANALYST = "0198ab00-0000-7000-8000-0000000000f1";
 const STR_CO = "0198ab00-0000-7000-8000-0000000000f2";
@@ -395,6 +396,30 @@ test("compliance: the drafter is never offered approve; another officer approves
     expect(u).not.toContain(STR_CO);
     expect(u).not.toMatch(/^blob:.*report/);
   }
+});
+
+test("the agent's draft: shown as text, marked stale, and only read", async ({ page }) => {
+  const w = watch(page);
+  await login(page, "analyst1");
+  await openAlert(page, AL_REVIEW, "under review");
+  const draft = page.locator("#aml-agent-draft");
+  await expect(draft).toHaveAttribute("data-state", "stale");
+  await expect(page.locator("#aml-agent-draft-stale")).toContainText("The alert has changed since this draft was written");
+  await expect(draft).toContainText("escalate");
+  await expect(draft).toContainText("high");
+  await expect(draft).toContainText("0.82");
+  await expect(draft).toContainText("deepseek/deepseek-flash");
+  const points = page.locator("#aml-agent-draft-points li");
+  await expect(points).toHaveCount(2);
+  await expect(points.nth(0)).toContainText("C1 received 50,000.00 AED");
+  await expect(points.nth(1)).toContainText(`<img src=x onerror="document.title='pwned'"><script>document.title='pwned'</script>`);
+  await expect(page.locator("#aml-agent-draft img, #aml-agent-draft script")).toHaveCount(0);
+  expect(await page.title()).toBe("Mizan operations console");
+  // Reading the draft changes nothing: one GetTriageDraft, no alert action.
+  const calls = (await stats(page)).apiCalls.filter((c) => c.user === "analyst1").map((c) => c.rpc);
+  expect(calls).toContain("GetTriageDraft");
+  expect(calls.filter((r) => /AssignAlert|CloseAlert|EscalateAlert/.test(r))).toEqual([]);
+  expect(w.problems).toEqual([]);
 });
 
 test("a narrative with markup is shown as text and nothing runs", async ({ page }) => {

@@ -97,6 +97,7 @@ nothing).
 | AssignAlert | aml | x | x | - | x |
 | CloseAlert (reason code) | aml | x | x | - | x |
 | EscalateAlert | aml | x | x | - | x |
+| GetTriageDraft (the agent's advisory draft) | aml | x | x | - | x |
 | DraftStr | aml | x | x | - | - |
 | GetStr | aml | x+ | x | - | - |
 | ListStrs | aml | x+ | x | - | - |
@@ -155,12 +156,11 @@ role check in front of it, so the STR decisions are checked twice:
 - **The narrative** (DraftStr) and **the XML** (ExportStr) are never logged:
   the audit line has the alert or STR id only
   (`TestStrAuditHasNoNarrativeOrReport`).
-- **The triage agent's draft** (P5.4) has no read RPC yet; the console shows
-  "no agent draft". Fronting it later is one row and one handler.
-
-The AML service on develop lets only `console` call it. Calling it as
-`staffapi` needs one change in `internal/aml/service/authz.go` (not made
-here; see the pull request).
+- **The triage agent's draft** (GetTriageDraft, P5.4) is passed on as the
+  AML service returns it, its `stale` flag included. "No draft yet" keeps
+  the AML service's `NOT_FOUND` / `TRIAGE_DRAFT_NOT_FOUND`, which the console
+  shows as "No agent draft"; any other refusal is shown as a refusal. The
+  AML service audits the read (`TestTriageDraftIsPassedOn`).
 
 ## Calling the backends
 
@@ -217,7 +217,6 @@ that the `console` identity (or a read-only identity) is meant to use.
 
 Not built, because no backend offers it on develop:
 
-- **The triage agent's draft** (P5.4): no read RPC on the AML service yet.
 - **Account freezes outside sanctions**: a freeze happens today only through
   `ResolveScreeningMatch` (CONFIRM) and is lifted through a `FREEZE_LIFT`
   change request, both fronted. The ledger's `RequestAccountChange` /
@@ -247,14 +246,14 @@ console) to `staffapi:9090` as `console` and nothing to the services
 directly (`docs/runbooks/edge.md`). `make edge-check` proves the path.
 
 The services allow `staffapi` next to `console` on the rows it fronts
-(#175, merged into develop and into this branch):
+(#175; GetTriageDraft with #156):
 
 | Service | Rows that allow `staffapi` |
 |---|---|
 | customers | GetCustomer, GetKycStatus, GetCustomerLimits, ListScreeningCases, ResolveScreeningMatch, ApproveScreeningDismissal, Request/Approve/Reject/ListCustomerChanges (not RevealCustomerPii) |
 | payments | GetPayment, ListPayments |
 | ledger | GetAccount, ListEntries |
-| aml | ListAlerts, GetAlert, AssignAlert, CloseAlert, EscalateAlert, and the seven STR RPCs |
+| aml | ListAlerts, GetAlert, AssignAlert, CloseAlert, EscalateAlert, GetTriageDraft, and the seven STR RPCs |
 
 The AML service is not in compose yet, so the staff API's AML calls fail
 `UNAVAILABLE` in the stack today.

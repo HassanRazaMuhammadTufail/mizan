@@ -63,6 +63,7 @@ const (
 	StaffService_AssignAlert_FullMethodName               = "/mizan.staff.v1.StaffService/AssignAlert"
 	StaffService_CloseAlert_FullMethodName                = "/mizan.staff.v1.StaffService/CloseAlert"
 	StaffService_EscalateAlert_FullMethodName             = "/mizan.staff.v1.StaffService/EscalateAlert"
+	StaffService_GetTriageDraft_FullMethodName            = "/mizan.staff.v1.StaffService/GetTriageDraft"
 	StaffService_DraftStr_FullMethodName                  = "/mizan.staff.v1.StaffService/DraftStr"
 	StaffService_GetStr_FullMethodName                    = "/mizan.staff.v1.StaffService/GetStr"
 	StaffService_ListStrs_FullMethodName                  = "/mizan.staff.v1.StaffService/ListStrs"
@@ -123,6 +124,11 @@ type StaffServiceClient interface {
 	CloseAlert(ctx context.Context, in *CloseAlertRequest, opts ...grpc.CallOption) (*CloseAlertResponse, error)
 	// EscalateAlert sends an alert to suspicious transaction report drafting.
 	EscalateAlert(ctx context.Context, in *EscalateAlertRequest, opts ...grpc.CallOption) (*EscalateAlertResponse, error)
+	// GetTriageDraft returns the triage agent's newest advisory draft for an
+	// alert (P5.4). Advice for a person: it never changes the alert. The AML
+	// service audits the read; NOT_FOUND / TRIAGE_DRAFT_NOT_FOUND when the
+	// agent has written none.
+	GetTriageDraft(ctx context.Context, in *GetTriageDraftRequest, opts ...grpc.CallOption) (*GetTriageDraftResponse, error)
 	// DraftStr drafts a suspicious transaction report from an escalated
 	// alert. The narrative is typed by the member of staff.
 	DraftStr(ctx context.Context, in *DraftStrRequest, opts ...grpc.CallOption) (*DraftStrResponse, error)
@@ -345,6 +351,16 @@ func (c *staffServiceClient) EscalateAlert(ctx context.Context, in *EscalateAler
 	return out, nil
 }
 
+func (c *staffServiceClient) GetTriageDraft(ctx context.Context, in *GetTriageDraftRequest, opts ...grpc.CallOption) (*GetTriageDraftResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetTriageDraftResponse)
+	err := c.cc.Invoke(ctx, StaffService_GetTriageDraft_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *staffServiceClient) DraftStr(ctx context.Context, in *DraftStrRequest, opts ...grpc.CallOption) (*DraftStrResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DraftStrResponse)
@@ -466,6 +482,11 @@ type StaffServiceServer interface {
 	CloseAlert(context.Context, *CloseAlertRequest) (*CloseAlertResponse, error)
 	// EscalateAlert sends an alert to suspicious transaction report drafting.
 	EscalateAlert(context.Context, *EscalateAlertRequest) (*EscalateAlertResponse, error)
+	// GetTriageDraft returns the triage agent's newest advisory draft for an
+	// alert (P5.4). Advice for a person: it never changes the alert. The AML
+	// service audits the read; NOT_FOUND / TRIAGE_DRAFT_NOT_FOUND when the
+	// agent has written none.
+	GetTriageDraft(context.Context, *GetTriageDraftRequest) (*GetTriageDraftResponse, error)
 	// DraftStr drafts a suspicious transaction report from an escalated
 	// alert. The narrative is typed by the member of staff.
 	DraftStr(context.Context, *DraftStrRequest) (*DraftStrResponse, error)
@@ -554,6 +575,9 @@ func (UnimplementedStaffServiceServer) CloseAlert(context.Context, *CloseAlertRe
 }
 func (UnimplementedStaffServiceServer) EscalateAlert(context.Context, *EscalateAlertRequest) (*EscalateAlertResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method EscalateAlert not implemented")
+}
+func (UnimplementedStaffServiceServer) GetTriageDraft(context.Context, *GetTriageDraftRequest) (*GetTriageDraftResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetTriageDraft not implemented")
 }
 func (UnimplementedStaffServiceServer) DraftStr(context.Context, *DraftStrRequest) (*DraftStrResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DraftStr not implemented")
@@ -939,6 +963,24 @@ func _StaffService_EscalateAlert_Handler(srv interface{}, ctx context.Context, d
 	return interceptor(ctx, in, info, handler)
 }
 
+func _StaffService_GetTriageDraft_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetTriageDraftRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(StaffServiceServer).GetTriageDraft(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: StaffService_GetTriageDraft_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(StaffServiceServer).GetTriageDraft(ctx, req.(*GetTriageDraftRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _StaffService_DraftStr_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(DraftStrRequest)
 	if err := dec(in); err != nil {
@@ -1147,6 +1189,10 @@ var StaffService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "EscalateAlert",
 			Handler:    _StaffService_EscalateAlert_Handler,
+		},
+		{
+			MethodName: "GetTriageDraft",
+			Handler:    _StaffService_GetTriageDraft_Handler,
 		},
 		{
 			MethodName: "DraftStr",

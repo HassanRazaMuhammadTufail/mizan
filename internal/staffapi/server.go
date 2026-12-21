@@ -403,6 +403,21 @@ func (s *Server) GetAlert(ctx context.Context, req *staffv1.GetAlertRequest) (*s
 	return &staffv1.GetAlertResponse{Alert: r.GetAlert(), History: r.GetHistory()}, nil
 }
 
+// GetTriageDraft implements staffv1.StaffServiceServer: the triage agent's
+// newest draft for an alert, as the AML service returns it.
+func (s *Server) GetTriageDraft(ctx context.Context, req *staffv1.GetTriageDraftRequest) (*staffv1.GetTriageDraftResponse, error) {
+	if err := required("alert_id", req.GetAlertId()); err != nil {
+		return nil, err
+	}
+	r, err := call(ctx, s, func(c context.Context) (*amlv1.GetTriageDraftResponse, error) {
+		return s.b.Aml.GetTriageDraft(c, &amlv1.GetTriageDraftRequest{AlertId: req.GetAlertId()})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &staffv1.GetTriageDraftResponse{Draft: r.GetDraft(), AlertVersion: r.GetAlertVersion(), Stale: r.GetStale()}, nil
+}
+
 // AssignAlert implements staffv1.StaffServiceServer.
 func (s *Server) AssignAlert(ctx context.Context, req *staffv1.AssignAlertRequest) (*staffv1.AssignAlertResponse, error) {
 	if err := required("alert_id", req.GetAlertId()); err != nil {

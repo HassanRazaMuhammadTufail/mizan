@@ -6,7 +6,7 @@ import type { Permission } from "../roles.ts";
 /** What every screen gets from the shell. */
 export interface Ctx {
   api: StaffClient;
-  /** The triage agent's drafts (none until P5.4 offers a read RPC). */
+  /** The triage agent's drafts (the staff API's GetTriageDraft). */
   aml: AgentDrafts;
   staff(): Staff;
   can(p: Permission): boolean;

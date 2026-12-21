@@ -38,7 +38,8 @@ th { font-weight: 600; color: var(--muted); font-size: 12px; }
 .error { background: #fde7e9; border: 1px solid var(--danger); padding: .5rem .75rem; margin-bottom: 1rem; border-radius: 3px; }
 .notice { background: var(--ok-bg); border: 1px solid var(--accent); padding: .5rem .75rem; margin-bottom: 1rem; border-radius: 3px; }
 .detail { color: var(--muted); }
-pre.draft { white-space: pre-wrap; background: #f1f1ee; padding: .5rem; }
+pre.draft, ol.draft { white-space: pre-wrap; background: #f1f1ee; padding: .5rem; }
+ol.draft { padding-left: 2rem; }
 h3 { font-size: .95rem; margin: .75rem 0 .35rem; }
 form.str-form { display: grid; gap: .35rem; max-width: 60rem; margin-top: .5rem; }
 form.str-form label { display: block; }

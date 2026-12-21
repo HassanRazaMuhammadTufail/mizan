@@ -29,8 +29,14 @@ import {
   StrEndReason,
   StrExportSchema,
   StrState,
+  TriageAction,
+  TriageDraftSchema,
+  TriageOutcome,
+  TriagePointSchema,
+  TriageRisk,
   type Alert,
   type AlertEvent,
+  type TriageDraft,
   type StrCase,
   type StrExport,
 } from "../../src/gen/mizan/aml/v1/aml_pb.ts";
@@ -102,6 +108,7 @@ const POLICY: Record<string, string[]> = {
   AssignAlert: ["analyst", "compliance-officer", "supervisor"],
   CloseAlert: ["analyst", "compliance-officer", "supervisor"],
   EscalateAlert: ["analyst", "compliance-officer", "supervisor"],
+  GetTriageDraft: ["analyst", "compliance-officer", "supervisor"],
   DraftStr: ["analyst", "compliance-officer"],
   GetStr: ["analyst", "compliance-officer"],
   ListStrs: ["analyst", "compliance-officer"],
@@ -216,7 +223,26 @@ function fixtures() {
     str(STR_CO, AL_ESC_CO, "compliance1", "Deposits structured to stay under the reporting threshold."),
   ];
   const exports = new Map<string, StrExport[]>();
-  return { cases, changes, alerts, history, strs, exports };
+  // The agent's draft for the alert under review, made from an older version
+  // of it (stale). One point carries markup, which must stay text. AL_OPEN has
+  // none, so the case view says so.
+  alerts[1]!.version = 2; // assigned since it was raised
+  const drafts = new Map<string, TriageDraft>([
+    [
+      AL_REVIEW,
+      create(TriageDraftSchema, {
+        alertId: AL_REVIEW, alertVersion: 1, outcome: TriageOutcome.DRAFTED, riskLevel: TriageRisk.HIGH,
+        recommendedAction: TriageAction.ESCALATE, confidence: 0.82,
+        rationale: [
+          create(TriagePointSchema, { point: "C1 received 50,000.00 AED and sent 49,500.00 AED out within 2h (E1, E2).", evidenceEventIds: [`${P1}:in`, `${P1}:out`] }),
+          create(TriagePointSchema, { point: XSS_NARRATIVE, evidenceEventIds: [] }),
+        ],
+        references: { C1: C1, E1: `${P1}:in`, E2: `${P1}:out` },
+        model: "deepseek/deepseek-flash", promptVersion: "triage-v1", createdAt: ts(3 * hour),
+      }),
+    ],
+  ]);
+  return { cases, changes, alerts, history, strs, exports, drafts };
 }
 
 let state = fixtures();
@@ -359,6 +385,13 @@ const amlImpl = {
     caller(ctx, "GetAlert");
     const a = findAlert(req.alertId);
     return { alert: a, history: state.history.get(a.alertId) ?? [] };
+  },
+  getTriageDraft(req: { alertId: string }, ctx: HandlerContext) {
+    caller(ctx, "GetTriageDraft");
+    const a = findAlert(req.alertId);
+    const d = state.drafts.get(a.alertId);
+    if (!d) throw amlRefused(Code.NotFound, "TRIAGE_DRAFT_NOT_FOUND", "the alert has no triage draft yet");
+    return { draft: d, alertVersion: a.version, stale: d.alertVersion !== a.version };
   },
   assignAlert(req: { alertId: string; assignee: string }, ctx: HandlerContext) {
     const me = caller(ctx, "AssignAlert");

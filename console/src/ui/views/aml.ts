@@ -221,18 +221,31 @@ export function draftView(d: AgentDraft | null): HTMLElement {
       h("p", { class: "empty", id: "aml-agent-draft", data: { state: "none" } }, "No agent draft for this alert. Review the evidence yourself; the triage agent's draft appears here once it has written one."),
     );
   }
+  if (!d.drafted) {
+    return section(
+      "Agent's draft",
+      h(
+        "p",
+        { class: "empty", id: "aml-agent-draft", data: { state: "refused" } },
+        `The agent produced no usable draft for this alert (${d.refusalCode || "refused"}). Review the evidence yourself.`,
+      ),
+    );
+  }
   return section(
     "Agent's draft (for a person to review; the agent cannot act)",
     h(
       "div",
-      { id: "aml-agent-draft", data: { state: "draft" } },
+      { id: "aml-agent-draft", data: { state: d.stale ? "stale" : "draft" } },
+      d.stale ? h("p", { class: "hint", id: "aml-agent-draft-stale" }, "The alert has changed since this draft was written; a newer draft may follow.") : null,
       facts([
-        ["Recommendation", d.recommendation.replace(/_/g, " ")],
+        ["Recommendation", d.recommendation],
+        ["Risk", d.risk],
+        ["Confidence", d.confidence.toFixed(2)],
         ["Model", d.model],
-        ["Generated", d.generatedAt.toISOString()],
-        ["Evidence", d.evidenceIds.join(", ")],
+        ["Generated", d.generatedAt ? d.generatedAt.toISOString() : ""],
       ]),
-      h("pre", { class: "draft" }, d.narrative),
+      h("ol", { class: "draft", id: "aml-agent-draft-points" }, ...d.points.map((p) => h("li", {}, p.text, p.evidenceIds.length ? ` (${p.evidenceIds.join(", ")})` : null))),
+      d.references.length ? facts(d.references) : null,
     ),
   );
 }
