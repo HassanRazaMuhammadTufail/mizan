@@ -413,7 +413,26 @@ func (s *Service) voidRefused(ctx context.Context, id db.Identity, p store.Payme
 // finishOnRail acts on a final rail status already recorded on a payment
 // in held, sent or unknown: ACSC settles the hold into the settlement
 // account, RJCT releases it.
+//
+// Recording the status does not stop a send or a poll that read the
+// payment before it from moving it held -> sent or unknown -> sent. If
+// that move lands between the status and this transition, the transition
+// loses its compare-and-set; the payment is then still open with the final
+// status on it, so finish it again from its new state (the ledger call is
+// idempotent by payment). Without this the payment stays sent with ACSC
+// recorded until recovery.
 func (s *Service) finishOnRail(ctx context.Context, id db.Identity, p store.Payment) (store.Payment, error) {
+	for attempt := 1; ; attempt++ {
+		q, err := s.finishOnRailFrom(ctx, id, p)
+		if err != nil || attempt == 5 || !finalRailStatus(q) ||
+			(q.State != store.StateHeld && q.State != store.StateSent && q.State != store.StateUnknown) {
+			return q, err
+		}
+		p = q
+	}
+}
+
+func (s *Service) finishOnRailFrom(ctx context.Context, id db.Identity, p store.Payment) (store.Payment, error) {
 	t := store.Transition{ID: p.ID, FromState: p.State}
 	switch p.RailStatus.PaymentsRailStatus {
 	case store.RailACSC:
