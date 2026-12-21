@@ -10,7 +10,13 @@
 //
 //	POST /v1/pacs008          submit a credit transfer; answered 202, processed async
 //	POST /v1/pacs004          return a settled transfer (from the creditor's bank)
-//	GET  /v1/camt053?account=<IBAN>&date=<YYYY-MM-DD>   statement of settled entries
+//	GET  /v1/camt053?account=<IBAN>&date=<YYYY-MM-DD>   statement of one account's settled entries
+//	GET  /v1/camt053?date=<YYYY-MM-DD>[&currency=AED]    participant-wide statement
+//
+// The participant-wide statement (no account) is every entry on every account
+// the caller's bank owns, so a payment to an IBAN the caller never asked about
+// is on it. Its account is the bank's BIC (Acct/Id/Othr/Id). It has one
+// currency: name it with currency= when the bank has activity in several.
 //
 // The rail answers asynchronously by POSTing to each participant's callback
 // URL (also mutual TLS, the rail presenting its own certificate): pacs.002
@@ -19,7 +25,11 @@
 // messages apart by their XML namespace.
 //
 // A caller is the participant whose certificate name (Common Name) it
-// presents; it may only send as, and read statements of, its own BIC.
+// presents; it may only send as, and read statements of, its own BIC. A
+// participant can also list StatementReaders: further certificate names that
+// act for it read-only, allowed GET /v1/camt053 and nothing else (403 on
+// every other path and method), for a service such as reconciliation that
+// must read statements and must not be able to move money.
 //
 // # Semantics
 //

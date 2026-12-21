@@ -181,6 +181,7 @@ type env struct {
 	rail     *rail.Rail
 	railURL  string
 	mizan    *http.Client // Mizan's participant certificate
+	reader   *http.Client // the read-only "recon" statement certificate
 	other    *http.Client
 	settle   string // ledger settlement account
 	customer string // ledger customer account
@@ -269,7 +270,7 @@ func newEnv(t *testing.T, d0 time.Time) *env {
 	// callbacks: these tests drive the payments side themselves.
 	railFiles := ca.Issue("simulators")
 	r, err := rail.New(rail.Config{Seed: 1, TLS: railFiles, BusinessDate: d0, Logger: quiet,
-		Participants: []rail.Participant{{BIC: bicMizan, Name: "payments"}, {BIC: bicOther, Name: "otherbank"}}})
+		Participants: []rail.Participant{{BIC: bicMizan, Name: "payments", StatementReaders: []string{"recon"}}, {BIC: bicOther, Name: "otherbank"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,7 +292,7 @@ func newEnv(t *testing.T, d0 time.Time) *env {
 		}
 		return &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: tc}}
 	}
-	e.mizan, e.other = client("payments"), client("otherbank")
+	e.mizan, e.other, e.reader = client("payments"), client("otherbank"), client("recon")
 	e.orig, e.custIBAN, e.otherAcc = ibanOf(t, "999", "01"), ibanOf(t, "999", "02"), ibanOf(t, "888", "03")
 
 	e.store = recon.PGStore{Pool: e.d.reconApp}
@@ -333,6 +334,12 @@ type transfer struct {
 // railSend settles a credit transfer at the rail and waits for it.
 func (e *env) railSend(outbound bool, minor int64) transfer {
 	e.t.Helper()
+	return e.railSendTo(outbound, minor, e.custIBAN)
+}
+
+// railSendTo is railSend with the Mizan IBAN an inbound payment is for.
+func (e *env) railSendTo(outbound bool, minor int64, custIBAN string) transfer {
+	e.t.Helper()
 	u, err := iso20022.NewUETR()
 	if err != nil {
 		e.t.Fatal(err)
@@ -347,7 +354,7 @@ func (e *env) railSend(outbound bool, minor int64) transfer {
 	} else {
 		c = e.other
 		ct.Debtor = iso20022.Party{Name: nameOther, IBAN: e.otherAcc, AgentBIC: bicOther}
-		ct.Creditor = iso20022.Party{Name: nameMizanCustomer, IBAN: e.custIBAN, AgentBIC: bicMizan}
+		ct.Creditor = iso20022.Party{Name: nameMizanCustomer, IBAN: custIBAN, AgentBIC: bicMizan}
 	}
 	body, err := iso20022.BuildCreditTransfer(ct)
 	if err != nil {
@@ -793,6 +800,43 @@ func TestIntegrationReconciliation(t *testing.T) {
 // TestIntegrationRailStatementFailures: an account the rail never saw is an
 // empty statement; a rail that answers badly is an error that names the
 // account masked only.
+// An inbound payment to a Mizan IBAN that is in no configured list is on the
+// participant-wide statement, read with the read-only certificate, and is
+// matched; the per-account mode cannot see it.
+func TestIntegrationParticipantWideStatement(t *testing.T) {
+	d1 := time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC)
+	e := newEnv(t, d1)
+	unlisted := ibanOf(t, "999", "09") // a Mizan IBAN nobody configured
+
+	o1 := e.railSend(true, 10000)
+	id := uuid.NewString()
+	h, s := e.outboundSettle(id, 10000)
+	e.insertPayment(pay{id: id, kind: "outbound", state: "settled", uetr: o1.uetr, e2e: o1.e2e, amount: 10000, holdID: h, txnID: s})
+	i1 := e.railSendTo(false, 25000, unlisted)
+	id = uuid.NewString()
+	e.insertPayment(pay{id: id, kind: "inbound", state: "settled", uetr: i1.uetr, e2e: i1.e2e, amount: 25000, txnID: e.postIn(id, 25000)})
+	e.closeDay()
+
+	perAccount, err := e.rec.Run(e.ctx, d1) // e.rec reads e.orig and e.custIBAN only
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perAccount.Report.Breaks == 0 {
+		t.Fatalf("the per-account mode saw an inbound to an unlisted IBAN:\n%s", perAccount.JSON)
+	}
+
+	wide := *e.rec
+	wide.Rail = recon.RailStatements{BaseURL: e.railURL, Client: e.reader, Currency: "AED"}
+	res, err := wide.Run(e.ctx, d1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := res.Report
+	if r.Breaks != 0 || r.Counts[recon.TypeMatched] != 2 || r.Statements != 1 || r.Rail["AED"].NetMinor != 15000 || r.Ledger["AED"].NetMinor != 15000 {
+		t.Fatalf("participant-wide run: counts %v breaks %d statements %d\n%s", r.Counts, r.Breaks, r.Statements, res.JSON)
+	}
+}
+
 func TestIntegrationRailStatementFailures(t *testing.T) {
 	if testing.Short() {
 		t.Skip("integration")

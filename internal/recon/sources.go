@@ -52,64 +52,92 @@ type PaymentSource interface {
 // ---------------------------------------------------------------------------
 
 // RailStatements fetches camt.053 statements from the rail's participant API
-// (GET /v1/camt053), over the given client (mutual TLS as Mizan's
-// participant). The rail serves one statement per account IBAN, so the
-// accounts to read are configuration; see docs/design/reconciliation.md for
-// why that misses inbound payments to an account not listed, and the rail
-// change that closes the gap.
+// (GET /v1/camt053), over the given client (mutual TLS: the read-only
+// statement certificate, or Mizan's participant certificate).
+//
+// With no Accounts it asks for the participant-wide statement: one camt.053
+// of every booking on every account Mizan holds at the rail, so an inbound
+// payment to an IBAN nobody listed is still on it. With Accounts it reads one
+// statement per IBAN instead (the older mode, kept as a fallback), which
+// misses inbound payments to an account not listed; see
+// docs/design/reconciliation.md.
 type RailStatements struct {
-	BaseURL  string
-	Client   *http.Client
-	Accounts []string // electronic IBANs; never logged or reported
+	BaseURL string
+	Client  *http.Client
+	// Accounts, if set, are electronic IBANs to read one by one; never
+	// logged or reported.
+	Accounts []string
+	// Currency picks the currency of the participant-wide statement (which
+	// has one). Empty lets the rail choose, which it does only when Mizan
+	// has activity in a single currency.
+	Currency string
 }
 
 // ErrStatement is a statement that cannot be used.
 var ErrStatement = errors.New("recon: unusable camt.053")
 
-// Statements implements StatementSource. An account with no activity at the
-// rail ever (404) has an empty statement.
+// Statements implements StatementSource. A rail with no activity at all (or
+// an account with none, ever: 404) has an empty statement.
 func (r RailStatements) Statements(ctx context.Context, d time.Time) ([]iso20022.Statement, error) {
-	if len(r.Accounts) == 0 {
-		return nil, errors.New("recon: no rail statement accounts configured")
-	}
 	day := d.Format(time.DateOnly)
+	if len(r.Accounts) == 0 {
+		q := url.Values{"date": {day}}
+		if r.Currency != "" {
+			q.Set("currency", r.Currency)
+		}
+		st, found, err := r.fetch(ctx, q, "participant", func(st iso20022.Statement) error { return checkParticipant(st, d) })
+		if err != nil || !found {
+			return nil, err
+		}
+		return []iso20022.Statement{st}, nil
+	}
 	var out []iso20022.Statement
 	for _, acct := range r.Accounts {
-		masked := maskIBAN(acct)
 		q := url.Values{"account": {acct}, "date": {day}}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(r.BaseURL, "/")+"/v1/camt053?"+q.Encode(), nil)
+		st, found, err := r.fetch(ctx, q, maskIBAN(acct), func(st iso20022.Statement) error { return checkStatement(st, acct, d) })
 		if err != nil {
-			return nil, errors.New("recon: rail statement request could not be built")
+			return nil, err
 		}
-		resp, err := r.Client.Do(req)
-		if err != nil {
-			// The URL carries the IBAN: report the masked form only.
-			var ue *url.Error
-			if errors.As(err, &ue) {
-				err = ue.Err
-			}
-			return nil, fmt.Errorf("recon: rail statement of %s: %w", masked, err)
+		if found {
+			out = append(out, st)
 		}
-		body, rerr := io.ReadAll(io.LimitReader(resp.Body, iso20022.MaxMessageSize+1))
-		_ = resp.Body.Close()
-		switch {
-		case resp.StatusCode == http.StatusNotFound:
-			continue
-		case resp.StatusCode != http.StatusOK:
-			return nil, fmt.Errorf("recon: rail statement of %s: HTTP %d", masked, resp.StatusCode)
-		case rerr != nil:
-			return nil, fmt.Errorf("recon: rail statement of %s: %w", masked, rerr)
-		}
-		st, err := iso20022.ParseStatement(body)
-		if err != nil {
-			return nil, fmt.Errorf("%w: account %s: %w", ErrStatement, masked, err)
-		}
-		if err := checkStatement(st, acct, d); err != nil {
-			return nil, fmt.Errorf("%w: account %s: %w", ErrStatement, masked, err)
-		}
-		out = append(out, st)
 	}
 	return out, nil
+}
+
+// fetch gets and checks one statement. what names it in errors (an IBAN is
+// masked). found is false for a 404.
+func (r RailStatements) fetch(ctx context.Context, q url.Values, what string, check func(iso20022.Statement) error) (st iso20022.Statement, found bool, err error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(r.BaseURL, "/")+"/v1/camt053?"+q.Encode(), nil)
+	if err != nil {
+		return st, false, errors.New("recon: rail statement request could not be built")
+	}
+	resp, err := r.Client.Do(req)
+	if err != nil {
+		// The URL may carry an IBAN: report the masked form only.
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		return st, false, fmt.Errorf("recon: rail statement of %s: %w", what, err)
+	}
+	body, rerr := io.ReadAll(io.LimitReader(resp.Body, iso20022.MaxMessageSize+1))
+	_ = resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound:
+		return st, false, nil
+	case resp.StatusCode != http.StatusOK:
+		return st, false, fmt.Errorf("recon: rail statement of %s: HTTP %d", what, resp.StatusCode)
+	case rerr != nil:
+		return st, false, fmt.Errorf("recon: rail statement of %s: %w", what, rerr)
+	}
+	if st, err = iso20022.ParseStatement(body); err != nil {
+		return st, false, fmt.Errorf("%w: account %s: %w", ErrStatement, what, err)
+	}
+	if err := check(st); err != nil {
+		return st, false, fmt.Errorf("%w: account %s: %w", ErrStatement, what, err)
+	}
+	return st, true, nil
 }
 
 // checkStatement refuses a statement for another account or day, or whose
@@ -118,6 +146,19 @@ func checkStatement(st iso20022.Statement, acct string, d time.Time) error {
 	if st.AccountIBAN != acct {
 		return errors.New("statement is for another account")
 	}
+	return checkArithmetic(st, d)
+}
+
+// checkParticipant checks a participant-wide statement: it must be one (no
+// IBAN), then add up like any other.
+func checkParticipant(st iso20022.Statement, d time.Time) error {
+	if st.AccountIBAN != "" || st.AccountOther == "" {
+		return errors.New("statement is not the participant-wide one")
+	}
+	return checkArithmetic(st, d)
+}
+
+func checkArithmetic(st iso20022.Statement, d time.Time) error {
 	var opening, closing *int64
 	for _, b := range st.Balances {
 		v := b.Amount.Minor

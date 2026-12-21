@@ -25,6 +25,12 @@ type Participant struct {
 	// Name is the Common Name of the certificate the participant presents,
 	// and the server name its callback certificate must carry.
 	Name string `json:"name"`
+	// StatementReaders are further certificate names that act for this
+	// participant read-only: they may GET /v1/camt053 (its accounts, or the
+	// participant-wide statement) and nothing else. They are how a service
+	// that must read statements, such as reconciliation, avoids presenting
+	// the participant's own certificate, which can also move money.
+	StatementReaders []string `json:"statement_readers,omitempty"`
 	// CallbackURL receives pacs.002, inbound pacs.008 and pacs.004.
 	CallbackURL string `json:"callback_url"`
 	// Reject maps a creditor IBAN at this bank to the reason code its
@@ -60,6 +66,11 @@ func (p Participant) validate(requireHTTPS bool) error {
 		return errors.New("participant BIC must be a test-and-training BIC (location code ending in 0)")
 	case !nameRE.MatchString(p.Name):
 		return fmt.Errorf("participant %s: name is not a service name", p.BIC)
+	}
+	for _, n := range p.StatementReaders {
+		if !nameRE.MatchString(n) || n == p.Name {
+			return fmt.Errorf("participant %s: statement reader is not a distinct service name", p.BIC)
+		}
 	}
 	for _, code := range p.Reject {
 		if !reasonRE.MatchString(code) {

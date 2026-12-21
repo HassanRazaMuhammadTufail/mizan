@@ -142,7 +142,25 @@ func codecs() []codec {
 				return BuildStatement(m)
 			},
 			func(b []byte) error { _, err := ParseStatement(b); return err }},
+		{"camt053-participant", "camt053.participant.golden.xml",
+			func(t testing.TB) ([]byte, error) { return BuildStatement(sampleParticipantStatement(t)) },
+			func(b []byte) ([]byte, error) {
+				m, err := ParseStatement(b)
+				if err != nil {
+					return nil, err
+				}
+				return BuildStatement(m)
+			},
+			func(b []byte) error { _, err := ParseStatement(b); return err }},
 	}
+}
+
+// sampleParticipantStatement is a participant-wide statement: the account is
+// the bank's BIC (Acct/Id/Othr/Id), not an IBAN.
+func sampleParticipantStatement(t testing.TB) Statement {
+	st := sampleStatement(t)
+	st.AccountIBAN, st.AccountOther = "", "MIZNAEA0XXX"
+	return st
 }
 
 func readGolden(t testing.TB, name string) []byte {

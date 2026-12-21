@@ -65,6 +65,7 @@ var (
 )
 
 const (
+	max34  = 34
 	max35  = 35
 	max140 = 140
 )
