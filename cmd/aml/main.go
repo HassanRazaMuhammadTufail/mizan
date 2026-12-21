@@ -25,6 +25,9 @@
 //	ENGINE_SLACK         how far behind the slowest partition to evaluate, default 5s
 //	ENGINE_QUIET         a partition the group has caught up on stops holding the engine
 //	                     back after this long with no new movement, default 2s
+//	GOAML_RENTITY_ID     the reporting entity id the FIU assigned, written into exported
+//	                     STRs; unset or 0: ExportStr refuses (REPORTING_NOT_CONFIGURED)
+//	GOAML_RENTITY_BRANCH optional branch written with it
 //	LOG_LEVEL            debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT     default 20s
 package main
@@ -46,6 +49,7 @@ import (
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/aml/consumer"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/aml/engine"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/aml/goaml"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/aml/rules"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/aml/service"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/aml/store"
@@ -77,6 +81,8 @@ type amlConfig struct {
 
 	Batch                  int
 	Interval, Slack, Quiet time.Duration
+
+	Entity goaml.Entity
 }
 
 func loadAmlConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (amlConfig, error) {
@@ -132,6 +138,11 @@ func loadAmlConfig(lookup func(string) (string, bool), readFile func(string) ([]
 	c.Interval = duration("ENGINE_INTERVAL", "500ms", 10*time.Millisecond)
 	c.Slack = duration("ENGINE_SLACK", "5s", 0)
 	c.Quiet = duration("ENGINE_QUIET", "2s", 100*time.Millisecond)
+	rid, err := strconv.ParseInt(l.Optional("GOAML_RENTITY_ID", "0"), 10, 64)
+	if err != nil || rid < 0 {
+		problems = append(problems, errors.New("GOAML_RENTITY_ID (want a non-negative integer)"))
+	}
+	c.Entity = goaml.Entity{RentityID: rid, RentityBranch: l.Optional("GOAML_RENTITY_BRANCH", "")}
 
 	var errs []error
 	if err := l.Err(); err != nil {
@@ -200,7 +211,10 @@ func run(ctx context.Context) error {
 		pool.Close()
 		return err
 	}
-	svc, err := service.New(st, identity, log)
+	if ac.Entity.RentityID == 0 {
+		log.Warn("GOAML_RENTITY_ID is not set: STRs can be drafted and approved, not exported")
+	}
+	svc, err := service.New(st, identity, log, service.WithReportingEntity(ac.Entity))
 	if err != nil {
 		lag.Close()
 		pool.Close()

@@ -1,4 +1,4 @@
-# AML service and alert store (P5.1)
+# AML service, alert store and STR cases (P5.1, P5.6)
 
 The AML service watches money move and raises alerts for staff to review.
 It reads settled payments from Kafka. The rules engine (`internal/aml/rules`,
@@ -21,7 +21,7 @@ payments.events.v1 ──► inbox consumer ──► aml.movements (pending)
 |---|---|
 | Event contract | `proto/mizan/events/v1/payment_events.proto` (`PaymentSettled`) |
 | Staff API | `proto/mizan/aml/v1/aml.proto` (`AmlService`) |
-| Schema | `migrations/aml/00001_aml_schema.sql`; roles `deploy/postgres/init/06-aml-roles.sql` |
+| Schema | `migrations/aml/00001_aml_schema.sql`, `00002_str_cases.sql`; roles `deploy/postgres/init/06-aml-roles.sql` |
 | Store (sqlc) | `internal/aml/store` |
 | Consumer handler | `internal/aml/consumer` |
 | Engine loop | `internal/aml/engine` (lag from `internal/aml/consumer`) |
@@ -161,14 +161,17 @@ durations and ids, never a name.
 open --assign--> under_review --assign--> under_review
 open | under_review --close (reason code)--> closed_no_action
 open | under_review --escalate--> escalated      (to STR drafting, P5.6)
+escalated --close (reason code), only with no live STR--> closed_no_action
 closed_no_action --new evidence from the engine--> open   (reopened)
 ```
 
 - The triggers keep engine fields (evidence, window, customers, reason,
   version) and review fields (status, assignee, close reason) apart: neither
   writer can change the other's fields (MA002). A late extension never undoes
-  a review, and a review never edits evidence. Escalated is final for staff;
-  the engine still adds evidence to it.
+  a review, and a review never edits evidence. An escalated alert cannot be
+  assigned again; it can be closed only while it has no live STR (MA007,
+  from `00002`), that is after its STR was rejected or withdrawn. The engine
+  still adds evidence to it.
 - Closing needs a reason **code** (false positive, explained by profile,
   duplicate, low risk). There is no free text, so nothing personal can be
   typed into the alert store. A narrative belongs in the case file (P5.6).
@@ -191,7 +194,92 @@ assignee: the caller), CloseAlert (reason required) and EscalateAlert.
   an alert (tipping-off).
 - Within the console, the actor must be `user:<id>`. A customer or system
   actor gets `STAFF_ONLY`.
-- Maker-checker is not required here; it comes with STR approval (P5.6).
+- Maker-checker is not required for alerts; STR approval has it (below).
+- The STR RPCs (DraftStr, GetStr, ListStrs, ApproveStr, RejectStr,
+  WithdrawStr, ExportStr) have the same policy: console only, staff only.
+  `TestStrOverGRPC` calls every one of them from every other service and
+  as a customer and a system actor through the real server, and checks the
+  refusal; `TestPolicyCoversEveryRPC` fails if a new RPC has no row.
+
+## STR cases (P5.6)
+
+An analyst drafts a suspicious transaction report from an escalated alert;
+a compliance officer who did not draft it approves or rejects it; an
+approved report is exported as a goAML-style file
+(`internal/aml/goaml`, docs/design/goaml-export.md).
+
+| From | Action | Who | To |
+|---|---|---|---|
+| (alert escalated, no live STR) | DraftStr | staff (`user:`) | drafted |
+| drafted | ApproveStr | compliance officer, not the drafter | approved |
+| drafted | RejectStr (reason code) | compliance officer, not the drafter | rejected |
+| drafted | WithdrawStr (reason code) | the drafter | withdrawn |
+| approved | WithdrawStr (reason code) | compliance officer | withdrawn |
+| approved | ExportStr (first) | compliance officer | exported |
+| exported | ExportStr (again, same bytes) | compliance officer | exported |
+
+rejected, withdrawn and exported are final; anything else is refused. A
+drafted, approved or exported case is "live": at most one per alert
+(a unique partial index), and while one exists the alert cannot be closed.
+
+- **Enforced in the database.** The triggers on `aml.strs` and
+  `aml.str_exports` are the state machine. Who drafted, approved, decided
+  and exported, and when, are set by the triggers from the transaction's
+  identity; the app role can write only the content columns on insert and
+  `state`/`end_reason` on update. So a direct `UPDATE` by the app role is
+  held to the same rules (`TestStrSchemaRefuses`). SQLSTATEs: MA006 state
+  or field change, MA007 live STR, MA008 separation of duties, MA009 not a
+  compliance officer, MA010 export differs.
+- **Evidence** is the alert's movement ids, copied into the case at draft
+  with the alert's reason. The engine may keep extending the alert; the
+  case does not move. The report is built once at draft (placeholder entity
+  and date), so evidence that cannot be reported (a movement not in AED)
+  fails then, naming the field, not the value.
+- **Export** builds the report from the case, its movements and the
+  configured reporting entity (`GOAML_RENTITY_ID`; unset, export is refused).
+  The submission date is the approval time, so every export is the same
+  bytes. Each export is recorded with the SHA-256 and length of the file;
+  a later export whose hash differs from the first is refused (MA010). The
+  XML itself is not stored.
+- **Parties are references.** The AML store holds no names and no IBANs, so
+  our side is written as the ledger account id with the customer id as the
+  client number, and the other side as the reference payments recorded
+  (`UNKNOWN` if none) at institution `UNRESOLVED`. Resolving them to names
+  and masked IBANs before filing is the console's job (P6), with its own
+  PII access; the file as exported here is not fileable as is.
+- **Audit.** The triggers write every change (`str.drafted`, `.approved`,
+  `.rejected`, `.withdrawn`, `.exported`, `.export_recorded`) to the
+  hash-chained audit log; the store writes the reads (`str.viewed`,
+  `str.listed`). Details are ids, states, codes and the hash, never the
+  narrative.
+- **The narrative** is the only free text in the AML store: 1 to 3000
+  characters, newline and tab the only control characters. It is never
+  logged or audited (`TestStrOverGRPC` and `TestStrLifecycle` look for a
+  name from it in the logs and the audit log), and the reader role cannot
+  select the column.
+
+### Who may approve
+
+Kong checks staff roles per route (`docs/runbooks/edge.md`) and passes the
+backend only `x-mizan-actor: user:<keycloak id>`, not the roles. The
+backend therefore cannot see whether the caller is a compliance officer.
+The decision here is a register in the AML database,
+`aml.compliance_officers`, that only the owner writes (an operator, by a
+reviewed migration or runbook) and the triggers read:
+
+```sql
+-- as mizan_aml_owner
+INSERT INTO aml.compliance_officers (actor) VALUES ('user:<keycloak id>');
+UPDATE aml.compliance_officers SET revoked_at = now() WHERE actor = 'user:<keycloak id>';
+```
+
+Gaps, stated plainly: the register must be kept in step with Keycloak by
+hand; and there is no Kong route to `AmlService` yet. When one is added,
+the STR decision RPCs should also require the `compliance-officer` role at
+the edge, as `staff-screening-resolve` does, so the check is made twice.
+As everywhere in Mizan, the database trusts the actor the service sets from
+the console's header; the console's mTLS certificate is what makes that
+header believable.
 
 ## Roles and data
 
@@ -203,6 +291,10 @@ searches every AML table and every log line for every customer, payee and
 counterparty name in it.
 
 ## Not done here
+
+- STR: resolving parties to names and masked IBANs, filing with the FIU,
+  the console screens, a Kong route with a role check, and the AI agent's
+  draft (P5.3) calling DraftStr. ListStrs returns at most 200, unpaged.
 
 - Payments publishing `payment.settled` (P4.3). Until then the service has
   nothing to read in the local stack.

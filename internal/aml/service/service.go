@@ -3,7 +3,8 @@
 // (AmlPolicy), and only for a member of staff (user: actors). Alerts are
 // raised by the rules engine (internal/aml/engine); here staff list, read,
 // assign, close and escalate them, each in one audited transaction
-// (internal/aml/store).
+// (internal/aml/store), and draft, decide and export suspicious
+// transaction reports from escalated alerts (strs.go).
 package service
 
 import (
@@ -19,6 +20,7 @@ import (
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	amlv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/aml/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/aml/goaml"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/aml/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
@@ -38,20 +40,33 @@ var (
 // Service implements amlv1.AmlServiceServer.
 type Service struct {
 	amlv1.UnimplementedAmlServiceServer
-	st  *store.Store
-	id  IdentityFromContext
-	log *slog.Logger
+	st     *store.Store
+	id     IdentityFromContext
+	log    *slog.Logger
+	entity goaml.Entity
 }
 
+// Option configures New.
+type Option func(*Service)
+
+// WithReportingEntity sets the reporting entity written into exported
+// reports (the FIU-assigned rentity_id). Without one, ExportStr refuses
+// with REPORTING_NOT_CONFIGURED.
+func WithReportingEntity(e goaml.Entity) Option { return func(s *Service) { s.entity = e } }
+
 // New returns the service.
-func New(st *store.Store, id IdentityFromContext, log *slog.Logger) (*Service, error) {
+func New(st *store.Store, id IdentityFromContext, log *slog.Logger, opts ...Option) (*Service, error) {
 	if st == nil || id == nil {
 		return nil, errors.New("service: a store and an identity source are required")
 	}
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Service{st: st, id: id, log: log}, nil
+	s := &Service{st: st, id: id, log: log}
+	for _, o := range opts {
+		o(s)
+	}
+	return s, nil
 }
 
 // who establishes the caller and refuses anyone but staff.
@@ -205,6 +220,29 @@ func (s *Service) fail(ctx context.Context, err error) error {
 	case errors.Is(err, store.ErrStatus):
 		return newError(codes.FailedPrecondition, amlv1.ErrorReason_ERROR_REASON_ALERT_STATUS,
 			"the alert's status does not allow this", nil)
+	case errors.Is(err, store.ErrLiveStr):
+		return newError(codes.FailedPrecondition, amlv1.ErrorReason_ERROR_REASON_ALERT_HAS_LIVE_STR,
+			"the alert has a live STR", nil)
+	case errors.Is(err, store.ErrStrState):
+		return newError(codes.FailedPrecondition, amlv1.ErrorReason_ERROR_REASON_STR_STATE,
+			"the STR's state does not allow this", nil)
+	case errors.Is(err, store.ErrSeparation):
+		return newError(codes.PermissionDenied, amlv1.ErrorReason_ERROR_REASON_SEPARATION_OF_DUTIES,
+			"the drafter may not decide the STR; only the drafter withdraws a draft", nil)
+	case errors.Is(err, store.ErrNotOfficer):
+		return newError(codes.PermissionDenied, amlv1.ErrorReason_ERROR_REASON_NOT_COMPLIANCE_OFFICER,
+			"only a compliance officer may do this", nil)
+	case errors.Is(err, store.ErrNotReportable):
+		md := map[string]string{}
+		var fe *goaml.FieldError
+		if errors.As(err, &fe) {
+			md["field"] = fe.Path
+		}
+		return newError(codes.FailedPrecondition, amlv1.ErrorReason_ERROR_REASON_EVIDENCE_NOT_REPORTABLE,
+			"the alert's evidence cannot be reported", md)
+	case errors.Is(err, store.ErrNoEntity):
+		return newError(codes.FailedPrecondition, amlv1.ErrorReason_ERROR_REASON_REPORTING_NOT_CONFIGURED,
+			"no reporting entity is configured", nil)
 	case errors.Is(err, context.Canceled):
 		return newError(codes.Canceled, amlv1.ErrorReason_ERROR_REASON_INTERNAL, "cancelled", nil)
 	case errors.Is(err, context.DeadlineExceeded):

@@ -1,7 +1,9 @@
 # goAML-style STR/SAR export
 
-Status: export half of P5.6 (issue #47). Package `internal/aml/goaml`. The AML
-service, persistence and the console come later.
+Status: P5.6 (issue #47). Package `internal/aml/goaml` builds the file; the
+persisted workflow (draft, approve, reject, withdraw, export) is in the AML
+service and its database (docs/design/aml.md, "STR cases"). The console
+comes later.
 
 ## Honesty first
 
@@ -84,16 +86,24 @@ At least one side of each transaction must be our client.
   written; the `account` element carries `****` plus the last four digits.
   The person block carries first and last name, optional nationality and
   occupation only. Errors name the field path, never the value.
+- An account may be given by reference (`Account.Ref`) instead of an IBAN,
+  for a party not resolved yet: the reference is written as `account` and
+  there is no `iban` element. The AML service exports this way, because
+  its store holds no IBANs; the console is to resolve parties before
+  filing. Exactly one of IBAN and reference is allowed.
 
-## Workflow (in memory)
+## Workflow (in memory, and persisted)
 
 `NewDraft(alert, evidence, drafter)` -> `Approve(by, at)` -> `Export(submitted)`.
 The drafter (the read-only agent or an analyst) cannot approve; an empty
 approver is refused; a second approval is refused; `Export` fails unless the
 state is approved. The draft is validated at creation so bad evidence fails
-early. Persistence, who counts as a "compliance officer", authorisation and
-the audit trail belong to the AML service. Invisibility to customer APIs is
-also that service's job: this package exposes no network surface.
+early. `Draft` is the in-memory form. The AML service persists the same
+lifecycle in `aml.strs`, enforced by triggers, with rejected and withdrawn
+states, a compliance officer register, the audit trail and console-only
+access (docs/design/aml.md). It builds the report with `Build` directly,
+using the approval time as `submission_date`, so repeat exports are
+identical. This package exposes no network surface.
 
 ## Tests
 

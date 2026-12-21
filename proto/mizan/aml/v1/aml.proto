@@ -33,12 +33,68 @@ service AmlService {
   rpc AssignAlert(AssignAlertRequest) returns (AssignAlertResponse);
 
   // CloseAlert closes an OPEN or UNDER_REVIEW alert with no further action.
-  // A reason is required. New evidence for the same pattern reopens it.
+  // A reason is required. New evidence for the same pattern reopens it. An
+  // ESCALATED alert may be closed too, but only while it has no live STR
+  // (ALERT_HAS_LIVE_STR otherwise): after its STR was rejected or withdrawn.
   rpc CloseAlert(CloseAlertRequest) returns (CloseAlertResponse);
 
   // EscalateAlert sends an OPEN or UNDER_REVIEW alert to suspicious
-  // transaction report drafting (P5.6). Final for staff.
+  // transaction report drafting (P5.6). It cannot be assigned again; it
+  // can be closed only while it has no live STR.
   rpc EscalateAlert(EscalateAlertRequest) returns (EscalateAlertResponse);
+
+  // DraftStr drafts a suspicious transaction report from an ESCALATED alert
+  // that has no live STR. The evidence is the alert's movements (ids), taken
+  // as they are now; later extensions of the alert do not change the draft.
+  rpc DraftStr(DraftStrRequest) returns (DraftStrResponse);
+
+  // GetStr returns one STR case with its exports.
+  rpc GetStr(GetStrRequest) returns (GetStrResponse);
+
+  // ListStrs lists STR cases, newest first, at most 200.
+  rpc ListStrs(ListStrsRequest) returns (ListStrsResponse);
+
+  // ApproveStr approves a DRAFTED STR. The caller must be a compliance
+  // officer and not the drafter.
+  rpc ApproveStr(ApproveStrRequest) returns (ApproveStrResponse);
+
+  // RejectStr rejects a DRAFTED STR, with a reason code. The caller must be
+  // a compliance officer and not the drafter.
+  rpc RejectStr(RejectStrRequest) returns (RejectStrResponse);
+
+  // WithdrawStr withdraws a DRAFTED STR (its drafter) or an APPROVED one (a
+  // compliance officer), with a reason code.
+  rpc WithdrawStr(WithdrawStrRequest) returns (WithdrawStrResponse);
+
+  // ExportStr returns the goAML-style XML of an APPROVED or EXPORTED STR and
+  // records the export with the file's SHA-256. The caller must be a
+  // compliance officer. The file is the same, byte for byte, every time.
+  rpc ExportStr(ExportStrRequest) returns (ExportStrResponse);
+}
+
+// StrState is where a suspicious transaction report case is.
+enum StrState {
+  STR_STATE_UNSPECIFIED = 0;
+  // Awaiting a compliance officer's decision.
+  STR_STATE_DRAFTED = 1;
+  // Approved by a compliance officer other than the drafter.
+  STR_STATE_APPROVED = 2;
+  // Rejected by a compliance officer. Final.
+  STR_STATE_REJECTED = 3;
+  // Withdrawn. Final.
+  STR_STATE_WITHDRAWN = 4;
+  // Exported at least once. Final; it can be exported again, identically.
+  STR_STATE_EXPORTED = 5;
+}
+
+// StrEndReason is why an STR was rejected or withdrawn. Codes only.
+enum StrEndReason {
+  STR_END_REASON_UNSPECIFIED = 0;
+  STR_END_REASON_INSUFFICIENT_EVIDENCE = 1;
+  STR_END_REASON_NOT_SUSPICIOUS = 2;
+  STR_END_REASON_NEEDS_REWORK = 3;
+  STR_END_REASON_DUPLICATE = 4;
+  STR_END_REASON_DRAFTED_IN_ERROR = 5;
 }
 
 // AlertStatus is where an alert is in review.
@@ -102,6 +158,25 @@ enum ErrorReason {
   ERROR_REASON_ALERT_STATUS = 6;
   // INTERNAL. Not caused by the caller.
   ERROR_REASON_INTERNAL = 7;
+  // NOT_FOUND. No such STR.
+  ERROR_REASON_STR_NOT_FOUND = 8;
+  // FAILED_PRECONDITION. The STR's state does not allow this (for example
+  // exporting a draft).
+  ERROR_REASON_STR_STATE = 9;
+  // PERMISSION_DENIED. Separation of duties: the drafter may not approve or
+  // reject the STR, and only the drafter withdraws a draft.
+  ERROR_REASON_SEPARATION_OF_DUTIES = 10;
+  // PERMISSION_DENIED. The caller is not a registered compliance officer.
+  ERROR_REASON_NOT_COMPLIANCE_OFFICER = 11;
+  // FAILED_PRECONDITION. The alert has a live (drafted, approved or
+  // exported) STR.
+  ERROR_REASON_ALERT_HAS_LIVE_STR = 12;
+  // FAILED_PRECONDITION. The alert's evidence cannot be reported (for
+  // example a movement not in AED). Metadata `field` names the report field.
+  ERROR_REASON_EVIDENCE_NOT_REPORTABLE = 13;
+  // FAILED_PRECONDITION. The service has no reporting entity id configured,
+  // so it cannot export.
+  ERROR_REASON_REPORTING_NOT_CONFIGURED = 14;
 }
 
 // Alert is one pattern instance: a rule, the customers involved and a time
@@ -209,4 +284,117 @@ message EscalateAlertRequest {
 
 message EscalateAlertResponse {
   Alert alert = 1;
+}
+
+// StrCase is a suspicious transaction report case. Console only: nothing
+// about it is reachable from a customer-facing service (tipping-off).
+message StrCase {
+  string str_id = 1;
+  string alert_id = 2;
+  // The report indicator, for example STRUCTURING.
+  string typology = 3;
+  // The analyst's narrative. The only free text in the AML store; never
+  // logged or written to the audit log.
+  string narrative = 4;
+  // The alert's reason when the case was drafted.
+  string alert_reason = 5;
+  // The movements reported, as of the draft.
+  repeated string evidence_event_ids = 6;
+  StrState state = 7;
+  // Staff, `user:<id>`.
+  string drafted_by = 8;
+  google.protobuf.Timestamp drafted_at = 9;
+  string approved_by = 10;
+  google.protobuf.Timestamp approved_at = 11;
+  // Who rejected or withdrew it.
+  string decided_by = 12;
+  google.protobuf.Timestamp decided_at = 13;
+  StrEndReason end_reason = 14;
+  // The first export.
+  google.protobuf.Timestamp exported_at = 15;
+}
+
+// StrExport is one recorded export of an STR.
+message StrExport {
+  // Hex SHA-256 of the XML handed out.
+  string xml_sha256 = 1;
+  int32 xml_bytes = 2;
+  string exported_by = 3;
+  google.protobuf.Timestamp exported_at = 4;
+}
+
+message DraftStrRequest {
+  string alert_id = 1;
+  // Required: 1 to 20 of A-Z, 0-9 and _.
+  string typology = 2;
+  // Required: 1 to 3000 characters; newline and tab are the only control
+  // characters allowed.
+  string narrative = 3;
+}
+
+message DraftStrResponse {
+  StrCase str = 1;
+}
+
+message GetStrRequest {
+  string str_id = 1;
+}
+
+message GetStrResponse {
+  StrCase str = 1;
+  // Oldest first.
+  repeated StrExport exports = 2;
+}
+
+message ListStrsRequest {
+  // Only cases of this alert; empty means all.
+  string alert_id = 1;
+  // Only cases in these states; empty means all.
+  repeated StrState states = 2;
+}
+
+message ListStrsResponse {
+  // Newest first, at most 200.
+  repeated StrCase strs = 1;
+}
+
+message ApproveStrRequest {
+  string str_id = 1;
+}
+
+message ApproveStrResponse {
+  StrCase str = 1;
+}
+
+message RejectStrRequest {
+  string str_id = 1;
+  // Required.
+  StrEndReason reason = 2;
+}
+
+message RejectStrResponse {
+  StrCase str = 1;
+}
+
+message WithdrawStrRequest {
+  string str_id = 1;
+  // Required.
+  StrEndReason reason = 2;
+}
+
+message WithdrawStrResponse {
+  StrCase str = 1;
+}
+
+message ExportStrRequest {
+  string str_id = 1;
+}
+
+message ExportStrResponse {
+  StrCase str = 1;
+  // The goAML-style report (UTF-8 XML). Not validated against the FIU's
+  // schema (docs/design/goaml-export.md).
+  bytes xml = 2;
+  // Hex SHA-256 of xml, as recorded.
+  string xml_sha256 = 3;
 }

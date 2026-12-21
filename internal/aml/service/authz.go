@@ -29,12 +29,15 @@ func (p Policy) Allows(method, service string) bool {
 	return ok && (slices.Contains(row, AnyService) || slices.Contains(row, service))
 }
 
-// AmlPolicy says only the console calls the alert RPCs (ADR-007: suspicious
+// AmlPolicy says only the console calls the alert and STR RPCs (ADR-007: suspicious
 // activity is invisible to every customer API, so api has nothing here).
 //
 //	RPC                      console
 //	ListAlerts, GetAlert        x
 //	Assign, Close, Escalate     x
+//	DraftStr, GetStr, ListStrs  x
+//	Approve/Reject/Withdraw/
+//	ExportStr                   x
 //	grpc.health.v1.Health/*  any client with a verified certificate
 //	gRPC reflection          the same (only with GRPC_REFLECTION=true)
 //
@@ -47,6 +50,13 @@ func AmlPolicy() Policy {
 		amlv1.AmlService_AssignAlert_FullMethodName:   {Console},
 		amlv1.AmlService_CloseAlert_FullMethodName:    {Console},
 		amlv1.AmlService_EscalateAlert_FullMethodName: {Console},
+		amlv1.AmlService_DraftStr_FullMethodName:      {Console},
+		amlv1.AmlService_GetStr_FullMethodName:        {Console},
+		amlv1.AmlService_ListStrs_FullMethodName:      {Console},
+		amlv1.AmlService_ApproveStr_FullMethodName:    {Console},
+		amlv1.AmlService_RejectStr_FullMethodName:     {Console},
+		amlv1.AmlService_WithdrawStr_FullMethodName:   {Console},
+		amlv1.AmlService_ExportStr_FullMethodName:     {Console},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

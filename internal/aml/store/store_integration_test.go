@@ -90,13 +90,10 @@ func TestAlertLifecycle(t *testing.T) {
 	if a, err = st.EscalateAlert(ctx, analyst, id); err != nil || a.Status != store.StatusEscalated {
 		t.Fatalf("escalate: %+v %v", a, err)
 	}
-	for _, f := range []func() error{
-		func() error { _, err := st.CloseAlert(ctx, analyst, id, "duplicate"); return err },
-		func() error { _, err := st.AssignAlert(ctx, analyst, id, "user:x"); return err },
-	} {
-		if err := f(); !errors.Is(err, store.ErrStatus) {
-			t.Fatalf("an escalated alert is final for staff: %v", err)
-		}
+	// An escalated alert cannot be assigned again (closing it, with no live
+	// STR, is allowed: TestStrLifecycle).
+	if _, err := st.AssignAlert(ctx, analyst, id, "user:x"); !errors.Is(err, store.ErrStatus) {
+		t.Fatalf("assigning an escalated alert: %v", err)
 	}
 	// The engine still adds evidence to an escalated alert, which stays escalated.
 	upsert(t, st, newAlert("a", 4))

@@ -275,6 +275,96 @@ func (ns NullAmlMovementState) Value() (driver.Value, error) {
 	return string(ns.AmlMovementState), nil
 }
 
+type AmlStrEndReason string
+
+const (
+	AmlStrEndReasonInsufficientEvidence AmlStrEndReason = "insufficient_evidence"
+	AmlStrEndReasonNotSuspicious        AmlStrEndReason = "not_suspicious"
+	AmlStrEndReasonNeedsRework          AmlStrEndReason = "needs_rework"
+	AmlStrEndReasonDuplicate            AmlStrEndReason = "duplicate"
+	AmlStrEndReasonDraftedInError       AmlStrEndReason = "drafted_in_error"
+)
+
+func (e *AmlStrEndReason) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AmlStrEndReason(s)
+	case string:
+		*e = AmlStrEndReason(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AmlStrEndReason: %T", src)
+	}
+	return nil
+}
+
+type NullAmlStrEndReason struct {
+	AmlStrEndReason AmlStrEndReason
+	Valid           bool // Valid is true if AmlStrEndReason is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAmlStrEndReason) Scan(value interface{}) error {
+	if value == nil {
+		ns.AmlStrEndReason, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AmlStrEndReason.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAmlStrEndReason) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AmlStrEndReason), nil
+}
+
+type AmlStrState string
+
+const (
+	AmlStrStateDrafted   AmlStrState = "drafted"
+	AmlStrStateApproved  AmlStrState = "approved"
+	AmlStrStateRejected  AmlStrState = "rejected"
+	AmlStrStateWithdrawn AmlStrState = "withdrawn"
+	AmlStrStateExported  AmlStrState = "exported"
+)
+
+func (e *AmlStrState) Scan(src interface{}) error {
+	switch s := src.(type) {
+	case []byte:
+		*e = AmlStrState(s)
+	case string:
+		*e = AmlStrState(s)
+	default:
+		return fmt.Errorf("unsupported scan type for AmlStrState: %T", src)
+	}
+	return nil
+}
+
+type NullAmlStrState struct {
+	AmlStrState AmlStrState
+	Valid       bool // Valid is true if AmlStrState is not NULL
+}
+
+// Scan implements the Scanner interface.
+func (ns *NullAmlStrState) Scan(value interface{}) error {
+	if value == nil {
+		ns.AmlStrState, ns.Valid = "", false
+		return nil
+	}
+	ns.Valid = true
+	return ns.AmlStrState.Scan(value)
+}
+
+// Value implements the driver Valuer interface.
+func (ns NullAmlStrState) Value() (driver.Value, error) {
+	if !ns.Valid {
+		return nil, nil
+	}
+	return string(ns.AmlStrState), nil
+}
+
 type AmlAlert struct {
 	ID                string
 	Rule              string
@@ -317,6 +407,13 @@ type AmlAuditLog struct {
 	Details  []byte
 	PrevHash []byte
 	Hash     []byte
+}
+
+type AmlComplianceOfficer struct {
+	Actor     string
+	GrantedBy string
+	GrantedAt time.Time
+	RevokedAt pgtype.Timestamptz
 }
 
 type AmlEngineCursor struct {
@@ -415,4 +512,32 @@ type AmlPartitionProgress struct {
 	KafkaPartition int32
 	MaxOccurredAt  time.Time
 	UpdatedAt      time.Time
+}
+
+type AmlStr struct {
+	ID          uuid.UUID
+	AlertID     string
+	Typology    string
+	Narrative   string
+	AlertReason string
+	EvidenceIds []string
+	State       AmlStrState
+	DraftedBy   string
+	DraftedAt   time.Time
+	ApprovedBy  pgtype.Text
+	ApprovedAt  pgtype.Timestamptz
+	DecidedBy   pgtype.Text
+	DecidedAt   pgtype.Timestamptz
+	EndReason   NullAmlStrEndReason
+	ExportedAt  pgtype.Timestamptz
+	UpdatedAt   time.Time
+}
+
+type AmlStrExport struct {
+	ID         int64
+	StrID      uuid.UUID
+	XmlSha256  []byte
+	XmlBytes   int32
+	ExportedBy string
+	ExportedAt time.Time
 }

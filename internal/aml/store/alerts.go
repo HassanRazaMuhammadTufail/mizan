@@ -73,15 +73,17 @@ func (s *Store) GetAlert(ctx context.Context, id db.Identity, alertID string) (A
 // AssignAlert puts an open or under-review alert under review by assignee
 // (user:<id>).
 func (s *Store) AssignAlert(ctx context.Context, id db.Identity, alertID, assignee string) (Alert, error) {
-	return s.review(ctx, id, alertID, ActionAlertAssigned, map[string]any{"assignee": assignee},
+	return s.review(ctx, id, alertID, ActionAlertAssigned, map[string]any{"assignee": assignee}, false,
 		func(q *sqlcgen.Queries) (Alert, error) {
 			return q.AssignAlert(ctx, sqlcgen.AssignAlertParams{ID: alertID, AssignedTo: text(assignee)})
 		})
 }
 
-// CloseAlert closes an open or under-review alert with no action.
+// CloseAlert closes an open, under-review or escalated alert with no
+// action. An escalated alert with a live STR is refused (ErrLiveStr, by the
+// database).
 func (s *Store) CloseAlert(ctx context.Context, id db.Identity, alertID string, reason CloseReason) (Alert, error) {
-	return s.review(ctx, id, alertID, ActionAlertClosed, map[string]any{"close_reason": string(reason)},
+	return s.review(ctx, id, alertID, ActionAlertClosed, map[string]any{"close_reason": string(reason)}, true,
 		func(q *sqlcgen.Queries) (Alert, error) {
 			return q.CloseAlert(ctx, sqlcgen.CloseAlertParams{ID: alertID,
 				CloseReason: sqlcgen.NullAmlCloseReason{AmlCloseReason: reason, Valid: true}})
@@ -90,22 +92,23 @@ func (s *Store) CloseAlert(ctx context.Context, id db.Identity, alertID string, 
 
 // EscalateAlert sends an open or under-review alert to STR drafting.
 func (s *Store) EscalateAlert(ctx context.Context, id db.Identity, alertID string) (Alert, error) {
-	return s.review(ctx, id, alertID, ActionAlertEscalated, map[string]any{},
+	return s.review(ctx, id, alertID, ActionAlertEscalated, map[string]any{}, false,
 		func(q *sqlcgen.Queries) (Alert, error) { return q.EscalateAlert(ctx, alertID) })
 }
 
 // review locks the alert, refuses a change its status does not allow with
-// a StatusError, applies it and audits it, in one transaction. The
-// database's trigger enforces the same rules as a backstop.
+// a StatusError, applies it and audits it, in one transaction. fromEscalated
+// also allows an escalated alert (closing). The database's trigger enforces
+// the same rules as a backstop.
 func (s *Store) review(ctx context.Context, id db.Identity, alertID, action string, details map[string]any,
-	change func(q *sqlcgen.Queries) (Alert, error)) (Alert, error) {
+	fromEscalated bool, change func(q *sqlcgen.Queries) (Alert, error)) (Alert, error) {
 	var out Alert
 	err := s.run(ctx, id, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		cur, err := q.LockAlert(ctx, alertID)
 		if err != nil {
 			return err
 		}
-		if cur.Status != StatusOpen && cur.Status != StatusUnderReview {
+		if cur.Status != StatusOpen && cur.Status != StatusUnderReview && (!fromEscalated || cur.Status != StatusEscalated) {
 			return StatusError{Status: cur.Status}
 		}
 		if out, err = change(q); err != nil {
