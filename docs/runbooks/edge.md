@@ -3,7 +3,7 @@
 How to run the API gateway (Kong) and the staff identity provider (Keycloak),
 what each route accepts, how identity reaches the backends, and how to check
 it. Everything here is for a developer laptop. It is not a deployment guide.
-Tasks P6.1 (#49) and P6.2 (#50).
+Tasks P6.1 (#49) and P6.2 (#50); the staff API and console wiring is #136.
 
 ## What runs
 
@@ -11,9 +11,15 @@ Tasks P6.1 (#49) and P6.2 (#50).
 |------------|------|----------------------------|--------------|----------|
 | `kong`     | `kong:3.9.5` (pinned by digest), DB-less, one nginx worker | 8443 (gRPC over TLS 1.3) | 384 MB | 107 MiB steady, 132 MiB peak |
 | `keycloak` | `quay.io/keycloak/keycloak:26.8.3` (pinned by digest), production mode (`start --optimized`), image built by `deploy/keycloak/Dockerfile` | 8543 (HTTPS, TLS 1.3) | 1 GB | 575 MiB steady, 592 MiB peak |
+| `staffapi` | the staff API (`docs/design/staff-api.md`), the repo `Dockerfile` with `SERVICE=staffapi` (distroless, uid 65532) | 8185 (health only, `/readyz`); gRPC 9090 on the compose network only | 64 MB | 11 MiB |
+| `console` | the operations console (`docs/design/console.md`): unprivileged nginx serving `console/`'s build, `deploy/console/Dockerfile` | none: reached only through Kong | 32 MB | 3 MiB steady, 7.4 MiB peak |
 
-Both are in the `edge` compose profile, not `core`. `make edge-up` starts them,
-`make down` stops them. Neither needs the core stack.
+All four are in the `edge` compose profile, not `core`. `make edge-up` starts
+them, `make down` stops them. Kong, Keycloak and the console need nothing
+from the core stack; the staff API starts without its backends (it dials
+them when a call comes) but answers `UNAVAILABLE` until customers, payments
+and the ledger run (`make up`), and for AML until the AML service is in
+compose.
 
 Memory, measured on a 7.6 GiB Docker VM shared with about 30 other containers
 (`docker stats` and the container's cgroup `memory.peak` after `make
@@ -21,6 +27,12 @@ edge-check`). Keycloak was OOM-killed at start under a 768 MB limit; with the
 heap capped (`-Xmx320m`, metaspace 192 MB, code cache 96 MB, direct memory 64
 MB) it peaks near 600 MiB, so the limit is 1 GB. Kong with the default worker
 count (one per CPU) used almost 1 GB; one worker uses about 110 MiB.
+
+The staff API and console rows were measured with `docker stats` after
+`make edge-check` and a browser session (below). The staff API's image has no
+shell, so it has no compose healthcheck: `make edge-up` waits for its
+`/readyz` from the host, as `make up` does for the other services. The
+console has one (`wget` of `/config.json` inside the container).
 
 Hardening, as for the other services: read-only root file system (writable
 tmpfs only for `/tmp`, Kong's nginx prefix, Keycloak's data), `cap_drop: ALL`,
@@ -32,8 +44,8 @@ environment or the repo.
 
 ```bash
 make secrets certs   # once: keys, passwords, TOTP seeds, certificates (git-ignored)
-make edge-up         # renders the config, builds Keycloak, starts both
-make edge-check      # 42 checks, below
+make edge-up         # renders the config, builds Keycloak, the staff API and the console, starts all four
+make edge-check      # 72 checks, below (stop customers and payments first, see there)
 make down            # stops everything (V=1 also deletes volumes)
 ```
 
@@ -62,7 +74,13 @@ call:
 |---|---|---|---|
 | `customers-as-onboarding` | `customers:9090` | `onboarding` | customers lets `onboarding` create customers and submit KYC |
 | `payments-as-api` | `payments:9090` | `api` | payments lets `api` move money as a customer (`customer:<sub>` actor, resolved to the customer by customers; `x-mizan-client-id`) |
-| `customers-as-console` | `customers:9090` | `console` | screening decisions are the console's alone |
+| `staffapi-as-console` | `staffapi:9090` | `console` | the staff API accepts only `console` (`STAFF_ALLOWED_CALLERS`); every staff call goes through it |
+| (service `console-static`) | `console:8080` | nothing: plain HTTP | the console's public static files; no tokens pass here |
+
+Kong no longer reaches customers (or any other service) as `console` for
+staff: the staff API does, as `staffapi`, after verifying the person's token
+again and checking its role table per RPC (`docs/design/staff-api.md`).
+The backends allow `staffapi` on their staff RPCs (#175).
 
 Kong verifies the backend in turn: TLS 1.3, chain to the local CA, and the
 certificate must carry the backend's name (`customers`, `payments`). Two Kong
@@ -85,9 +103,14 @@ certificate must carry the backend's name (`customers`, `payments`). Two Kong
   identity with the certificate on the service, once Kong supports that for
   gRPC, or a separate gateway per plane).
 
-Backends are found by compose service name. Only the customers service exists
-in compose so far and payments is not merged; `make edge-check` stands in for
-both (below).
+Backends are found by compose service name. `make edge-check` stands in for
+customers and payments with an echo server (below).
+
+The staff API dials each backend once and reconnects with gRPC's default
+backoff (up to 2 minutes between tries). After a backend container is
+recreated (a new address), staff calls to it can fail `UNAVAILABLE` for up to
+that long; restarting `staffapi` reconnects at once. Seen in the real-stack
+run; a shorter `MaxDelay` in `staffapi.Dial` would fix it (not changed here).
 
 ## Route table
 
@@ -101,12 +124,44 @@ else is `NOT_FOUND` ("no Route matched").
 |---|---|---|---|---|
 | `customers-onboarding` | `api.localhost` | `mizan.customers.v1.CustomerService/` CreateCustomer, GetCustomer, SubmitKyc, GetKycStatus, GetCustomerLimits | API key + customer JWT | `onboarding` |
 | `payments-api` | `api.localhost` | `mizan.payments.v1.PaymentService/` CreateInternalTransfer, GetPayment, ListPayments | API key + customer JWT | `api` |
-| `staff-read` | `staff.localhost` | `CustomerService/` GetCustomer, GetKycStatus, GetCustomerLimits, ListScreeningCases | Keycloak token, any staff role | `console` |
-| `staff-screening-resolve` | `staff.localhost` | `CustomerService/ResolveScreeningMatch` | Keycloak token, `compliance-officer` | `console` |
-| `staff-screening-approve` | `staff.localhost` | `CustomerService/ApproveScreeningDismissal` | Keycloak token, `compliance-officer` or `supervisor` | `console` |
+| `staff-api` | `staff.localhost` | `mizan.staff.v1.StaffService/<any method>` (gRPC) | Keycloak token, any staff role (the staff API decides per RPC) | `console` to `staffapi` |
+| `staff-api-grpc-web` | `staff.localhost` | `POST /api/mizan.staff.v1.StaffService/<method>` (gRPC-Web, for the console in a browser) | the same | `console` to `staffapi` |
+| `console-static` | `staff.localhost` | `GET`/`HEAD` of `/`, `/index.html`, `/app.js`, `/app.css`, `/config.json` | none (public files) | plain HTTP to `console` |
 
-`RevealCustomerPii` has no route: it stays the console backend's (P6.3), with a
-purpose and a case reference.
+No staff route reaches customers, payments, ledger or AML directly: their
+methods on `staff.localhost` are `NOT_FOUND`. `RevealCustomerPii` has no route
+anywhere.
+
+**gRPC-Web.** The console calls the staff API with gRPC-Web on the same
+origin as its files (`https://staff.localhost:8443`), so no CORS is needed.
+The route needs the `/api` prefix: Kong's router matches a gRPC-Web POST
+(`application/grpc-web+proto`) against a `grpcs` route on the same path and
+then refuses it, and the router has no look-ahead. The pre-function removes
+the prefix (`kong.service.request.set_path`), and the `grpc-web` plugin
+(`pass_stripped_path`) sends the rewritten path upstream as plain gRPC.
+`grpc-web` is in `KONG_PLUGINS`.
+
+**Error details over gRPC-Web, measured.** A refusal from the staff API is
+always *trailers-only* (grpc-go sends no headers before an error), and Kong
+passes `grpc-status`, `grpc-message` and `grpc-status-details-bin` to the
+browser as response headers (HTTP/1.1 and HTTP/2, `content-length: 0`). The
+console reads the `ErrorInfo` reason from there: `make edge-check` and the
+browser run both show it (`RPC_NOT_ALLOWED`, `SAME_MAKER_AND_CHECKER`). Kong
+3.9's plugin *does* drop the details from the trailer *frame* it writes when
+a response has a body and then fails; the route's post-function
+`body_filter` rebuilds that frame with the details (and with the real status
+for a trailers-only answer). With today's staff API that path is not taken,
+so the `body_filter` is not exercised by any check. Kept pending the
+architect's decision (#136): the alternative is the staff API putting the
+reason in `grpc-message`. Kong also logs `output on closed stream` for each
+trailers-only gRPC-Web answer over HTTP/2: the plugin appends its trailer
+frame after the stream has ended. Harmless (the client already has the
+status), but noisy.
+
+**The OIDC callback** is `GET /?code=...&state=...` through Kong. Kong's
+access log uses its own format (`KONG_NGINX_HTTP_LOG_FORMAT`, the path
+without the query), as the console's nginx does, so the code is in no log;
+the check proves it.
 
 Plugins, in the order Kong runs them:
 
@@ -114,12 +169,13 @@ Plugins, in the order Kong runs them:
 |---|---|---|
 | `pre-function` | header hygiene, below | same |
 | `correlation-id` | `x-correlation-id`, a UUID Kong generates, echoed to the client | same |
-| `jwt` | customer token: RS256, `exp` required, at most 15 minutes of life, `Authorization: Bearer` only (no query or cookie) | Keycloak token: RS256, `exp`, at most 10 minutes |
+| `jwt` | customer token: RS256, `exp` required, at most 15 minutes of life, `Authorization: Bearer` only (no query or cookie) | Keycloak token: RS256, `exp`, at most 10 minutes (the staff API then allows 5) |
 | `key-auth` | `apikey` header only, removed before the backend | not used |
 | `acl` | consumer must be in `api-client` | consumer must be in `staff` |
 | `rate-limiting` | 60 per minute per consumer (partner-demo: 5) | 300 per minute (all staff share one consumer) |
 | `request-size-limiting` | 64 KB, and nginx's `client_max_body_size 64k` before it | same |
-| `post-function` | sets the identity headers, below | checks audience and role, sets the identity headers |
+| `grpc-web` | not used | the gRPC-Web route only: translates to gRPC |
+| `post-function` | sets the identity headers, below | checks audience and that the token has some staff role, sets the identity headers; on the gRPC-Web route, also the `body_filter` above |
 
 ## Consumer model
 
@@ -186,9 +242,15 @@ pass on what a client wrote:
    use them for identity; only `x-mizan-*` counts.
 
 On the staff plane the post-function also requires `typ` = `Bearer`, the
-audience `mizan-staff-api`, and one of the route's realm roles; a missing role
-is `PERMISSION_DENIED`. These are coarse, per-route roles. The backend still
-decides the rest (for example, a dismissal needs a second person).
+audience `mizan-staff-api`, and at least one staff realm role (`analyst`,
+`compliance-officer`, `operations`, `supervisor`); none is
+`PERMISSION_DENIED`. Which role may call which RPC is the staff API's
+decision (its role table), and the services still decide the rest (for
+example, a dismissal needs a second person). The staff API verifies the
+token again itself and refuses an `x-mizan-actor` that is not
+`user:<token sub>`; it forwards neither the token nor Kong's
+`x-mizan-client-id` to the services, only the actor and Kong's correlation
+id.
 
 Responses carry no `Server`, `Via` or `X-Kong-*` header. Kong's own errors are
 generic (`Unauthorized`, `Unavailable`, "The upstream server is timing out",
@@ -212,7 +274,7 @@ Clients:
 
 | Client | Kind | For |
 |---|---|---|
-| `mizan-console` | public, authorization code with PKCE (S256), redirect `http://localhost:5173/*` | the operations console (P6.4) |
+| `mizan-console` | public, authorization code with PKCE (S256); redirect, web origin and post-logout redirect exactly `https://staff.localhost:8443/` (no wildcard) | the operations console (P6.4) |
 | `mizan-staff-api` | bearer-only; the audience of staff tokens | the staff API (P6.3) |
 | `mizan-edge-check` | confidential, password grant only, secret in `.secrets/` | `make edge-check` only. A real deployment would not have it. |
 
@@ -239,11 +301,17 @@ restart together.
 
 ## make edge-check
 
-`deploy/kong/check.sh`. Requests are HTTP/2 gRPC from `curl` on the host to
-127.0.0.1:8443, so they take the path a client takes. The backends are stood in
-for by `deploy/kong/echo`, a small gRPC server built from this repo and run on
-the compose network under the names `customers` and `payments`, so Kong
-reaches it through its real configuration. It uses the services' own mTLS
+`deploy/kong/check.sh`. Requests are HTTP/2 gRPC (and gRPC-Web, and plain
+HTTPS for the console's files) from `curl` on the host to 127.0.0.1:8443, so
+they take the path a client takes. The backends are stood in for by
+`deploy/kong/echo`, a small gRPC server built from this repo and run on the
+compose network under the names `customers` and `payments`, so Kong (customer
+plane) and the real staff API (staff plane) reach it through their real
+configuration. So the real customers and payments must not be running (the
+check refuses to start if they are): after `make up`, run
+`docker compose --profile core stop customers payments && make edge-up`
+(Kong caches the addresses it resolved, so it is recreated) before
+`make edge-check`. It uses the services' own mTLS
 server configuration (`internal/platform/mtls`: TLS 1.3, client certificate
 required) and answers every method with the client certificate it saw and
 every header it received. That is the only way to prove what an upstream
@@ -267,14 +335,56 @@ What it proves:
   (payments) certificate. No `Server`/`Via`/`X-Kong-*` header comes back.
 - Limits: a 100 KB request gets 413; partner-demo is cut off after 5 calls a
   minute while mobile-app is not.
-- Staff plane: Keycloak's JWKS key equals the key Kong pins; a password without
-  TOTP is refused by Keycloak; a password-and-TOTP token lives 300 s; it is
-  accepted on a staff route with the actor `user:<Keycloak id>` and Kong's
-  console certificate, overriding a spoofed actor; an analyst is refused a
-  compliance decision (`PERMISSION_DENIED`) but may read; no token, a customer
-  token, an expired token, a token signed by another key with the right
-  issuer, a token for another audience, and a token living an hour are all
-  refused.
+- Staff plane: Keycloak's JWKS key equals the key Kong and the staff API pin;
+  a password without TOTP is refused by Keycloak; a password-and-TOTP token
+  lives 300 s. The customers and payments staff RPCs have no route on the
+  staff host any more. A compliance officer's call reaches the staff API
+  (its audit line: actor from the token, the role that granted it, Kong's
+  correlation id, no token), and the staff API calls customers with its own
+  `staffapi` certificate and the actor `user:<Keycloak id>`, overriding a
+  spoofed actor and client id. The staff API's role table decides: an analyst
+  is refused ApproveCustomerChange (supervisor only) before any backend call,
+  operations is refused the sanctions queue. A backend's refusal comes back
+  with its `ErrorInfo` reason. Refused at Kong: no token, a customer token
+  (with or without an API key), an expired token, a token signed by another
+  key with the right issuer, a token for another audience, a token living an
+  hour, a realm token with no staff role; refused by the staff API: a token
+  living 8 minutes (Kong allows 10). Straight to the staff API on the compose
+  network: another service's certificate is refused, and no certificate fails
+  the handshake.
+- gRPC-Web (`/api`): a call works over HTTP/1.1 and HTTP/2; a backend's
+  refusal and its reason reach the client; the staff API's own refusal too;
+  a customer token is refused; `/api` reaches no other service.
+- Console files: `/` carries the console's CSP (Trusted Types) and no
+  `Server`/`Via`/`X-Kong-*`; the five files load; anything else, a POST, and
+  the customer host get 404; an OIDC callback's `code` is in neither Kong's
+  nor the console's log.
+
+## The console against the real stack
+
+What was run for #136 (not a make target: the console's Playwright suite
+runs against its mock server, whose `/__mock` endpoints and fake Keycloak a
+real stack does not have). With `make up` and `make edge-up` running, a
+Playwright script in the pinned Playwright image on the Docker host's
+network (`--network host`, so `staff.localhost:8443` and `localhost:8543` are
+the published ports; the local CA is not in the browser's store, so it ran
+with `ignoreHTTPSErrors`) signed in through the real Keycloak login page with
+each demo user's password and TOTP (from `.secrets/`), checked PKCE S256 and
+the exact redirect URI, that nothing is left in the URL, web storage or
+cookies, that no CSP or Trusted Types violation occurs, looked up a customer
+made by `make smoke`, opened the AML queue, checked the navigation per role,
+and signed out.
+
+- With the services' policies as on this branch: every lookup shows
+  `Refused (permission_denied, RPC_NOT_ALLOWED)` and the service's message.
+- With `staffapi` added to the customers, payments and ledger policies
+  (locally, not committed): the masked customer, accounts, KYC and limits
+  show; GetAccount, ListEntries and ListPayments answer.
+- AML screens: `Refused (unavailable)`: there is no AML service in compose.
+- Sign-out first failed on the CSP: Keycloak answers the logout form POST
+  with a redirect back to the console, and Chromium applies `form-action` to
+  that redirect, so the console's CSP now has `form-action 'self'
+  https://localhost:8543`.
 
 ## Demo-grade, on purpose
 
@@ -289,6 +399,8 @@ What it proves:
   bucket.
 - One listener serves both planes on the laptop. Staff traffic would come
   through a separate, internal gateway.
+- Kong reaches the console's static server over plain HTTP on the compose
+  network (public files, no tokens). Say if TLS is wanted for consistency.
 - Kong pins Keycloak's public key instead of fetching the JWKS.
 - Backends do not yet verify the forwarded token themselves. Customers scopes a
   `customer:<sub>` actor to the customer bound to `sub`, and payments resolves

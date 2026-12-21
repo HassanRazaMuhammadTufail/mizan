@@ -45,7 +45,7 @@ GOOSE_EOD = PGPASSWORD="$$(cat .secrets/eod_migrate_password)" \
 
 .PHONY: ready help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up down \
-        kafka-up kafka-init kafka-check edge-config edge-up edge-check migrate migrate-status ledger-login customers-login payments-login \
+        kafka-up kafka-init kafka-check edge-config edge-up edge-check console-test console-gen-check migrate migrate-status ledger-login customers-login payments-login \
         eod-login ledger-dsn service-dsns payments-env ledger-ready services-ready sims-up statements product-run eod-run smoke demo
 
 help: ## List targets
@@ -208,11 +208,31 @@ edge-config: secrets certs ## Render Kong's config and Keycloak's realm into .se
 	@deploy/kong/render.sh deploy/kong/kong.yml .secrets/kong.yml
 	@deploy/kong/render.sh deploy/keycloak/mizan-staff-realm.json .secrets/keycloak-realm.json
 
-edge-up: edge-config ## Start Kong and Keycloak (profile edge)
-	docker compose --profile edge up -d --wait --build keycloak
+# The staff API and the console sit behind Kong on the staff plane. Kong
+# resolves its backends when a request comes, so the order only matters for
+# make edge-check, which waits for everything to be up.
+edge-up: edge-config ## Start Kong, Keycloak, the staff API and the console (profile edge)
+	docker compose --profile edge up -d --wait --build keycloak console
+	docker compose --profile edge up -d --build staffapi
+	@$(MAKE) --no-print-directory ready NAME=staffapi PORT=$${STAFFAPI_HTTP_PORT:-8185}
 	docker compose --profile edge up -d --wait --force-recreate kong
 
-edge-check: ## Prove the edge: auth refusals, header hygiene, rate limits, staff tokens, upstream client certs
+# The console (console/, docs/design/console.md): type check, unit tests,
+# build and the Playwright browser tests against the mock server, in the
+# pinned Playwright image (no host Node or browser needed).
+console-test: ## Console: typecheck, unit tests, build, Playwright (Docker)
+	console/test/e2e/run-in-docker.sh
+
+# The console's generated TypeScript (console/src/gen) from the same protos
+# as the Go code, with the pinned buf and the lockfile's protoc-gen-es. Needs
+# Node on the host (npm ci into console/node_modules, no install scripts).
+console-gen-check: ## Fail if console/src/gen is stale
+	cd console && npm ci --no-audit --no-fund
+	$(BUF) generate --template console/buf.gen.yaml
+	@git add -N console/src/gen
+	@git diff --exit-code -- console/src/gen || { echo "console-gen-check: console/src/gen is stale; run 'npm --prefix console run gen' and commit"; exit 1; }
+
+edge-check: ## Prove the edge: auth refusals, header hygiene, rate limits, staff tokens through the staff API, the console route, upstream client certs
 	@deploy/kong/check.sh
 
 ledger-ready: ## Wait until the ledger answers /readyz (no shell in the image for a compose healthcheck)

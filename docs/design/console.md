@@ -165,7 +165,7 @@ session. The staff API passes the backends' `google.rpc.ErrorInfo` on; Kong
 
 - **CSP** (set by nginx, `deploy/console/nginx.conf`, on every response):
   `default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self';
-  connect-src 'self' https://localhost:8543; form-action
+  connect-src 'self' https://localhost:8543; form-action 'self'
   https://localhost:8543; frame-ancestors 'none'; base-uri 'none';
   object-src 'none'; require-trusted-types-for 'script'; trusted-types 'none'`.
   No inline script or style, no eval. `trusted-types 'none'` allows no policy
@@ -224,9 +224,11 @@ with markup shown as text, and an AML refusal (`ALERT_HAS_LIVE_STR`) with
 its reason. Screenshots go to
 `console/test-results/` (git-ignored).
 
-## Wiring it into the stack (not done here)
+## Wiring it into the stack
 
-The console needs, outside `console/` and `deploy/console/`:
+Done in #136 (`docs/runbooks/edge.md` has the routes, the checks and a run
+against the real stack). What the console needed, outside `console/` and
+`deploy/console/`:
 
 1. **Kong**: a gRPC-Web route to the staff API and a route to the static
    server, both on `staff.localhost`, and `grpc-web` in `KONG_PLUGINS`. The
