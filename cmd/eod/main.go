@@ -43,9 +43,22 @@
 // carries both. Without RECON_DATABASE_URL eod logs that reconciliation is
 // off and the step reports NOT BUILT ("reconciliation not configured").
 //
-// The day is closed by the ledger at its own cut-off (DAY_CLOSE_CUTOFF); the
-// close step waits for it, since the ledger has no RPC to close a named day.
-// The product engine (P9.2) is not wired in: its step reports NOT BUILT.
+// Closing the day (run only). Setting EOD_TLS_CERT_FILE or EOD_TLS_KEY_FILE
+// turns it on, and then both are required (CA: TLS_CA_FILE). They are the
+// "eod" certificate, the only one the ledger lets close a day
+// (TLS_CERT_FILE is "statements", which may not). The close step then calls
+// the ledger's CloseBusinessDay for the date, which closes it only if it is
+// the open day and answers success if it is already closed. Without them
+// eod logs it and the close step waits for the ledger's own cut-off
+// (DAY_CLOSE_CUTOFF).
+//
+// The product engine (run only). Setting PRODUCT_BOOK_FILE turns it on, and
+// then PRODUCT_TLS_CERT_FILE and PRODUCT_TLS_KEY_FILE (the "product"
+// certificate; CA: TLS_CA_FILE) are required; SUPPLIER_ACCOUNT_CODE is
+// optional. The engine has no database: it calls only the ledger and reads
+// the book (as `cmd/product`). The product step runs it for the date while
+// the date is open. Without PRODUCT_BOOK_FILE the step reports NOT BUILT
+// ("products not configured").
 package main
 
 import (
@@ -68,6 +81,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/product/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/recon"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/statements"
 )
@@ -77,7 +91,9 @@ type runConfig struct {
 	LedgerAddr, LedgerServer string
 	TLS                      mtls.Files
 	Owner                    string
-	Recon                    *reconConfig // nil: reconciliation is off
+	Recon                    *reconConfig   // nil: reconciliation is off
+	Close                    *closeConfig   // nil: the close step waits for the ledger's cut-off
+	Product                  *productConfig // nil: the product step reports NOT BUILT
 }
 
 type lookupFunc func(string) (string, bool)
@@ -90,9 +106,11 @@ func loadConfig(lookup lookupFunc, readFile func(string) ([]byte, error), forRun
 		c.LedgerAddr = l.Required("LEDGER_ADDR")
 		c.LedgerServer = l.Optional("LEDGER_SERVER_NAME", "ledger")
 		c.TLS = mtls.LoadFiles(l)
-		rc, err := loadReconConfig(lookup, readFile)
-		c.Recon = rc
-		return c, errors.Join(l.Err(), err)
+		rc, rerr := loadReconConfig(lookup, readFile)
+		cc, cerr := loadCloseConfig(lookup, readFile)
+		pc, perr := loadProductConfig(lookup, readFile)
+		c.Recon, c.Close, c.Product = rc, cc, pc
+		return c, errors.Join(l.Err(), rerr, cerr, perr)
 	}
 	return c, l.Err()
 }
@@ -259,6 +277,29 @@ func runDay(ctx context.Context, args []string, lookup lookupFunc, readFile func
 		rec = r
 	}
 
+	var closer eod.DayCloser
+	if cfg.Close == nil {
+		logger.WarnContext(ctx, "the eod certificate is not set (EOD_TLS_CERT_FILE): the close step will wait for the ledger's own cut-off")
+	} else {
+		c, closeConn, err := openCloser(cfg.Close, cfg.LedgerAddr, cfg.LedgerServer)
+		if err != nil {
+			return err
+		}
+		defer closeConn()
+		closer = c
+	}
+	var prod eod.ProductRunner = productOff{}
+	if cfg.Product == nil {
+		logger.WarnContext(ctx, "products are off: PRODUCT_BOOK_FILE is not set; the product step will report not configured")
+	} else {
+		p, closeProd, err := openProduct(cfg.Product, cfg.LedgerAddr, cfg.LedgerServer, readFile, logging.New(os.Stderr, ledgerclient.ServiceName, slog.LevelInfo))
+		if err != nil {
+			return err
+		}
+		defer closeProd()
+		prod = p
+	}
+
 	view := eod.PGLedgerView{Pool: ledgerPool}
 	var date time.Time
 	if *d == "open" {
@@ -268,7 +309,7 @@ func runDay(ctx context.Context, args []string, lookup lookupFunc, readFile func
 	} else {
 		date, _ = eod.ParseDate(*d)
 	}
-	plan := eod.Config{Ledger: view, SkipSeal: *skipSeal, Reconciler: rec,
+	plan := eod.Config{Ledger: view, SkipSeal: *skipSeal, Reconciler: rec, Closer: closer, Product: prod,
 		Statements: &eod.StatementsJob{Generator: &statements.Generator{Ledger: client}, Dir: *dir}}
 	o, err := eod.New(eod.PGStore{Pool: eodPool}, plan.Plan, eod.Options{Owner: cfg.Owner, Logger: logger})
 	if err != nil {
