@@ -700,7 +700,8 @@ const (
 	// NOT_FOUND. No such customer, or (for a customer actor) not the actor's
 	// own customer: the two are not told apart.
 	ErrorReason_ERROR_REASON_CUSTOMER_NOT_FOUND ErrorReason = 5
-	// ALREADY_EXISTS. Another customer has this Emirates ID number.
+	// ALREADY_EXISTS. Another customer has this Emirates ID number. Staff and
+	// system callers only; a customer actor gets CANNOT_ONBOARD instead.
 	ErrorReason_ERROR_REASON_DUPLICATE_EMIRATES_ID ErrorReason = 6
 	// FAILED_PRECONDITION. The customer already has an open KYC record.
 	ErrorReason_ERROR_REASON_KYC_ALREADY_OPEN ErrorReason = 7
@@ -757,6 +758,11 @@ const (
 	// FAILED_PRECONDITION. The customer may not originate a payment now (KYC
 	// not verified, or not active). The ErrorInfo metadata `cause` says which.
 	ErrorReason_ERROR_REASON_ORIGINATOR_NOT_ALLOWED ErrorReason = 26
+	// FAILED_PRECONDITION. A customer actor's onboarding cannot go ahead with
+	// these details. Deliberately says no more (for example, it does not say
+	// that the Emirates ID number is already registered); the cause is logged
+	// for staff.
+	ErrorReason_ERROR_REASON_CANNOT_ONBOARD ErrorReason = 27
 )
 
 // Enum value maps for ErrorReason.
@@ -789,6 +795,7 @@ var (
 		24: "ERROR_REASON_PII_REVEAL_LIMIT_REACHED",
 		25: "ERROR_REASON_ACCOUNT_NOT_FOUND",
 		26: "ERROR_REASON_ORIGINATOR_NOT_ALLOWED",
+		27: "ERROR_REASON_CANNOT_ONBOARD",
 	}
 	ErrorReason_value = map[string]int32{
 		"ERROR_REASON_UNSPECIFIED":                      0,
@@ -818,6 +825,7 @@ var (
 		"ERROR_REASON_PII_REVEAL_LIMIT_REACHED":         24,
 		"ERROR_REASON_ACCOUNT_NOT_FOUND":                25,
 		"ERROR_REASON_ORIGINATOR_NOT_ALLOWED":           26,
+		"ERROR_REASON_CANNOT_ONBOARD":                   27,
 	}
 )
 
@@ -4023,7 +4031,7 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\x19REVEAL_PURPOSE_KYC_REVIEW\x10\x01\x12#\n" +
 	"\x1fREVEAL_PURPOSE_SANCTIONS_REVIEW\x10\x02\x12#\n" +
 	"\x1fREVEAL_PURPOSE_CUSTOMER_SUPPORT\x10\x03\x12%\n" +
-	"!REVEAL_PURPOSE_REGULATORY_REQUEST\x10\x04*\xc5\b\n" +
+	"!REVEAL_PURPOSE_REGULATORY_REQUEST\x10\x04*\xe6\b\n" +
 	"\vErrorReason\x12\x1c\n" +
 	"\x18ERROR_REASON_UNSPECIFIED\x10\x00\x12 \n" +
 	"\x1cERROR_REASON_INVALID_REQUEST\x10\x01\x12!\n" +
@@ -4052,7 +4060,8 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"'ERROR_REASON_CUSTOMER_ALREADY_ONBOARDED\x10\x17\x12)\n" +
 	"%ERROR_REASON_PII_REVEAL_LIMIT_REACHED\x10\x18\x12\"\n" +
 	"\x1eERROR_REASON_ACCOUNT_NOT_FOUND\x10\x19\x12'\n" +
-	"#ERROR_REASON_ORIGINATOR_NOT_ALLOWED\x10\x1a2\xde\r\n" +
+	"#ERROR_REASON_ORIGINATOR_NOT_ALLOWED\x10\x1a\x12\x1f\n" +
+	"\x1bERROR_REASON_CANNOT_ONBOARD\x10\x1b2\xde\r\n" +
 	"\x0fCustomerService\x12g\n" +
 	"\x0eCreateCustomer\x12).mizan.customers.v1.CreateCustomerRequest\x1a*.mizan.customers.v1.CreateCustomerResponse\x12^\n" +
 	"\vGetCustomer\x12&.mizan.customers.v1.GetCustomerRequest\x1a'.mizan.customers.v1.GetCustomerResponse\x12p\n" +

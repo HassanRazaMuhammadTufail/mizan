@@ -63,7 +63,9 @@ const (
 type CustomerServiceClient interface {
 	// CreateCustomer records a new customer in status PENDING, tier "basic".
 	// The Emirates ID number is stored only encrypted, with a blind index that
-	// refuses a second customer with the same number (DUPLICATE_EMIRATES_ID).
+	// refuses a second customer with the same number: DUPLICATE_EMIRATES_ID for
+	// staff and system callers, CANNOT_ONBOARD for a customer actor, which does
+	// not say whether the number is registered.
 	// Replaying the same request with the same key returns the same customer
 	// with replayed = true; a different request with that key is refused.
 	//
@@ -328,7 +330,9 @@ func (c *customerServiceClient) GetPaymentOriginator(ctx context.Context, in *Ge
 type CustomerServiceServer interface {
 	// CreateCustomer records a new customer in status PENDING, tier "basic".
 	// The Emirates ID number is stored only encrypted, with a blind index that
-	// refuses a second customer with the same number (DUPLICATE_EMIRATES_ID).
+	// refuses a second customer with the same number: DUPLICATE_EMIRATES_ID for
+	// staff and system callers, CANNOT_ONBOARD for a customer actor, which does
+	// not say whether the number is registered.
 	// Replaying the same request with the same key returns the same customer
 	// with replayed = true; a different request with that key is refused.
 	//

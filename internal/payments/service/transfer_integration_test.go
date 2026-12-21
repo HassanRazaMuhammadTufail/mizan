@@ -493,6 +493,62 @@ func TestInternalTransfers(t *testing.T) {
 		}
 	})
 
+	t.Run("the recipient sees no sender ids; the sender and staff see everything (#169)", func(t *testing.T) {
+		p := first.GetPayment()
+		full := func(t *testing.T, who string, q *paymentsv1.Payment) {
+			t.Helper()
+			if q.GetCustomerId() != alice.String() || q.GetDebtorAccountId() != aliceAcct.String() ||
+				q.GetCreditorAccountId() != bobAcct.String() || q.GetReference() != reference {
+				t.Fatalf("%s: want the full payment, got %v", who, q)
+			}
+		}
+		redacted := func(t *testing.T, q *paymentsv1.Payment) {
+			t.Helper()
+			if q.GetCustomerId() != "" || q.GetDebtorAccountId() != "" || q.GetPayeeId() != "" ||
+				q.GetLedgerHoldId() != "" || q.GetLedgerVoidId() != "" || q.GetRejectReason() != "" {
+				t.Fatalf("recipient sees sender fields: %v", q)
+			}
+			if q.GetId() != p.GetId() || q.GetAmountMinor() != 2500_00 || q.GetCurrency() != p.GetCurrency() ||
+				q.GetState() != paymentsv1.PaymentState_PAYMENT_STATE_SETTLED || q.GetCreditorAccountId() != bobAcct.String() ||
+				q.GetReference() != reference || q.GetLedgerTransactionId() != p.GetLedgerTransactionId() || q.GetCreatedAt() == nil {
+				t.Fatalf("recipient lost its own fields: %v", q)
+			}
+		}
+		g, err := e.client.GetPayment(asCustomer(bob), &paymentsv1.GetPaymentRequest{PaymentId: p.GetId()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		redacted(t, g.GetPayment())
+		l, err := e.client.ListPayments(asCustomer(bob), &paymentsv1.ListPaymentsRequest{CustomerId: bob.String()})
+		if err != nil || len(l.GetPayments()) != 1 {
+			t.Fatalf("%v %v", l, err)
+		}
+		redacted(t, l.GetPayments()[0])
+
+		g, err = e.client.GetPayment(asCustomer(alice), &paymentsv1.GetPaymentRequest{PaymentId: p.GetId()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		full(t, "sender get", g.GetPayment())
+		l, err = e.client.ListPayments(asCustomer(alice), &paymentsv1.ListPaymentsRequest{CustomerId: alice.String()})
+		if err != nil || len(l.GetPayments()) != 1 {
+			t.Fatalf("%v %v", l, err)
+		}
+		full(t, "sender list", l.GetPayments()[0])
+
+		staff := callAs(Console, "user:staff1", "")
+		g, err = e.client.GetPayment(staff, &paymentsv1.GetPaymentRequest{PaymentId: p.GetId()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		full(t, "staff get", g.GetPayment())
+		l, err = e.client.ListPayments(staff, &paymentsv1.ListPaymentsRequest{CustomerId: bob.String()})
+		if err != nil || len(l.GetPayments()) != 1 {
+			t.Fatalf("%v %v", l, err)
+		}
+		full(t, "staff list of the recipient", l.GetPayments()[0])
+	})
+
 	t.Run("replay returns the same payment and posts nothing", func(t *testing.T) {
 		req := transferReq("rent-dec", alice, aliceAcct, bobAcct, 2500_00)
 		req.Reference = reference
@@ -633,6 +689,12 @@ func TestInternalTransfers(t *testing.T) {
 		if gerr != nil || g.GetPayment().GetState() != paymentsv1.PaymentState_PAYMENT_STATE_REJECTED ||
 			g.GetPayment().GetRejectReason() != "insufficient_funds" {
 			t.Fatalf("%v %v", g, gerr)
+		}
+		// The recipient does not learn why the sender's payment failed (#169).
+		g, gerr = e.client.GetPayment(asCustomer(bob), &paymentsv1.GetPaymentRequest{PaymentId: pid})
+		if gerr != nil || g.GetPayment().GetState() != paymentsv1.PaymentState_PAYMENT_STATE_REJECTED ||
+			g.GetPayment().GetRejectReason() != "" || g.GetPayment().GetCustomerId() != "" {
+			t.Fatalf("recipient: %v %v", g, gerr)
 		}
 		if st, code := e.keyState(t, "gina-1"); st != "failed" || code != int32(codes.FailedPrecondition) {
 			t.Fatalf("key %s %d", st, code)

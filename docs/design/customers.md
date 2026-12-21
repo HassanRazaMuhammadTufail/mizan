@@ -599,7 +599,8 @@ logs for the new and old contact details and every test name.
 9. **DUPLICATE_EMIRATES_ID is an explicit error.** It tells the caller a
    number is registered, which is an enumeration oracle; acceptable because
    only `onboarding` and `prove` may call CreateCustomer. The alternative is
-   a generic refusal and a back-office case.
+   a generic refusal and a back-office case. For customer actors this is
+   superseded by decision 55.
 10. **Minimum age 18** at creation, checked in the service, not the schema
     (a CHECK against the current date would not be immutable).
 11. **The IBAN's check digits are verified in the database** as well as in
@@ -629,6 +630,7 @@ audit roles.
 |---|---|
 | CreateCustomer, `sub` not bound | the customer is created bound to `sub` |
 | CreateCustomer, `sub` already bound | `ALREADY_EXISTS` `CUSTOMER_ALREADY_ONBOARDED` (one customer per subject; also under a race, by the unique constraint) |
+| CreateCustomer, number already registered | `FAILED_PRECONDITION` `CANNOT_ONBOARD`, which does not say why; the cause is logged for staff without the number (decision 55) |
 | CreateCustomer replay (same key, same request) | the bound customer, `replayed`; a key whose customer is not bound to `sub` is `IDEMPOTENCY_KEY_REUSED`, and nothing about that customer is returned |
 | GetCustomer, SubmitKyc, GetKycStatus, GetCustomerLimits | `sub` is resolved to its customer id first (`CustomerIDBySubject`, which reads only that id); a request naming any other id, and an actor whose `sub` is bound to nothing, get `NOT_FOUND` `CUSTOMER_NOT_FOUND` before the named record is read. SubmitKyc checks before its idempotency lookup, so a replayed key cannot reach another customer's record either |
 | ResolveCustomerActor | the customer id bound to `sub`; `NOT_FOUND` `CUSTOMER_NOT_FOUND` if none. The request is empty: only the caller's own actor is resolved |
@@ -877,7 +879,7 @@ transliteration of names remain open.
     test whether a number is registered, repeatedly until they onboard (a
     success binds their subject and ends it), limited only by Kong's per-app
     rate limit. Accepted for now; the alternative is a generic refusal and a
-    back-office case.
+    back-office case. Superseded by decision 55.
 46. **Reveal purpose is an enum plus a structured case reference,** never free
     text, so the audit log cannot be made to carry personal data.
 47. **The reveal cap is 50 per person per day,** counted from the audit log
@@ -916,3 +918,24 @@ transliteration of names remain open.
 54. **Every originator read takes the audit chain lock,** as every audited
     write does, so originator reads serialise with the rest of the audit log.
     Fine at this scale; a per-payment audit stream would lift it later.
+55. **A customer actor's duplicate number is a generic refusal** (issue #169,
+    item 6, option A). CreateCustomer answers a customer actor whose Emirates
+    ID number is already registered with `FAILED_PRECONDITION` /
+    `CANNOT_ONBOARD`, "onboarding cannot be completed with these details;
+    contact support", no metadata, instead of `ALREADY_EXISTS` /
+    `DUPLICATE_EMIRATES_ID`. The refusal binds nothing, so the person can
+    still onboard with their own number. Staff see the cause in the service
+    log: `onboarding refused` at WARN with `cause=duplicate_emirates_id`, the
+    actor (`customer:<sub>`) and the calling service, never the number.
+    Staff and system callers (for example `prove`) still get
+    `DUPLICATE_EMIRATES_ID`, which they need and which is not an oracle for
+    them. Tested in `TestCustomerActorDuplicateNumberIsAGenericRefusal`.
+    **Residual distinguishability.** This hides the cause, not the outcome:
+    today the duplicate is the only cause of `CANNOT_ONBOARD`, and a new
+    number creates a customer, so a signed-in customer can still tell a
+    registered number from a new one, at most once per number tried and only
+    until their first success binds their subject. Timing also differs: the
+    refusal returns before screening runs, the success after it. Closing the
+    oracle fully needs either a back-office case (accept, then hold the record
+    for review, the same answer either way) or a per-subject cap on refused
+    attempts; neither is built. Kong's per-app rate limit still applies.

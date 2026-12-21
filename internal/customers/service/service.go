@@ -252,6 +252,12 @@ func (s *Service) CreateCustomer(ctx context.Context, req *customersv1.CreateCus
 		if errors.Is(err, store.ErrSubjectBound) {
 			return nil, alreadyOnboarded()
 		}
+		if isCustomer {
+			// A customer is not told that the number is registered (#169):
+			// staff see why in the log, which never carries the number.
+			s.log.WarnContext(ctx, "onboarding refused", "cause", "duplicate_emirates_id", "actor", id.Actor, "caller", id.Service)
+			return nil, cannotOnboard()
+		}
 		return nil, customerserr.New(codes.AlreadyExists, customersv1.ErrorReason_ERROR_REASON_DUPLICATE_EMIRATES_ID,
 			"another customer has this Emirates ID number")
 	case err != nil:
@@ -424,6 +430,13 @@ func customerNotFound() error {
 func alreadyOnboarded() error {
 	return customerserr.New(codes.AlreadyExists, customersv1.ErrorReason_ERROR_REASON_CUSTOMER_ALREADY_ONBOARDED,
 		"this identity already has a customer record")
+}
+
+// cannotOnboard is a customer actor's refusal when onboarding cannot go
+// ahead with the details given. It does not say why.
+func cannotOnboard() error {
+	return customerserr.New(codes.FailedPrecondition, customersv1.ErrorReason_ERROR_REASON_CANNOT_ONBOARD,
+		"onboarding cannot be completed with these details; contact support")
 }
 
 func errInternal() error {

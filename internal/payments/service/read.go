@@ -27,7 +27,9 @@ const (
 
 // GetPayment implements paymentsv1.PaymentServiceServer. A customer actor
 // sees only payments they made or received; anything else is
-// PAYMENT_NOT_FOUND, so a payment's existence is not revealed.
+// PAYMENT_NOT_FOUND, so a payment's existence is not revealed. A customer
+// who only received the payment sees it without the sender's side (see
+// forViewer).
 func (s *Service) GetPayment(ctx context.Context, req *paymentsv1.GetPaymentRequest) (*paymentsv1.GetPaymentResponse, error) {
 	who, err := s.identity.Identity(ctx)
 	if err != nil {
@@ -55,7 +57,7 @@ func (s *Service) GetPayment(ctx context.Context, req *paymentsv1.GetPaymentRequ
 		return nil, s.internal(ctx, "get payment", err)
 	}
 	if who.isCustomer() {
-		mine := p.CustomerID.Valid && uuid.UUID(p.CustomerID.Bytes) == own
+		mine := made(p, own)
 		if !mine && p.CreditorAccountID.Valid {
 			accounts, err := s.accountsOf(ctx, who, own)
 			if err != nil {
@@ -67,7 +69,7 @@ func (s *Service) GetPayment(ctx context.Context, req *paymentsv1.GetPaymentRequ
 			return nil, errPaymentNotFound()
 		}
 	}
-	return &paymentsv1.GetPaymentResponse{Payment: toPayment(p)}, nil
+	return &paymentsv1.GetPaymentResponse{Payment: forViewer(who, own, p)}, nil
 }
 
 // ListPayments implements paymentsv1.PaymentServiceServer.
@@ -109,9 +111,36 @@ func (s *Service) ListPayments(ctx context.Context, req *paymentsv1.ListPayments
 		resp.NextPageToken = encodePageToken(store.PageCursor{CreatedAt: last.CreatedAt.Time, ID: last.ID})
 	}
 	for _, p := range ps {
-		resp.Payments = append(resp.Payments, toPayment(p))
+		resp.Payments = append(resp.Payments, forViewer(who, cid, p))
 	}
 	return resp, nil
+}
+
+// made reports whether the customer made the payment (is its debtor).
+func made(p store.Payment, customer uuid.UUID) bool {
+	return p.CustomerID.Valid && uuid.UUID(p.CustomerID.Bytes) == customer
+}
+
+// forViewer is the API form of a payment for this caller. Staff and system
+// callers, and the customer who made the payment, see all of it. A customer
+// who only received it (an internal transfer into one of their accounts)
+// does not see the sender's side (#169): the sender's customer id and
+// account, the sender's payee, the hold and void on the sender's account and
+// why the sender's payment was rejected. They keep what a recipient needs:
+// amount, currency, state, dates, their own account, the reference and the
+// ledger transaction.
+func forViewer(who Caller, viewer uuid.UUID, p store.Payment) *paymentsv1.Payment {
+	out := toPayment(p)
+	if !who.isCustomer() || made(p, viewer) {
+		return out
+	}
+	out.CustomerId = ""
+	out.DebtorAccountId = ""
+	out.PayeeId = ""
+	out.LedgerHoldId = ""
+	out.LedgerVoidId = ""
+	out.RejectReason = ""
+	return out
 }
 
 // accountsOf returns the customer's ledger account ids, from the customers
