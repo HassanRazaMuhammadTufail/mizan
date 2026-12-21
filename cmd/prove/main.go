@@ -85,6 +85,7 @@ type options struct {
 	ledgerBin       string
 	pgCutRate       float64
 	gate            bool
+	idleInTx        time.Duration
 }
 
 func main() {
@@ -115,6 +116,7 @@ func parse(args []string, stderr io.Writer) (options, error) {
 	fs.StringVar(&o.ledgerBin, "ledger-bin", "", "embedded: a prebuilt ledger binary for --ledger-process (default: build ./cmd/ledger into a temporary directory)")
 	fs.Float64Var(&o.pgCutRate, "pg-commit-cut-rate", 0.03, "embedded: chance that the Postgres proxy cuts a COMMIT of the ledger process after Postgres answered it")
 	fs.BoolVar(&o.gate, "gate", true, "embedded: after the ledger runs, start the customers and payments services and the rail in process and run the phase 2 and 3 gate scenarios")
+	fs.DurationVar(&o.idleInTx, "idle-in-tx-timeout", 0, "embedded: set idle_in_transaction_session_timeout on the ledger's database login so Postgres ends abandoned transactions (0: off, the default; see #106)")
 	fs.DurationVar(&o.holdExpiryEvery, "hold-expiry-every", 0, "the hold-expiry worker interval (embedded default 250ms; target default 5s)")
 	if err := fs.Parse(args); err != nil {
 		return o, err
@@ -198,7 +200,7 @@ func prove1(ctx context.Context, o options, stderr io.Writer) (*prove.Report, er
 		log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
 		e, err := prove.StartEmbedded(ctx, prove.EmbeddedOptions{
 			RepoRoot: root, Log: log, HoldExpiryEvery: o.holdExpiryEvery,
-			LedgerProcess: o.ledgerProcess, LedgerBin: o.ledgerBin, Seed: o.seed, PGCommitCutRate: o.pgCutRate, Progress: progress,
+			LedgerProcess: o.ledgerProcess, LedgerBin: o.ledgerBin, Seed: o.seed, PGCommitCutRate: o.pgCutRate, IdleInTxTimeout: o.idleInTx, Progress: progress,
 		})
 		if err != nil {
 			return nil, err

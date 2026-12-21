@@ -58,6 +58,10 @@ type EmbeddedOptions struct {
 	Seed uint64
 	// PGCommitCutRate is the chance that the Postgres proxy cuts a COMMIT.
 	PGCommitCutRate float64
+	// IdleInTxTimeout, if positive, sets idle_in_transaction_session_timeout
+	// on the ledger's login role, so Postgres ends a transaction its client
+	// abandoned (#106). Zero leaves the server default (off).
+	IdleInTxTimeout time.Duration
 	// Progress, if set, receives start-up steps.
 	Progress func(string)
 }
@@ -170,6 +174,15 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 			return nil, err
 		}
 		if _, err := sconn.Exec(ctx, stmt); err != nil {
+			_ = sconn.Close(ctx)
+			return nil, err
+		}
+	}
+	if o.IdleInTxTimeout > 0 {
+		// A role setting applies to every new session of the ledger login,
+		// the in-process pool and the ledger process alike.
+		q := fmt.Sprintf("ALTER ROLE prove_ledger SET idle_in_transaction_session_timeout = %d", o.IdleInTxTimeout.Milliseconds())
+		if _, err := sconn.Exec(ctx, q); err != nil {
 			_ = sconn.Close(ctx)
 			return nil, err
 		}
