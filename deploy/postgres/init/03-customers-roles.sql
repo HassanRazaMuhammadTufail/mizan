@@ -11,6 +11,9 @@
 --   mizan_customers_app      the running customers service; NOLOGIN group
 --   mizan_customers_reader   read-only reporting, without PII columns; NOLOGIN group
 --   mizan_customers_auditor  read-only, runs verify_audit(); NOLOGIN group
+--   mizan_customers_publisher  the outbox publisher: reads the outbox and marks
+--                            rows published, nothing else (migration 00006);
+--                            NOLOGIN group
 --   mizan_customers_migrate  the login goose uses. It inherits nothing: every
 --                            session starts as mizan_customers_owner (ALTER
 --                            ROLE ... SET role).
@@ -19,6 +22,8 @@
 --                            mizan_customers_app, owning nothing, with no SET
 --                            ROLE to the owner. Other environments create
 --                            their own login as a member of the same group.
+--   mizan_customers_publisher_login  the customers outbox publisher's login
+--                            (compose): a member of mizan_customers_publisher only.
 --
 -- Passwords are never set here; they come from .secrets/ for the local stack.
 
@@ -26,7 +31,8 @@ DO $$
 DECLARE r text;
 BEGIN
   FOREACH r IN ARRAY ARRAY['mizan_customers_owner', 'mizan_customers_app',
-                           'mizan_customers_reader', 'mizan_customers_auditor'] LOOP
+                           'mizan_customers_reader', 'mizan_customers_auditor',
+                           'mizan_customers_publisher'] LOOP
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = r) THEN
       EXECUTE format('CREATE ROLE %I NOLOGIN', r);
     END IF;
@@ -37,9 +43,13 @@ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mizan_customers_app_login') THEN
     CREATE ROLE mizan_customers_app_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
   END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'mizan_customers_publisher_login') THEN
+    CREATE ROLE mizan_customers_publisher_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE;
+  END IF;
 END $$;
 
 GRANT mizan_customers_app TO mizan_customers_app_login WITH INHERIT TRUE, SET FALSE;
+GRANT mizan_customers_publisher TO mizan_customers_publisher_login WITH INHERIT TRUE, SET FALSE;
 
 GRANT mizan_customers_owner TO mizan_customers_migrate WITH INHERIT FALSE, SET TRUE;
 ALTER ROLE mizan_customers_migrate SET role = 'mizan_customers_owner';
@@ -50,3 +60,4 @@ ALTER DATABASE customers OWNER TO mizan_customers_owner;
 -- CONNECT is checked at login, before the session becomes the owner.
 GRANT CONNECT ON DATABASE customers TO mizan_customers_migrate;
 GRANT CONNECT ON DATABASE customers TO mizan_customers_app_login;
+GRANT CONNECT ON DATABASE customers TO mizan_customers_publisher_login;

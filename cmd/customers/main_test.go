@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/service"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls/mtlstest"
 )
 
 func env(kv map[string]string) func(string) (string, bool) {
@@ -112,4 +113,41 @@ func TestConfigErrorNeverPrintsTheToken(t *testing.T) {
 	if strings.Contains(b.String(), "fake-token-for-tests") {
 		t.Fatalf("token logged: %s", b.String())
 	}
+}
+
+func TestConfigPublisher(t *testing.T) {
+	c, err := loadCustomersConfig(env(base), files(secretFiles))
+	if err != nil || c.Publisher.enabled() {
+		t.Fatalf("default: publishing on (%+v) or %v", c.Publisher, err)
+	}
+	on := map[string]string{"OUTBOX_DATABASE_URL": "postgres://p@db/customers", "KAFKA_BROKERS": "k1:9093, k2:9093"}
+	c, err = loadCustomersConfig(env(merge(base, on)), files(secretFiles))
+	if err != nil || !c.Publisher.enabled() || len(c.Publisher.Brokers) != 2 || c.Publisher.ServerName != "kafka" {
+		t.Fatalf("publisher = %+v, %v", c.Publisher, err)
+	}
+	for k, v := range on {
+		if _, err := loadCustomersConfig(env(merge(base, map[string]string{k: v})), files(secretFiles)); err == nil ||
+			!strings.Contains(err.Error(), "go together") {
+			t.Errorf("%s alone: %v", k, err)
+		}
+	}
+}
+
+func merge(a, b map[string]string) map[string]string {
+	out := map[string]string{}
+	for _, m := range []map[string]string{a, b} {
+		for k, v := range m {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func TestPublisherOffKeepsEvents(t *testing.T) {
+	done, err := startPublisher(t.Context(), "customers", publisherConfig{}, mtlstest.NewCA(t, "ca").Issue("customers"), false,
+		slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-done // returns at once: nothing to run, nothing dropped
 }

@@ -709,16 +709,41 @@ audit row. Adding a name to a log line makes it fail (checked by hand).
 
 ### Events carry ids only
 
-The outbox (P4.3) is not wired yet. The rule it must follow: **an event payload
-names customers, records and accounts by id and states codes, amounts and
-times; it never carries a name, date of birth, nationality, mobile, email,
+The outbox (P4.3, #38) is wired: customers publishes to `customers.events.v1`
+(`docs/design/events.md` lists the events). The rule it follows: **an event
+payload names customers, records and accounts by id and states codes, amounts
+and times; it never carries a name, date of birth, nationality, mobile, email,
 Emirates ID, IBAN or address, not even masked.** A consumer that needs one asks
 customers, which audits the read. `internal/customers/piiguard` is the check
-P4.3's tests use: `CheckMessage(proto.Message)` and `CheckJSON([]byte)` refuse a
+the tests use: `CheckMessage(proto.Message)` and `CheckJSON([]byte)` refuse a
 field or key whose name contains a personal-data word (`name`, `mobile`,
 `email`, `iban`, `birth`, `nationality`, `address`, ...) and any string value
 shaped like an email, phone number, Emirates ID or IBAN; `Leaks` searches any
 text for given values.
+
+### Events (P4.3)
+
+Eight events, aggregate `customer` / customer id, written by
+`internal/customers/store` in the transaction of the change, next to its audit
+row (`customer.created`, `kyc.verified`, `kyc.rejected`, `kyc.lapsed`,
+`customer.status_changed`, `screening.match_confirmed`,
+`screening.match_dismissed`, `change.approved`). Reason codes are the ones the
+audit log already uses, never free text; `customer.status_changed` names the
+case or KYC record behind it. The schema is migration `00006_outbox.sql`; the
+publisher login is `mizan_customers_publisher_login`, a member of
+`mizan_customers_publisher`, which reads the outbox and marks rows published
+and nothing else (`deploy/postgres/init/03-customers-roles.sql`).
+
+Two choices: the outbox records `customers` as every event's producer (the
+store swaps `mizan.service` for the write and restores it, because the
+transaction's identity names the caller, who is not the producer), and a
+status change is its own event rather than a field of the others, so a consumer
+that only cares about status reads one type. `TestCustomerEvents` runs the
+whole life of four customers (lapse, rejection, confirmed match, dismissal
+with a second person, freeze lift, tier and contact changes), checks each
+customer's event list, publishes to Kafka, reads the envelopes back, and
+searches them for the test customers' names, Emirates IDs, phones, emails and
+IBANs.
 
 ### Data retention
 

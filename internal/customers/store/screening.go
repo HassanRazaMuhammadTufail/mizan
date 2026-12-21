@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	eventsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/events/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/store/sqlcgen"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
@@ -169,6 +170,9 @@ func (s *Store) RecordScreening(ctx context.Context, id db.Identity, r Screening
 				if err := s.audit.Record(ctx, tx, ActionCustomerSuspend, subject, map[string]any{
 					"from": string(cust.Status), "to": "suspended", "reason": "sanctions_potential_match",
 					"case_id": caseID.String()}); err != nil {
+					return err
+				}
+				if err := emitStatus(ctx, tx, r.CustomerID, string(cust.Status), "suspended", reasonSanctionsMatch, caseID, uuid.Nil); err != nil {
 					return err
 				}
 			}
@@ -341,10 +345,17 @@ func (s *Store) ConfirmCase(ctx context.Context, id db.Identity, caseID uuid.UUI
 		}
 		out.Changed = true
 		out.Case.State, out.Case.DecidedBy, out.Case.LedgerSynced = CaseConfirmed, id.Actor, false
-		return s.audit.Record(ctx, tx, ActionScreeningConfirm, locked.CustomerID.String(), map[string]any{
+		if err := s.audit.Record(ctx, tx, ActionScreeningConfirm, locked.CustomerID.String(), map[string]any{
 			"case_id": caseID.String(), "from": string(locked.State), "band": string(locked.Band),
 			"score_bp": locked.ScoreBp.Int32, "list_entry_id": locked.EntryID.String,
-			"list_version": locked.ListVersion})
+			"list_version": locked.ListVersion}); err != nil {
+			return err
+		}
+		if err := emit(ctx, tx, locked.CustomerID, TypeScreeningConfirmed, &eventsv1.ScreeningMatchConfirmed{
+			CustomerId: locked.CustomerID.String(), CaseId: caseID.String()}); err != nil {
+			return err
+		}
+		return emitStatus(ctx, tx, locked.CustomerID, string(cust.Status), string(status), reasonSanctionsConfirmed, caseID, uuid.Nil)
 	})
 	return out, err
 }
@@ -383,7 +394,7 @@ func (s *Store) BeginDismissal(ctx context.Context, id db.Identity, caseID uuid.
 			}
 			done = true
 			out.Case.State, out.Case.DecidedBy = CaseDismissed, id.Actor
-			return s.restore(ctx, tx, q, locked.CustomerID, caseID, locked.PreviousStatus, verifiedTier, "")
+			return s.restore(ctx, tx, q, locked.CustomerID, caseID, locked.PreviousStatus, verifiedTier, "", reasonCaseDismissed)
 		}
 		if err := q.RequestCaseDismissal(ctx, sqlcgen.RequestCaseDismissalParams{ID: caseID, DecidedBy: by}); err != nil {
 			return err
@@ -429,7 +440,7 @@ func (s *Store) FinishDismissal(ctx context.Context, id db.Identity, caseID uuid
 			return err
 		}
 		out.State, out.ApprovedBy = CaseDismissed, approver
-		return s.restore(ctx, tx, q, locked.CustomerID, caseID, locked.PreviousStatus, verifiedTier, approver)
+		return s.restore(ctx, tx, q, locked.CustomerID, caseID, locked.PreviousStatus, verifiedTier, approver, reasonCaseDismissed)
 	})
 	return out, err
 }
@@ -445,7 +456,7 @@ func (s *Store) FinishDismissal(ctx context.Context, id db.Identity, caseID uuid
 //     pending again;
 //   - a customer who was already suspended for another reason stays so.
 func (s *Store) restore(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, customerID, caseID uuid.UUID,
-	previous sqlcgen.CustomersCustomerStatus, verifiedTier, approver string) error {
+	previous sqlcgen.CustomersCustomerStatus, verifiedTier, approver, reason string) error {
 	cust, err := q.LockCustomerForScreening(ctx, customerID)
 	if err != nil {
 		return err
@@ -487,9 +498,16 @@ func (s *Store) restore(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, cust
 	if err := s.audit.Record(ctx, tx, ActionScreeningCleared, subject, d); err != nil {
 		return err
 	}
+	if err := emit(ctx, tx, customerID, TypeScreeningDismissed, &eventsv1.ScreeningMatchDismissed{
+		CustomerId: subject, CaseId: caseID.String(), SecondApproval: approver != ""}); err != nil {
+		return err
+	}
 	if status != cust.Status {
-		return s.audit.Record(ctx, tx, ActionCustomerRestored, subject, map[string]any{
-			"from": string(cust.Status), "to": string(status), "case_id": caseID.String()})
+		if err := s.audit.Record(ctx, tx, ActionCustomerRestored, subject, map[string]any{
+			"from": string(cust.Status), "to": string(status), "case_id": caseID.String()}); err != nil {
+			return err
+		}
+		return emitStatus(ctx, tx, customerID, string(cust.Status), string(status), reason, caseID, uuid.Nil)
 	}
 	return nil
 }
