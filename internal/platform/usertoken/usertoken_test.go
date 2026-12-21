@@ -20,17 +20,20 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken/usertokentest"
 )
 
-const iss = "mizan-customer-idp-demo"
+const (
+	iss = "mizan-customer-idp-demo"
+	aud = "mizan-customer-api"
+)
 
 var now = time.Unix(1_800_000_000, 0)
 
 func verifier(t *testing.T, idp *usertokentest.Issuer) *usertoken.Verifier {
 	t.Helper()
-	return &usertoken.Verifier{Key: idp.PublicKey(), Issuer: iss, Now: func() time.Time { return now }}
+	return &usertoken.Verifier{Key: idp.PublicKey(), Issuer: iss, Audience: aud, Now: func() time.Time { return now }}
 }
 
 func claims(sub string) map[string]any {
-	return map[string]any{"iss": iss, "sub": sub, "iat": now.Unix() - 10, "exp": now.Unix() + 290}
+	return map[string]any{"iss": iss, "aud": aud, "sub": sub, "iat": now.Unix() - 10, "exp": now.Unix() + 290}
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -52,7 +55,7 @@ func TestVerifyGoodToken(t *testing.T) {
 	}
 	// The demo identity provider's own shape (deploy/kong/customer-token.sh).
 	tok := idp.Token(t, "login-0002", iss, time.Now(), 5*time.Minute)
-	v := &usertoken.Verifier{Key: idp.PublicKey(), Issuer: iss}
+	v := &usertoken.Verifier{Key: idp.PublicKey(), Issuer: iss, Audience: usertokentest.Audience}
 	if c, err := v.Verify(tok); err != nil || c.Subject != "login-0002" {
 		t.Fatalf("customer-token.sh shape: %+v, %v", c, err)
 	}
@@ -133,7 +136,6 @@ func TestVerifyLeeway(t *testing.T) {
 func TestVerifyAudience(t *testing.T) {
 	idp := usertokentest.NewIssuer(t)
 	v := verifier(t, idp)
-	v.Audience = "mizan-customer-api"
 	for _, aud := range []any{"mizan-customer-api", []string{"other", "mizan-customer-api"}} {
 		c := claims("login-0001")
 		c["aud"] = aud
@@ -143,6 +145,7 @@ func TestVerifyAudience(t *testing.T) {
 	}
 	for _, aud := range []any{nil, "other", []string{"other"}, 7} {
 		c := claims("login-0001")
+		delete(c, "aud")
 		if aud != nil {
 			c["aud"] = aud
 		}
@@ -156,9 +159,10 @@ func TestVerifierNotConfigured(t *testing.T) {
 	idp := usertokentest.NewIssuer(t)
 	tok := idp.Sign(t, claims("login-0001"))
 	for name, v := range map[string]*usertoken.Verifier{
-		"nil":       nil,
-		"no key":    {Issuer: iss},
-		"no issuer": {Key: idp.PublicKey()},
+		"nil":         nil,
+		"no key":      {Issuer: iss, Audience: aud},
+		"no issuer":   {Key: idp.PublicKey(), Audience: aud},
+		"no audience": {Key: idp.PublicKey(), Issuer: iss},
 	} {
 		if _, err := v.Verify(tok); usertoken.RefusalReason(err) != "verifier not configured" {
 			t.Fatalf("%s: %v", name, err)
@@ -212,5 +216,49 @@ func TestParseRSAPublicKey(t *testing.T) {
 		if _, err := usertoken.ParseRSAPublicKey(b); err == nil {
 			t.Fatalf("%s: accepted", name)
 		}
+	}
+}
+
+// CheckActor is the rule both services apply, whatever the certificate: a
+// customer actor needs a valid token naming it; the customer plane needs a
+// customer actor and its token; every other actor elsewhere needs nothing.
+func TestCheckActor(t *testing.T) {
+	idp := usertokentest.NewIssuer(t)
+	v := verifier(t, idp)
+	tokA := "Bearer " + idp.Sign(t, claims("login-a"))
+	noAud := claims("login-a")
+	delete(noAud, "aud")
+	wrongAud := claims("login-a")
+	wrongAud["aud"] = "mizan-staff-api"
+	for _, c := range []struct {
+		name   string
+		md     metadata.MD
+		actor  string
+		plane  bool
+		reason string // "" accepted
+	}{
+		{"customer actor with its token", metadata.Pairs("authorization", tokA), "customer:login-a", false, ""},
+		{"customer plane with its token", metadata.Pairs("authorization", tokA), "customer:login-a", true, ""},
+		{"customer actor without a token", metadata.MD{}, "customer:login-a", false, "authorization missing or repeated"},
+		{"customer actor, someone else's token", metadata.Pairs("authorization", tokA), "customer:login-b", false, "actor does not match the token"},
+		{"customer actor, token without aud", metadata.Pairs("authorization", "Bearer "+idp.Sign(t, noAud)), "customer:login-a", false, "audience"},
+		{"customer actor, token for another aud", metadata.Pairs("authorization", "Bearer "+idp.Sign(t, wrongAud)), "customer:login-a", false, "audience"},
+		{"customer plane, staff actor", metadata.Pairs("authorization", tokA), "user:alice", true, "actor does not match the token"},
+		{"customer plane, no token", metadata.MD{}, "system:x", true, "authorization missing or repeated"},
+		{"staff actor elsewhere", metadata.MD{}, "user:alice", false, ""},
+		{"job actor elsewhere", metadata.MD{}, "system:eod", false, ""},
+	} {
+		err := v.CheckActor(c.md, c.actor, c.plane)
+		if usertoken.RefusalReason(err) != c.reason || (c.reason == "") != (err == nil) {
+			t.Errorf("%s: err = %v, want reason %q", c.name, err, c.reason)
+		}
+	}
+	// Staff and job actors elsewhere need no verifier at all.
+	var none *usertoken.Verifier
+	if err := none.CheckActor(metadata.MD{}, "system:eod", false); err != nil {
+		t.Fatalf("nil verifier, job actor: %v", err)
+	}
+	if err := none.CheckActor(metadata.Pairs("authorization", tokA), "customer:login-a", false); usertoken.RefusalReason(err) != "verifier not configured" {
+		t.Fatalf("nil verifier, customer actor: %v", err)
 	}
 }

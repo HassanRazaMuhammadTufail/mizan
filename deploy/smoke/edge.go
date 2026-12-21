@@ -41,6 +41,8 @@ const (
 	// The customer identity provider Kong trusts. Mizan does not build it;
 	// deploy/kong/customer-token.sh stands in for it with the same key.
 	customerIssuer = "mizan-customer-idp-demo"
+	// The audience customers and payments require (Kong cannot check it).
+	customerAudience = "mizan-customer-api"
 	// The Keycloak client with the password + TOTP grant. The realm says it
 	// is for scripted checks of the local stack only.
 	staffClient = "mizan-edge-check"
@@ -108,7 +110,7 @@ func customerToken(sub string) (string, error) {
 	}
 	now := time.Now().Unix()
 	head := b64url([]byte(`{"alg":"RS256","typ":"JWT"}`))
-	claims, err := json.Marshal(map[string]any{"iss": customerIssuer, "sub": sub, "iat": now, "exp": now + 300})
+	claims, err := json.Marshal(map[string]any{"iss": customerIssuer, "aud": customerAudience, "sub": sub, "iat": now, "exp": now + 300})
 	if err != nil {
 		return "", err
 	}

@@ -62,6 +62,10 @@ func TestCertIdentityVerifiesTheCustomerToken(t *testing.T) {
 		"someone else's": {ActorHeader, "customer:login-a", "authorization", "Bearer " + idp.Token(t, "login-b", testIssuer, now, 5*time.Minute)},
 		"staff actor":    {ActorHeader, "user:alice", "authorization", good},
 		"job actor":      {ActorHeader, "system:eod", "authorization", good},
+		"no audience": {ActorHeader, "customer:login-a", "authorization", "Bearer " + idp.Sign(t, map[string]any{
+			"iss": testIssuer, "sub": "login-a", "iat": now.Unix(), "exp": now.Unix() + 300})},
+		"wrong audience": {ActorHeader, "customer:login-a", "authorization", "Bearer " + idp.Sign(t, map[string]any{
+			"iss": testIssuer, "aud": "mizan-staff-api", "sub": "login-a", "iat": now.Unix(), "exp": now.Unix() + 300})},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := ident.Identity(verifiedAs(t, ca, API, append(kv, ClientIDHeader, "mobile-app")...))
@@ -73,9 +77,21 @@ func TestCertIdentityVerifiesTheCustomerToken(t *testing.T) {
 	_, err = (CertIdentity{}).Identity(verifiedAs(t, ca, API, ActorHeader, "customer:login-a", ClientIDHeader, "mobile-app", "authorization", good))
 	wantReason(t, err, codes.Unauthenticated, paymentsv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING)
 
-	// Staff, jobs and the harness carry no customer token and are unaffected.
+	// No certificate asserts a customer actor on its word.
+	for _, svc := range []string{Prove, Console, StaffAPI, Recon, "customers"} {
+		_, err := ident.Identity(verifiedAs(t, ca, svc, ActorHeader, "customer:login-a"))
+		wantReason(t, err, codes.Unauthenticated, paymentsv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING)
+		c, err := ident.Identity(verifiedAs(t, ca, svc, ActorHeader, "customer:login-a", "authorization", good))
+		if err != nil || c.Service != svc || c.Actor != "customer:login-a" {
+			t.Errorf("%s with the matching token: %+v, err = %v", svc, c, err)
+		}
+		_, err = (CertIdentity{}).Identity(verifiedAs(t, ca, svc, ActorHeader, "customer:login-a", "authorization", good))
+		wantReason(t, err, codes.Unauthenticated, paymentsv1.ErrorReason_ERROR_REASON_IDENTITY_MISSING)
+	}
+
+	// Staff and job actors off the customer plane need no token.
 	for _, s := range []struct{ svc, actor string }{
-		{StaffAPI, "user:alice"}, {Console, "user:alice"}, {Recon, "system:recon"}, {Prove, "customer:login-a"},
+		{StaffAPI, "user:alice"}, {Console, "user:alice"}, {Recon, "system:recon"}, {Prove, "system:prove"},
 	} {
 		for _, ident := range []CertIdentity{ident, {}} {
 			c, err := ident.Identity(verifiedAs(t, ca, s.svc, ActorHeader, s.actor))

@@ -4,7 +4,8 @@
 // its pacs.008 must carry (issue #128), which the caller uses and never
 // stores or logs (ADR-007). It speaks as service
 // "payments" (the certificate's name under mutual TLS) with the actor of
-// the payment's request, or a system actor for recovery.
+// the payment's request and that customer's token, or a system actor for
+// recovery and the rail.
 //
 // Errors are the customers service's gRPC statuses, unchanged: the caller
 // branches on their customers.mizan reason (customerserr.Reason).
@@ -13,6 +14,7 @@ package customersclient
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"google.golang.org/grpc"
@@ -21,6 +23,7 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken"
 )
 
 // ServiceName is the caller identity sent with every call.
@@ -47,8 +50,22 @@ func Dial(addr string, creds credentials.TransportCredentials, opts ...grpc.Dial
 	return New(customersv1.NewCustomerServiceClient(conn)), conn, nil
 }
 
+// as names the caller and actor on an outgoing call. A customer actor
+// travels with the customer's own token: customers accepts customer:<sub>
+// from nobody without a token naming sub, payments included. The token is
+// the one of the request payments is serving, read from the incoming
+// metadata (Kong forwarded it, and payments verified it); detached contexts
+// (context.WithoutCancel) keep it. A system actor (recovery, the rail)
+// sends no token. Without one, a customer actor is refused by customers.
 func as(ctx context.Context, actor string) context.Context {
-	return metadata.AppendToOutgoingContext(ctx, "x-mizan-service", ServiceName, "x-mizan-actor", actor)
+	kv := []string{"x-mizan-service", ServiceName, "x-mizan-actor", actor}
+	if strings.HasPrefix(actor, usertoken.CustomerActorPrefix) {
+		in, _ := metadata.FromIncomingContext(ctx)
+		if tok := in.Get(usertoken.AuthorizationHeader); len(tok) == 1 {
+			kv = append(kv, usertoken.AuthorizationHeader, tok[0])
+		}
+	}
+	return metadata.AppendToOutgoingContext(ctx, kv...)
 }
 
 // KycStatus returns the customer's KYC state, status and accounts.

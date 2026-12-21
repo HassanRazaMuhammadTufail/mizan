@@ -25,6 +25,9 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken"
 )
 
+// Audience is the aud every token here carries: the customer API's.
+const Audience = "mizan-customer-api"
+
 // Issuer signs tokens with its own key.
 type Issuer struct{ key *rsa.PrivateKey }
 
@@ -95,30 +98,31 @@ func (i *Issuer) Sign(t testing.TB, claims map[string]any) string {
 	return tok
 }
 
-// Mint is a token for sub from iss, issued now, living ttl: the shape
-// deploy/kong/customer-token.sh mints.
+// Mint is a token for sub from iss, for Audience, issued now, living ttl:
+// the shape deploy/kong/customer-token.sh mints.
 func (i *Issuer) Mint(sub, iss string, ttl time.Duration) (string, error) {
 	now := time.Now()
-	return i.SignClaims(map[string]any{"iss": iss, "sub": sub, "iat": now.Unix(), "exp": now.Add(ttl).Unix()})
+	return i.SignClaims(map[string]any{"iss": iss, "aud": Audience, "sub": sub, "iat": now.Unix(), "exp": now.Add(ttl).Unix()})
 }
 
-// Token is a token for sub from iss, issued at, living ttl.
+// Token is a token for sub from iss, for Audience, issued at, living ttl.
 func (i *Issuer) Token(t testing.TB, sub, iss string, at time.Time, ttl time.Duration) string {
 	t.Helper()
-	return i.Sign(t, map[string]any{"iss": iss, "sub": sub, "iat": at.Unix(), "exp": at.Add(ttl).Unix()})
+	return i.Sign(t, map[string]any{"iss": iss, "aud": Audience, "sub": sub, "iat": at.Unix(), "exp": at.Add(ttl).Unix()})
 }
 
-// Verifier is a verifier that trusts this issuer as iss.
+// Verifier is a verifier that trusts this issuer as iss, for Audience.
 func (i *Issuer) Verifier(iss string) *usertoken.Verifier {
-	return &usertoken.Verifier{Key: i.PublicKey(), Issuer: iss}
+	return &usertoken.Verifier{Key: i.PublicKey(), Issuer: iss, Audience: Audience}
 }
 
-// KongInterceptor stands in for Kong on the customer plane: a call whose
-// outgoing x-mizan-actor is customer:<sub> and that carries no
-// authorization gets a fresh token for sub from iss, as Kong forwards the
-// token it checked. Any other call is sent as it is, so a caller that
-// speaks for staff or a job, or that sets its own authorization, still
-// meets the service's refusal.
+// KongInterceptor stands in for whatever puts the customer's token on a
+// call: Kong on the customer plane, or payments forwarding the token of the
+// request it serves. A call whose outgoing x-mizan-actor is customer:<sub>
+// and that carries no authorization gets a fresh token for sub from iss.
+// Any other call is sent as it is, so a caller that speaks for staff or a
+// job, or that sets its own authorization, still meets the service's
+// refusal.
 func (i *Issuer) KongInterceptor(iss string) grpc.UnaryClientInterceptor {
 	return func(ctx context.Context, method string, req, reply any, cc *grpc.ClientConn, invoker grpc.UnaryInvoker, opts ...grpc.CallOption) error {
 		md, _ := metadata.FromOutgoingContext(ctx)

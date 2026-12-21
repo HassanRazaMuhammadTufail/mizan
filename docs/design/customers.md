@@ -655,30 +655,32 @@ the ownership check. A missing or malformed actor is still refused earlier,
 the staff services keep their behaviour.
 
 **The customer token is checked here too (phase 10, defence in depth).**
-Until this change customers took `customer:<sub>` from Kong on trust: any
-holder of the `onboarding` certificate could name any subject. Now
-`CertIdentity` (production identity) requires, on every call from the
-`onboarding` certificate, the customer's token in `authorization` (Kong
-forwards the one it checked), verifies it itself against the same pinned
-RS256 key Kong holds (`internal/platform/usertoken`: alg RS256 only, iss,
-optional aud, exp/iat/nbf with 30 s leeway, at most 15 minutes' life, the
-subject pattern), and requires `x-mizan-actor` to be exactly
-`customer:<token sub>`. A missing, repeated, forged, expired or
-wrong-issuer token, or an actor the token does not name (including a
-`user:` or `system:` actor), is `UNAUTHENTICATED` `IDENTITY_MISSING` before
-the policy's handler reads anything; the message names the reason in a word
-or two (`expired`, `signature`...), never a claim value. So the issue #169
-refusal above is now a second line: a non-customer actor from onboarding
-fails the token check first.
+Until this change customers took `customer:<sub>` on trust from any
+certificate the policy allowed: Kong's `onboarding`, `payments`, `prove`.
+Now `CertIdentity` (production identity) accepts a `customer:<sub>` actor,
+from whatever certificate, only with the customer's token in
+`authorization` whose subject is `sub`, verified here against the same
+pinned RS256 key Kong holds (`internal/platform/usertoken`: alg RS256 only,
+iss, aud (required; Kong cannot check it), exp/iat/nbf with 30 s leeway, at
+most 15 minutes' life, the subject pattern). Kong forwards the token it
+checked; payments forwards the token of the customer request it serves.
+Every call from the `onboarding` certificate must be such a customer actor.
+A missing, repeated, forged, expired, wrong-issuer or wrong-audience token,
+or an actor the token does not name (including a `user:` or `system:` actor
+from onboarding), is `UNAUTHENTICATED` `IDENTITY_MISSING` before the
+handler reads anything; the message names the reason in a word or two
+(`expired`, `audience`...), never a claim value. So the issue #169 refusal
+above is now a second line: a non-customer actor from onboarding fails the
+token check first.
 
-Only the customer plane is checked. `payments` (which verified the token on
-its own side and then resolves the actor here), `staffapi` and `console`
-(staff), `aml` and `prove` carry no customer token and are unchanged. Under
-mutual TLS the service does not start without `CUSTOMER_TOKEN_ISSUER` and
+Staff (`user:`) and job (`system:`) actors of the other services need no
+token and are unchanged. Under mutual TLS the service does not start
+without `CUSTOMER_TOKEN_ISSUER`, `CUSTOMER_TOKEN_AUDIENCE` and
 `CUSTOMER_TOKEN_KEY_FILE` (fail closed; `CertIdentity{}` with no verifier
-refuses every onboarding call). `GRPC_INSECURE_FOR_TESTS` keeps header
-identities and checks no token, as before. See `docs/runbooks/edge.md`, "The
-customer token, checked twice".
+refuses every customer actor). `GRPC_INSECURE_FOR_TESTS` keeps header
+identities and checks no token, as before (`MetadataIdentity` applies the
+same rule only when a test gives it a verifier). See
+`docs/runbooks/edge.md`, "The customer token, checked twice".
 
 **Other services translate through customers.** Customers is the only
 service that knows which customer a subject belongs to. Any other service

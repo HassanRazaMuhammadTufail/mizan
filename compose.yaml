@@ -189,6 +189,7 @@ services:
       # The customer token, checked again behind Kong (docs/runbooks/edge.md):
       # the key Kong pins for the demo customer identity provider.
       CUSTOMER_TOKEN_ISSUER: mizan-customer-idp-demo
+      CUSTOMER_TOKEN_AUDIENCE: mizan-customer-api
       CUSTOMER_TOKEN_KEY_FILE: /run/secrets/customer_idp_rsa_pub
     secrets:
       - customers_database_url
@@ -260,6 +261,7 @@ services:
       PAYEE_COOLING_OFF: ${PAYEE_COOLING_OFF:-0s}
       # The customer token, checked again behind Kong (docs/runbooks/edge.md).
       CUSTOMER_TOKEN_ISSUER: mizan-customer-idp-demo
+      CUSTOMER_TOKEN_AUDIENCE: mizan-customer-api
       CUSTOMER_TOKEN_KEY_FILE: /run/secrets/customer_idp_rsa_pub
     secrets:
       - payments_database_url

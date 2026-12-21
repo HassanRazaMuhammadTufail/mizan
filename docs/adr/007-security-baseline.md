@@ -141,7 +141,7 @@ affected customers are notified as the regulations require. Not exercised.
 | Day seals and audit hash chain | Ledger schema | Built in the schema, tested; signing phase 1 |
 | Separate database roles | Ledger schema; other services | Ledger built and tested; others with each service |
 | mTLS and per-call authorisation | All services | Phase 1 (ledger), phase 3 (payments) |
-| Tokens for people | Kong; verified again by the staff API (staff) and by customers and payments (customer plane); services further in trust the calling service | Phases 3 and 6; customer-plane re-verification phase 10 |
+| Tokens for people | Kong; verified again by the staff API (staff) and by customers and payments, including the audience (customer actors from any caller; payments forwards the token to customers); the ledger trusts the calling service | Phases 3 and 6; customer-token re-verification phase 10 |
 | Envelope encryption of ID numbers | Customers | Phase 2 |
 | Log masking and its test | All services | Phase 1 |
 | CI security checks | Repo | Phase 1 |

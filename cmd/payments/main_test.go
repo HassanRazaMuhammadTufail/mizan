@@ -43,6 +43,7 @@ var base = map[string]string{ //nolint:gosec // file paths, not credentials
 	"TLS_CERT_FILE": "/c/payments.crt", "TLS_KEY_FILE": "/c/payments.key", "TLS_CA_FILE": "/c/ca.crt",
 	"LEDGER_ADDR": "ledger:9090", "CUSTOMERS_ADDR": "customers:9090",
 	"CUSTOMER_TOKEN_ISSUER": "mizan-customer-idp-demo", "CUSTOMER_TOKEN_KEY_FILE": "/run/secrets/customer_idp_rsa_pub",
+	"CUSTOMER_TOKEN_AUDIENCE": "mizan-customer-api",
 }
 
 // The customer plane's token is verified again here (defence in depth):
@@ -56,7 +57,8 @@ func TestConfigCustomerToken(t *testing.T) {
 		}
 	}
 	_, err := loadPaymentsConfig(env(kv), noFiles)
-	if err == nil || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_ISSUER") || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_KEY_FILE") {
+	if err == nil || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_ISSUER") || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_KEY_FILE") ||
+		!strings.Contains(err.Error(), "CUSTOMER_TOKEN_AUDIENCE") {
 		t.Fatalf("started without the customer token key: %v", err)
 	}
 	for name, bad := range map[string]map[string]string{
@@ -67,7 +69,7 @@ func TestConfigCustomerToken(t *testing.T) {
 			t.Errorf("%s: err = %v", name, err)
 		}
 	}
-	c, err := loadPaymentsConfig(env(with(map[string]string{"CUSTOMER_TOKEN_AUDIENCE": "mizan-customer-api"})), noFiles)
+	c, err := loadPaymentsConfig(env(base), noFiles)
 	if err != nil {
 		t.Fatal(err)
 	}

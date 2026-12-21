@@ -115,10 +115,10 @@ type Services struct {
 	// up, the second drafts and files reports from its alerts.
 	aml *amlEnv
 
-	// idp is the throwaway customer identity provider whose key customers
-	// and payments pin. The onboarding and api clients stand in for Kong:
-	// each call with a customer actor carries a fresh token for that
-	// subject (usertokentest.KongInterceptor).
+	// idp is the throwaway customer identity provider whose key, issuer and
+	// audience customers and payments pin. Every harness client of theirs
+	// sends a fresh token for the subject of each customer actor
+	// (usertokentest.KongInterceptor), as Kong would.
 	idp *usertokentest.Issuer
 }
 
@@ -157,12 +157,11 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	if s.idp, err = usertokentest.New(); err != nil {
 		return nil, err
 	}
-	// The customer plane's identities: Kong presents these certificates and
-	// forwards the customer's token, which the services verify again.
-	asKong := map[string][]grpc.DialOption{
-		"onboarding": {grpc.WithUnaryInterceptor(s.idp.KongInterceptor(customerIssuer))},
-		"api":        {grpc.WithUnaryInterceptor(s.idp.KongInterceptor(customerIssuer))},
-	}
+	// No certificate may assert a customer actor without the customer's
+	// token, so every harness client of customers and payments sends one
+	// whenever it acts for a customer, as Kong (or payments, forwarding the
+	// request's token) would.
+	withToken := grpc.WithUnaryInterceptor(s.idp.KongInterceptor(customerIssuer))
 	ledgerCC := func(name string) (*grpc.ClientConn, error) { return e.dialTLS(e.ledgerAddr, name) }
 	adm, err := ledgerCC("prove")
 	if err != nil {
@@ -234,7 +233,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	}
 	s.custAddr = custAddr
 	for _, caller := range []string{"onboarding", "console", "prove", "payments"} {
-		cc, err := e.dialTLS(custAddr, caller, asKong[caller]...)
+		cc, err := e.dialTLS(custAddr, caller, withToken)
 		if err != nil {
 			return nil, err
 		}
@@ -346,7 +345,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	}
 	s.payAddr = payAddr
 	for _, caller := range []string{"api", "console", "prove"} {
-		cc, err := e.dialTLS(payAddr, caller, asKong[caller]...)
+		cc, err := e.dialTLS(payAddr, caller, withToken)
 		if err != nil {
 			return nil, err
 		}

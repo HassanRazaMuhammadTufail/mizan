@@ -76,8 +76,8 @@ type Claims struct {
 type Verifier struct {
 	Key    *rsa.PublicKey
 	Issuer string // exact iss, required
-	// Audience, when set, must be in aud. Empty: aud is not checked (the
-	// demo customer identity provider issues no aud; Kong checks none).
+	// Audience must be in aud, required. Kong's jwt plugin cannot check aud,
+	// so the services are the only check on it.
 	Audience    string
 	MaxLifetime time.Duration // exp - iat; default DefaultMaxLifetime
 	Leeway      time.Duration // clock skew allowed on exp, iat, nbf; default DefaultLeeway
@@ -128,12 +128,12 @@ type payload struct {
 // Verify checks raw (the compact JWS, without "Bearer ") and returns its
 // claims. It refuses anything but RS256 (alg none, HS256 with the public
 // key as the secret, PS256...), a header that names keys or critical
-// extensions, a bad signature, another issuer, a missing audience when one
-// is configured, a token without exp or iat, an expired or not-yet-valid
+// extensions, a bad signature, another issuer, an aud without Audience,
+// a token without exp or iat, an expired or not-yet-valid
 // one, one issued in the future, one that lives longer than MaxLifetime,
 // and a subject the services would not accept.
 func (v *Verifier) Verify(raw string) (Claims, error) {
-	if v == nil || v.Key == nil || v.Issuer == "" {
+	if v == nil || v.Key == nil || v.Issuer == "" || v.Audience == "" {
 		return Claims{}, refuse("verifier not configured")
 	}
 	if len(raw) == 0 || len(raw) > maxTokenBytes {
@@ -181,7 +181,7 @@ func (v *Verifier) Verify(raw string) (Claims, error) {
 	if p.Iss != v.Issuer {
 		return Claims{}, refuse("issuer")
 	}
-	if v.Audience != "" && !hasAudience(p.Aud, v.Audience) {
+	if !hasAudience(p.Aud, v.Audience) {
 		return Claims{}, refuse("audience")
 	}
 	if !subPattern.MatchString(p.Sub) {
@@ -241,6 +241,27 @@ func (v *Verifier) CustomerActor(md metadata.MD) (string, error) {
 		return "", err
 	}
 	return CustomerActorPrefix + c.Subject, nil
+}
+
+// CheckActor is the customer-actor rule customers and payments apply to
+// every call, whatever certificate it comes with: an actor of the form
+// customer:<sub> is accepted only with a valid token in md whose subject is
+// sub; no certificate may assert a customer actor on its word. On the
+// customer plane (customerPlane: Kong's certificates), the actor must be
+// such a customer actor. Any other actor elsewhere needs no token, and a
+// nil verifier is enough for it.
+func (v *Verifier) CheckActor(md metadata.MD, actor string, customerPlane bool) error {
+	if !customerPlane && !strings.HasPrefix(actor, CustomerActorPrefix) {
+		return nil
+	}
+	want, err := v.CustomerActor(md)
+	if err != nil {
+		return err
+	}
+	if actor != want {
+		return refuse("actor does not match the token")
+	}
+	return nil
 }
 
 func b64(s string) ([]byte, error) {

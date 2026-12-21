@@ -32,6 +32,7 @@ var base = map[string]string{ //nolint:gosec // file paths, not credentials
 	"OPENBAO_ADDR": "https://openbao:8200", "OPENBAO_TOKEN_FILE": "/run/secrets/openbao_customers_token",
 	"LEDGER_ADDR": "ledger:9090", "SCREENING_UN_LIST_FILE": "/lists/un.xml", "SCREENING_PEP_LIST_FILE": "/lists/pep.csv",
 	"CUSTOMER_TOKEN_ISSUER": "mizan-customer-idp-demo", "CUSTOMER_TOKEN_KEY_FILE": "/run/secrets/customer_idp_rsa_pub",
+	"CUSTOMER_TOKEN_AUDIENCE": "mizan-customer-api",
 }
 
 var secretFiles = map[string]string{
@@ -63,7 +64,8 @@ func TestConfigCustomerToken(t *testing.T) {
 		}
 	}
 	_, err := loadCustomersConfig(env(kv), files(secretFiles))
-	if err == nil || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_ISSUER") || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_KEY_FILE") {
+	if err == nil || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_ISSUER") || !strings.Contains(err.Error(), "CUSTOMER_TOKEN_KEY_FILE") ||
+		!strings.Contains(err.Error(), "CUSTOMER_TOKEN_AUDIENCE") {
 		t.Fatalf("started without the customer token key: %v", err)
 	}
 	for name, bad := range map[string]map[string]string{
@@ -88,7 +90,7 @@ func TestConfigCustomerToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	v := c.CustomerTokens
-	if v == nil || v.Key == nil || v.Issuer != "mizan-customer-idp-demo" || v.Audience != "" || v.MaxLifetime != usertoken.DefaultMaxLifetime {
+	if v == nil || v.Key == nil || v.Issuer != "mizan-customer-idp-demo" || v.Audience != "mizan-customer-api" || v.MaxLifetime != usertoken.DefaultMaxLifetime {
 		t.Fatalf("verifier = %+v", v)
 	}
 	c.TLS = mtlstest.NewCA(t, "ca").Issue("customers")

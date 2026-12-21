@@ -14,8 +14,8 @@ import (
 //	                             mizan-customer-idp-demo for the demo identity provider
 //	CUSTOMER_TOKEN_KEY_FILE      its RS256 public key, PEM (required): the same
 //	                             file Kong pins, .secrets/customer_idp_rsa.pub
-//	CUSTOMER_TOKEN_AUDIENCE      required in aud when set; default empty, not checked
-//	                             (the demo identity provider issues no aud)
+//	CUSTOMER_TOKEN_AUDIENCE      the aud the token must carry (required),
+//	                             mizan-customer-api; Kong cannot check aud
 //	CUSTOMER_TOKEN_MAX_LIFETIME  longest exp - iat accepted, default and at most 15m
 //	                             (Kong's maximum_expiration on the customer routes)
 const (
@@ -31,7 +31,7 @@ const (
 func LoadCustomerVerifier(l *config.Loader, readFile func(string) ([]byte, error)) (*Verifier, error) {
 	v := &Verifier{
 		Issuer:      l.Required(EnvIssuer),
-		Audience:    l.Optional(EnvAudience, ""),
+		Audience:    l.Required(EnvAudience),
 		MaxLifetime: l.Duration(EnvMaxLifetime, DefaultMaxLifetime),
 	}
 	var problems []error

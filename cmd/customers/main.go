@@ -14,12 +14,14 @@
 //	TLS_CA_FILE          the CA that every caller's client certificate must chain to
 //	GRPC_INSECURE_FOR_TESTS  "true" serves plaintext and takes the caller's service
 //	                     from the x-mizan-service header. Tests only; default false.
-//	CUSTOMER_TOKEN_ISSUER, CUSTOMER_TOKEN_KEY_FILE  required under mutual TLS: calls
+//	CUSTOMER_TOKEN_ISSUER, CUSTOMER_TOKEN_AUDIENCE, CUSTOMER_TOKEN_KEY_FILE  required
+//	                     under mutual TLS: calls
 //	                     from the onboarding certificate (Kong's customer plane) must
 //	                     carry the customer's token, verified against this pinned key,
 //	                     and x-mizan-actor must be customer:<its subject>.
-//	                     CUSTOMER_TOKEN_AUDIENCE and CUSTOMER_TOKEN_MAX_LIFETIME are
-//	                     optional; see internal/platform/usertoken
+//	                     Any caller that sends a customer actor must send its token.
+//	                     CUSTOMER_TOKEN_MAX_LIFETIME is optional; see
+//	                     internal/platform/usertoken
 //	GRPC_REFLECTION      "true" to expose gRPC reflection, default false
 //	LEDGER_ADDR          the ledger's gRPC address, host:port (required). Customers
 //	                     calls its OpenAccount with its own certificate (mTLS) when
