@@ -28,6 +28,11 @@ const recoveryBatch = 100
 //   - outbound sent or unknown: polls the rail (poll), which needs no key.
 //   - an outbound key left in progress after its payment moved past held
 //     (a crash between the two): completes it with the payment.
+//   - inbound payments and returns left created: decides and posts them as
+//     the rail's delivery would have (no key: the UETR, or the one live
+//     return per payment, is their idempotency); inbound payments held in
+//     suspense wait for compliance and are not listed.
+//   - pacs.004 messages owed to the rail and not answered: sends them again.
 func (s *Service) RecoverStale(ctx context.Context) (int, error) {
 	sys := db.Identity{Service: "payments", Actor: RecoveryActor}
 	open, err := s.store.ListOpenPayments(ctx, sys, s.staleBefore(), recoveryBatch)
@@ -46,6 +51,13 @@ func (s *Service) RecoverStale(ctx context.Context) (int, error) {
 				s.log.WarnContext(ctx, "recovery: outbound payment not resolved", "payment_id", p.ID.String(), "error", safeError(err))
 			}
 			if moved {
+				done++
+			}
+			continue
+		case (p.Kind == store.KindInbound || p.Kind == store.KindReturn) && p.State == store.StateCreated:
+			// Stored rail messages need no key: the UETR, or the one live
+			// return per payment, is their idempotency.
+			if s.recoverInbound(ctx, sys, p) {
 				done++
 			}
 			continue
@@ -74,6 +86,7 @@ func (s *Service) RecoverStale(ctx context.Context) (int, error) {
 		s.log.InfoContext(ctx, "recovery: payment finished", "payment_id", p.ID.String(), "kind", string(p.Kind))
 		done++
 	}
+	done += s.recoverInboundReturns(ctx, sys)
 	n, err := s.completeStaleOutboundKeys(ctx, sys)
 	return done + n, err
 }

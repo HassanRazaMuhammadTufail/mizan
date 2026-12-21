@@ -47,6 +47,38 @@ func (q *Queries) DeletePayee(ctx context.Context, arg DeletePayeeParams) (Payme
 	return i, err
 }
 
+const getLivePayeeByIBAN = `-- name: GetLivePayeeByIBAN :one
+SELECT id, customer_id, iban, name, iban_masked, name_masked, agent_bic, screening_status, screened_at, screening_list_version, created_service, created_actor, created_at, deleted_at FROM payments.payees
+WHERE customer_id = $1 AND iban = $2 AND deleted_at IS NULL
+`
+
+type GetLivePayeeByIBANParams struct {
+	CustomerID uuid.UUID
+	Iban       string
+}
+
+func (q *Queries) GetLivePayeeByIBAN(ctx context.Context, arg GetLivePayeeByIBANParams) (PaymentsPayee, error) {
+	row := q.db.QueryRow(ctx, getLivePayeeByIBAN, arg.CustomerID, arg.Iban)
+	var i PaymentsPayee
+	err := row.Scan(
+		&i.ID,
+		&i.CustomerID,
+		&i.Iban,
+		&i.Name,
+		&i.IbanMasked,
+		&i.NameMasked,
+		&i.AgentBic,
+		&i.ScreeningStatus,
+		&i.ScreenedAt,
+		&i.ScreeningListVersion,
+		&i.CreatedService,
+		&i.CreatedActor,
+		&i.CreatedAt,
+		&i.DeletedAt,
+	)
+	return i, err
+}
+
 const getPayee = `-- name: GetPayee :one
 SELECT id, customer_id, iban, name, iban_masked, name_masked, agent_bic, screening_status, screened_at, screening_list_version, created_service, created_actor, created_at, deleted_at FROM payments.payees WHERE id = $1
 `

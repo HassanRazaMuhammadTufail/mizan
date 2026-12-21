@@ -87,6 +87,10 @@ var (
 	// is not a created internal or outbound payment, or an internal payment
 	// would settle without an approval.
 	ErrApprovalNotAllowed = errors.New("store: approval not allowed")
+	// ErrInboundRule is raised by the database (MP013): an inbound payment
+	// credited without a clear screening, held without a potential match,
+	// or a pacs.004 owed for a payment that is not a rejected inbound one.
+	ErrInboundRule = errors.New("store: inbound decision not allowed")
 )
 
 // Store reads and writes the payments database as the app role.
@@ -156,6 +160,8 @@ func mapErr(err error) error {
 		return ErrMonthlyLimit
 	case "MP012":
 		return ErrApprovalNotAllowed
+	case "MP013":
+		return ErrInboundRule
 	}
 	return err
 }
@@ -182,6 +188,9 @@ type (
 	PaymentKind = sqlcgen.PaymentsPaymentKind
 	// PaymentState is the database enum of payment states.
 	PaymentState = sqlcgen.PaymentsPaymentState
+	// InboundReturn is a pacs.004 Mizan owes the rail for an inbound
+	// payment it did not credit.
+	InboundReturn = sqlcgen.PaymentsInboundReturn
 )
 
 // Kinds, states and statuses, re-exported for callers.
@@ -668,4 +677,248 @@ func (s *Store) DeletePayee(ctx context.Context, id db.Identity, customerID, pay
 		})
 	})
 	return out, err
+}
+
+// ---------------------------------------------------------------------------
+// Inbound payments and returns (P3.6)
+// ---------------------------------------------------------------------------
+
+// Screening is a screening result and the list version that produced it.
+type Screening struct {
+	Status      ScreeningStatus
+	ListVersion string
+}
+
+func (sc *Screening) null() (sqlcgen.NullPaymentsScreeningStatus, pgtype.Text) {
+	if sc == nil {
+		return sqlcgen.NullPaymentsScreeningStatus{}, pgtype.Text{}
+	}
+	return sqlcgen.NullPaymentsScreeningStatus{PaymentsScreeningStatus: sc.Status, Valid: true},
+		pgtype.Text{String: sc.ListVersion, Valid: true}
+}
+
+// InboundDecision is what is recorded on a created inbound payment before
+// the ledger is called: the debtor's screening and the Mizan customer and
+// account to credit.
+type InboundDecision struct {
+	CustomerID, AccountID uuid.UUID
+	Screening             Screening
+}
+
+// RecordInboundDecision records d on a created, undecided inbound payment.
+// ErrStaleState if the payment is not one (decided, or moved on).
+func (s *Store) RecordInboundDecision(ctx context.Context, id db.Identity, paymentID uuid.UUID, d InboundDecision) (Payment, error) {
+	var out Payment
+	st, lv := d.Screening.null()
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.RecordInboundDecision(ctx, sqlcgen.RecordInboundDecisionParams{
+			ID: paymentID, CustomerID: pgtype.UUID{Bytes: d.CustomerID, Valid: true},
+			CreditorAccountID: pgtype.UUID{Bytes: d.AccountID, Valid: true},
+			ScreeningStatus:   st, ScreeningListVersion: lv,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrStaleState
+		}
+		return err
+	})
+	return out, err
+}
+
+// RejectInbound moves a created inbound payment to rejected with reason
+// (recording sc if not nil) and records the pacs.004 it owes the rail with
+// returnCode, in one transaction. ErrStaleState if it is not created.
+func (s *Store) RejectInbound(ctx context.Context, id db.Identity, paymentID uuid.UUID, reason, returnCode string, sc *Screening) (Payment, InboundReturn, error) {
+	var (
+		out Payment
+		ret InboundReturn
+	)
+	st, lv := sc.null()
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.RejectInbound(ctx, sqlcgen.RejectInboundParams{ID: paymentID,
+			Reason: pgtype.Text{String: reason, Valid: true}, ScreeningStatus: st, ScreeningListVersion: lv})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrStaleState
+		}
+		if err != nil {
+			return err
+		}
+		ret, err = q.InsertInboundReturn(ctx, sqlcgen.InsertInboundReturnParams{PaymentID: paymentID, ReasonCode: returnCode})
+		return err
+	})
+	return out, ret, err
+}
+
+// GetInboundReturn returns the pacs.004 owed for an inbound payment, or
+// ErrNotFound.
+func (s *Store) GetInboundReturn(ctx context.Context, id db.Identity, paymentID uuid.UUID) (InboundReturn, error) {
+	var out InboundReturn
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.GetInboundReturn(ctx, paymentID)
+		return err
+	})
+	return out, err
+}
+
+// ListDueInboundReturns returns up to limit pacs.004 messages the rail has
+// not answered, recorded before before, oldest first.
+func (s *Store) ListDueInboundReturns(ctx context.Context, id db.Identity, before time.Time, limit int32) ([]InboundReturn, error) {
+	var out []InboundReturn
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.ListDueInboundReturns(ctx, sqlcgen.ListDueInboundReturnsParams{
+			CreatedBefore: pgtype.Timestamptz{Time: before, Valid: true}, MaxRows: limit})
+		return err
+	})
+	return out, err
+}
+
+// MarkInboundReturn records the rail's answer to a pacs.004: accepted
+// (refusedStatus 0) or refused with that HTTP status. Final; ErrStaleState
+// if it was already answered.
+func (s *Store) MarkInboundReturn(ctx context.Context, id db.Identity, paymentID uuid.UUID, refusedStatus int32) (InboundReturn, error) {
+	var out InboundReturn
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		if refusedStatus == 0 {
+			out, err = q.MarkInboundReturnSent(ctx, paymentID)
+		} else {
+			out, err = q.MarkInboundReturnRefused(ctx, sqlcgen.MarkInboundReturnRefusedParams{PaymentID: paymentID,
+				RailRefusedStatus: pgtype.Int4{Int32: refusedStatus, Valid: true}})
+		}
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrStaleState
+		}
+		return err
+	})
+	return out, err
+}
+
+// GetLiveReturn returns the return of a payment that is not rejected, or
+// ErrNotFound.
+func (s *Store) GetLiveReturn(ctx context.Context, id db.Identity, originalID uuid.UUID) (Payment, error) {
+	var out Payment
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.GetLiveReturn(ctx, pgtype.UUID{Bytes: originalID, Valid: true})
+		return err
+	})
+	return out, err
+}
+
+// SettleReturn records a posted return (created -> settled with its
+// ledger transaction) and moves the payment it returns from settled to
+// returned, in one transaction.
+func (s *Store) SettleReturn(ctx context.Context, id db.Identity, ret Payment, ledgerTxnID uuid.UUID) (Payment, error) {
+	var out Payment
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) error {
+		var err error
+		out, err = q.TransitionPayment(ctx, Transition{ID: ret.ID, FromState: StateCreated, ToState: StateSettled,
+			LedgerTxnID: pgtype.UUID{Bytes: ledgerTxnID, Valid: true}})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrStaleState
+		}
+		if err != nil {
+			return err
+		}
+		_, err = q.TransitionPayment(ctx, Transition{ID: ret.OriginalPaymentID.Bytes, FromState: StateSettled,
+			ToState: StateReturned})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrStaleState
+		}
+		return err
+	})
+	return out, err
+}
+
+// ---------------------------------------------------------------------------
+// Payees (P3.7)
+// ---------------------------------------------------------------------------
+
+// GetLivePayeeByIBAN returns the customer's live payee with the IBAN, or
+// ErrNotFound.
+func (s *Store) GetLivePayeeByIBAN(ctx context.Context, id db.Identity, customerID uuid.UUID, ibanStr string) (Payee, error) {
+	var out Payee
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.GetLivePayeeByIBAN(ctx, sqlcgen.GetLivePayeeByIBANParams{CustomerID: customerID, Iban: ibanStr})
+		return err
+	})
+	return out, err
+}
+
+// PayeeAnswer turns the payee AddPayeeOnce stored into the answer to store
+// on the key: OK, or a refusal (Code not 0) that is itself the answer.
+type PayeeAnswer func(Payee) (Response, error)
+
+// AddPayeeOnce adds a screened payee under an idempotency key, in ONE
+// transaction: it claims the key, inserts the payee, records its screening
+// (a confirmed match is soft-deleted at once, so it can never be paid),
+// writes the audit rows and finishes the key with answer's response. There
+// is no external call, so nothing is ever left in progress. If the key
+// exists the transaction does nothing and Begun says Replay (or
+// InProgress, or ErrIdempotencyKeyReused). ErrDuplicatePayee if the
+// customer already has a live payee with the IBAN; nothing is written.
+func (s *Store) AddPayeeOnce(ctx context.Context, id db.Identity, c Claim, p NewPayee, sc Screening, answer PayeeAnswer) (Begun, Payee, error) {
+	var (
+		out   Begun
+		payee Payee
+	)
+	err := s.run(ctx, id, func(tx pgx.Tx, q *sqlcgen.Queries) error {
+		k, err := q.ClaimIdempotencyKey(ctx, sqlcgen.ClaimIdempotencyKeyParams{
+			ClientID: c.ClientID, Key: c.Key, Operation: c.Operation, RequestHash: c.RequestHash,
+		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			k, err = q.GetIdempotencyKey(ctx, sqlcgen.GetIdempotencyKeyParams{ClientID: c.ClientID, Key: c.Key})
+			if err != nil {
+				return err
+			}
+			if k.Operation != c.Operation || !hashEqual(k.RequestHash, c.RequestHash) {
+				return ErrIdempotencyKeyReused
+			}
+			out = Begun{Outcome: Replay, Key: k}
+			if k.State == KeyInProgress {
+				out.Outcome = InProgress
+			}
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if payee, err = q.InsertPayee(ctx, p); err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, tx, ActionPayeeAdded, p.ID.String(), map[string]any{
+			"customer_id": p.CustomerID.String(),
+		}); err != nil {
+			return err
+		}
+		if payee, err = q.RecordPayeeScreening(ctx, sqlcgen.RecordPayeeScreeningParams{
+			ID: p.ID, ScreeningStatus: sc.Status, ScreeningListVersion: pgtype.Text{String: sc.ListVersion, Valid: true},
+		}); err != nil {
+			return err
+		}
+		if err := s.audit.Record(ctx, tx, ActionPayeeScreened, p.ID.String(), map[string]any{
+			"status": string(sc.Status), "list_version": sc.ListVersion,
+		}); err != nil {
+			return err
+		}
+		if sc.Status == sqlcgen.PaymentsScreeningStatusConfirmedMatch {
+			if payee, err = q.DeletePayee(ctx, sqlcgen.DeletePayeeParams{ID: p.ID, CustomerID: p.CustomerID}); err != nil {
+				return err
+			}
+			if err := s.audit.Record(ctx, tx, ActionPayeeDeleted, p.ID.String(), map[string]any{
+				"customer_id": p.CustomerID.String(), "reason": "sanctions_match",
+			}); err != nil {
+				return err
+			}
+		}
+		r, err := answer(payee)
+		if err != nil {
+			return err
+		}
+		state := KeyCompleted
+		if r.Code != 0 {
+			state = KeyFailed
+		}
+		k, err = s.finish(ctx, q, c.KeyRef, state, r)
+		out = Begun{Outcome: Claimed, Key: k}
+		return err
+	})
+	return out, payee, err
 }

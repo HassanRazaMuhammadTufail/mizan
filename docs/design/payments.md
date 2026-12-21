@@ -147,9 +147,11 @@ key, then moves to `settled`.
   answered from the stored row, so it is credited once. A pacs.004 is a
   `return` row against the original: at most one live return per payment
   (`ErrReturnExists`), same currency, amount not above the original; then the
-  original moves to `returned`.
+  original moves to `returned`. Built as described in "Inbound payments and
+  returns (P3.6)" below (migration 00004).
 - **P3.7 payees and screening.** `AddPayee`, `RecordPayeeScreening`,
-  `DeletePayee`, all audited. A `confirmed_match` is final.
+  `DeletePayee`, all audited. A `confirmed_match` is final. Built as
+  described in "Payees (P3.7)" below.
 - **P3.8 fraud rules.** The 24-hour new-payee cap sums outbound payments
   (not `rejected` or `voided`) to payees whose `created_at` is under 24 hours
   old. `created_at` is set by the database and cannot be inserted or updated by
@@ -331,7 +333,7 @@ refused the message outright), rarely already `SETTLED`. The key is
 completed with that answer and replays it verbatim (decision 3); the
 current state is `GetPayment`.
 
-### Payees (P3.7 not built)
+### Payees (as P3.5 left them; see "Payees (P3.7)")
 
 Outbound needs a payee, and `payments.payees` with its screening columns has
 existed since 00001. No payee RPC is added here: the tests create payees
@@ -411,8 +413,8 @@ so two concurrent reports serialise and the loser re-reads.
 Incidents are logged at error level with `"incident":"<kind>"`, the payment
 id, UETR, state and statuses (no PII) and change nothing; they need a person
 (and P3.9's reconciliation). Answers to the rail: 200 with the result, 400
-unreadable, 403 not the rail, 500 not applied (left to recovery), 501 for
-inbound pacs.008/pacs.004 (P3.6).
+unreadable, 403 not the rail, 500 not applied (left to recovery). Inbound
+pacs.008 and pacs.004 are handled since P3.6 (below).
 
 ### Recovery
 
@@ -495,6 +497,246 @@ message GetPaymentOriginatorResponse { string full_name = 1; string iban = 2; }
 ```
 
 policy `{payments}`, audited as a PII read.
+
+## Inbound payments and returns (P3.6)
+
+### Flow
+
+The rail settles an inbound transfer on its books before it delivers the
+pacs.008 to payments' callback (`X-Rail-Message: pacs.008`), and it never
+retries a callback. So the money is already Mizan's at the rail; the only
+question is whose it is here, and the record must be durable before the rail
+hears 2xx.
+
+1. **Read and check** (`checkInbound`): the creditor agent is Mizan's BIC,
+   both IBANs are valid UAE IBANs (mod-97, 23 characters), the debtor agent
+   is a BIC, texts within limits. Anything else is 400 and nothing is stored
+   (decision 45).
+2. **Store first** (`CreatePayment`, kind `inbound`, state `created`): the
+   debtor (counterparty) name, IBAN and agent, the creditor IBAN (app-only
+   column, masked copy for readers), amount, UETR, end-to-end id and
+   remittance. The UETR is unique in the database: a second delivery gets
+   `ErrDuplicateUETR`, re-reads the row and answers from its state
+   (`credited`, `held`, `returned`), so it is never credited twice. A
+   different message with a known UETR is an incident (`inbound_uetr_conflict`).
+3. **Decide** (`decideInbound`): screen the debtor name against the UN list
+   (`internal/payments/sanctions`, same engine and bands as customers'
+   screening); resolve the creditor IBAN to a customer and account
+   (`AccountResolver`, the customers RPC proposed below); check the ledger
+   account (exists, customer class, open, currency). A refusal rejects (step
+   5); otherwise `RecordInboundDecision` stores the customer, account and
+   screening result, once (trigger, MP008), before any ledger call.
+4. **Post**: `clear` posts `payment_in` (key `pay:<id>:post`) from the
+   settlement account to the customer and moves `created -> settled` with
+   the transaction id. `potential_match` posts `payment_suspense` (key
+   `pay:<id>:suspense`) from settlement to the suspense account and moves
+   `created -> held` (new transition) with the suspense transaction id; it
+   waits there for compliance (release or return is a later task, decision
+   36). The database refuses `settled` without `clear` and `held` without
+   `potential_match` (MP013).
+5. **Return** (`RejectInbound`): the payment moves `created -> rejected`
+   with a reason and, in the same transaction, a row in
+   `payments.inbound_returns` records the pacs.004 Mizan owes (reason code).
+   Then the pacs.004 is built from the stored row (message id derived from
+   the payment id, so every attempt is the same message) and sent to the
+   rail's `/v1/pacs004`; the answer is recorded once (`sent_at`, or
+   `rail_refused_status` for a 4xx, logged as incident `return_refused`). An
+   unanswered send stays due and recovery sends it again; the rail treats a
+   repeated return of the same amount as the same return. **Nothing is
+   posted for a returned inbound payment** (decision 33).
+6. Answer 200 with the result word only after step 2 committed; if step 2
+   failed, 500 (the rail does not retry, so this is also in the log and on
+   the rail's camt.053 for P3.9).
+
+### State and decision table
+
+| Situation | Screening | Payment | Ledger | pacs.004 | Answer |
+|---|---|---|---|---|---|
+| clear, open AED customer account | `clear` | `settled` | `payment_in` settlement → customer | none | 200 `credited` |
+| potential match (or unscreenable name, decision 37) | `potential_match` | `held` | `payment_suspense` settlement → suspense | none | 200 `held` |
+| sanctions match | `confirmed_match` | `rejected` `sanctions_match` | none | RR04 | 200 `returned` |
+| IBAN not Mizan's customer, or its ledger account is not a customer account | clear | `rejected` `account_not_found` | none | AC01 | 200 `returned` |
+| customer closed, or ledger account closed | clear | `rejected` `account_closed` | none | AC04 | 200 `returned` |
+| the ledger refuses the credit as not active (frozen) | clear | `rejected` `account_not_active` | none | AC06 | 200 `returned` |
+| other currency than the account | clear | `rejected` `currency_mismatch` | none | CURR | 200 `returned` |
+| account lookup, ledger or screening unavailable | none yet | `created` | none | none | 200 `stored`; recovery decides later |
+| redelivered | as stored | unchanged | unchanged | not resent | 200 with the stored result |
+| same UETR, different message | unchanged | unchanged | none | none | 200 `incident` |
+| not for Mizan, invalid IBAN, unreadable | none | not stored | none | none | 400 |
+| store write failed | none | none | none | none | 500 |
+
+A ledger refusal on the credit after the decision is a return
+(`ACCOUNT_NOT_ACTIVE` AC06, `ACCOUNT_NOT_FOUND` AC01, `CURRENCY_MISMATCH` CURR);
+other ledger errors leave the payment `created` for recovery.
+
+### Returns of our outbound payments (inbound pacs.004)
+
+The rail books a return from the creditor bank and delivers its pacs.004 to
+us (`X-Rail-Message: pacs.004`). `ApplyPaymentReturn`:
+
+| Situation | Effect | Answer |
+|---|---|---|
+| outbound `settled`, same end-to-end id, amount ≤ original, same currency | `return` payment created (customer, credited account = original debtor account, reason), `payment_return` posted settlement → customer (key `pay:<return id>:post`), return `settled` and original `returned` in one transaction | 200 `applied` |
+| delivered again / concurrently | nothing posted again (one live return per payment, index; ledger key) | 200 `duplicate` |
+| ledger unavailable after the return row | return left `created`; recovery posts it | 200 `stored` |
+| unknown UETR | incident `return_unknown_uetr` | 200 `incident` |
+| end-to-end id differs, or not an outbound payment | incident `return_reference_mismatch` | 200 `incident` |
+| outbound not settled (`held`, `sent`, `unknown`, `voided`, …) | incident `return_for_unsettled_payment` (decision 43) | 200 `incident` |
+| original `returned` but no live return row | incident `returned_without_return` | 200 `incident` |
+| amount above the original or other currency | incident `return_amount_mismatch` | 200 `incident` |
+| a live return with another amount | incident `conflicting_return` | 200 `incident` |
+| the ledger refuses the credit | incident `return_credit_refused`, left `created`, retried by recovery | 200 `stored` |
+
+Incidents are logged at error level, change nothing and are answered 200
+(decision 44).
+
+### Recovery
+
+`RecoverStale` now also takes inbound payments and returns left `created`
+(re-running the decision and posting under the same keys) and
+`inbound_returns` rows due (no answer, older than the lease) and sends their
+pacs.004 again. Inbound `held` payments are not open work for recovery
+(`ListOpenPayments` excludes them); they wait for compliance.
+
+### Reconciliation (P3.9)
+
+Every inbound payment the rail settled appears on the rail's camt.053 by
+UETR. A credited or held payment matches the ledger posting; a returned
+payment matches two statement entries (the credit in and the return out)
+and no posting (decision 33). P3.9 joins on UETR and flags a statement entry
+with no payment row (the 500 case, or a 400 for a message the rail did
+settle).
+
+### Migration 00004
+
+New columns on `payments.payments`: `creditor_iban` (UAE mod-97 check,
+app-only) with generated `creditor_iban_masked`, `screening_status`,
+`screening_list_version`, `ledger_suspense_txn_id`. Checks: an inbound
+payment has a creditor IBAN and no other kind does; screening columns are
+inbound-only, need a list version and are never `not_screened`; a moved
+inbound payment was screened; `held` inbound has its suspense transaction,
+customer and account. Transition `inbound: created -> held`. Trigger
+`payments_inbound_rules`: decision columns set once and only on a created
+inbound payment (MP008), money moves only with the matching screening
+(MP013). Table `payments.inbound_returns` (one row per rejected inbound
+payment, insert only for a rejected inbound payment (MP013), answer final
+(MP008), partial index of those due). Grants: app writes only the decision
+columns and the two answer columns; reader and auditor read masked columns
+only.
+
+### Configuration (cmd/payments)
+
+`SCREENING_UN_LIST` (path of the UN list XML; without it AddPayee answers
+`SCREENING_NOT_CONFIGURED` and inbound payments are stored, not credited),
+`RAIL_SUSPENSE_ACCOUNT_ID` (the ledger id of `suspense:AED`, seeded with a
+random id), `PAYEE_COOLING_OFF` (default 1h). No account resolver is wired:
+until customers offers `ResolveAccount`, a deployment stores inbound
+payments and credits none (decision 41).
+
+### Needed from the ledger (migration 00004, not made here)
+
+`payment_in` cannot touch the suspense class and no code moves money into
+suspense for payments, so:
+
+```sql
+-- +goose Up
+INSERT INTO ledger.txn_codes VALUES
+ ('payment_suspense', 'Inbound payment held in suspense while compliance reviews it, or released from it',
+  '{payments}', '{posted}', '{customer,settlement,suspense}');
+-- +goose Down
+DELETE FROM ledger.txn_codes WHERE code = 'payment_suspense';
+```
+
+`customer` is in the classes so the later release (suspense → customer) uses
+the same code. The tests insert exactly this row.
+
+### Needed from customers (additive, not made here)
+
+```proto
+// ResolveAccount finds the customer account with a Mizan IBAN, for crediting
+// an inbound payment. Policy {payments}; NOT_FOUND ACCOUNT_NOT_FOUND.
+rpc ResolveAccount(ResolveAccountRequest) returns (ResolveAccountResponse);
+message ResolveAccountRequest { string iban = 1; }
+message ResolveAccountResponse {
+  string customer_id = 1;
+  CustomerAccount account = 2;      // ledger_account_id, iban_masked, currency, product_code
+  CustomerStatus customer_status = 3;
+}
+```
+
+Payments needs the customer status to return to a closed customer (AC04).
+The tests use `customersDBResolver`, which reads exactly these columns from
+the customers database.
+
+### Tests
+
+Real ledger, real customers database, real rail simulator over mutual TLS,
+with a second participant ("otherbank"): an inbound payment sent through the
+rail is credited, then delivered eight more times at once and credited once;
+an unknown IBAN is returned (the rail shows the transfer returned with AC01,
+`inbound_returns` sent); a listed sender is returned RR04; a potential match
+is held in suspense and left by recovery; closed customer AC04, other
+currency CURR; 400s store nothing; account lookup down then recovery credits
+once; the rail down for the pacs.004 then recovery sends it once; a settled
+outbound returned by the other bank through the rail credits the customer
+back once, also with eight concurrent redeliveries; returns for unknown,
+voided or over-amount payments are incidents; logs searched for IBANs,
+names and remittance. Store tests cover the 00004 rules.
+
+## Payees (P3.7)
+
+### Contract
+
+`AddPayee(idempotency_key, customer_id, iban, name, agent_bic)`,
+`ListPayees(customer_id)`, `DeletePayee(customer_id, payee_id)`. Policy:
+add and delete `{api, prove}`, list also `{console}` (staff read). A
+customer actor acts only for itself (`CUSTOMER_MISMATCH`); another
+customer's payee is `PAYEE_NOT_FOUND`. Responses carry `iban_masked`,
+`name_masked`, the agent BIC, `screening` (`CLEAR` or `PENDING_REVIEW`),
+`created_at` and `available_at` (created + cooling-off). The full IBAN and
+name are never returned or logged.
+
+### AddPayee
+
+1. Validate: idempotency key, IBAN (`internal/iban`: spaces removed, mod-97,
+   country `AE`, 23 characters), not a Mizan IBAN (bank code 999: pay a
+   Mizan customer with an internal transfer), name whitespace-collapsed,
+   1–140 characters, letters required, no control characters, BIC.
+2. Screen the name (UN list). Unscreenable (no letters) is
+   `INVALID_REQUEST`.
+3. In one transaction (`AddPayeeOnce`): claim the key (or replay it), insert
+   the payee, audit, record the screening, audit, and for a
+   `confirmed_match` soft-delete it with an audit row; finish the key.
+4. Answer: `clear` and `potential_match` return the payee (a potential match
+   cannot be paid, `PAYEE_NOT_SCREENED`, until compliance clears it). A
+   `confirmed_match` answers `FAILED_PRECONDITION PAYEE_REFUSED` with no
+   reason (decision 39); the key replays the same refusal.
+   A live payee with the same IBAN is `ALREADY_EXISTS PAYEE_ALREADY_EXISTS`
+   (metadata `payee_id`), and the key is not kept.
+
+### Cooling-off
+
+An outbound payment to a payee younger than `PAYEE_COOLING_OFF` is recorded
+and rejected (`payee_cooling_off`, `FAILED_PRECONDITION
+PAYEE_COOLING_OFF`, metadata `payment_id`, `available_at`), before any
+hold. Default 1h in cmd/payments, 0 in tests (decision 40). `created_at` is
+the database's, so it cannot be backdated.
+
+### DeletePayee
+
+Soft delete, audited; repeating it on an already-deleted own payee answers
+the same payee. A payee refused as a sanctions match cannot be "deleted" by
+the customer (it was never theirs to see): `PAYEE_NOT_FOUND`.
+
+### Tests
+
+Add (spaces in IBAN and name accepted), replay, key reuse, duplicate IBAN,
+pay the new payee; cooling-off refuses a payment; potential match listed as
+pending review and not payable; match refused without a reason, replayed,
+never listed, kept deleted with `confirmed_match`; validation (checksum,
+non-UAE, Mizan IBAN, empty name, bad BIC, no letters); another customer's
+payees invisible, staff list but cannot add or delete; delete idempotent
+and not payable; no names or IBANs in the logs.
 
 ## Personal data (ADR-007)
 
@@ -670,3 +912,62 @@ and auditor SELECT (no personal data in it).
     until P3.7.
 31. **The RPC is `CreateOutboundPayment`**, the name the P3.4 contract
     announced, not the issue's CreateOutboundTransfer.
+
+### Added decisions for review (P3.6, P3.7)
+
+32. **Inbound is stored before anything else.** The rail settles before it
+    delivers and never retries, so the durable row (with UETR unique) comes
+    first and 2xx is answered only after it; every later step can be redone
+    by recovery from that row. The creditor IBAN is stored app-only (masked
+    for readers) so recovery can resolve it again.
+33. **A returned inbound payment is not posted.** The rail books the credit
+    and the return on the same position, so Mizan's settlement position ends
+    where it started; posting `payment_in` and then `payment_return` would
+    add two ledger entries that cancel out and, for a sanctions match, would
+    touch a customer account the money never belonged to. P3.9 matches the
+    two camt.053 entries to the rejected row by UETR. The alternative
+    (credit settlement → suspense, then suspense → settlement on return)
+    gives a ledger trail but needs the suspense code for every return.
+34. **The decision is recorded before the ledger call**, once (trigger), so
+    a retry after a crash posts to the same account with the same code.
+35. **Unknown and closed accounts, wrong currency are returned**, with
+    AC01, AC04 (AC06 when the ledger refuses a frozen account) and CURR; the customer is not asked.
+36. **Potential matches wait in suspense** (`held`, `payment_suspense`).
+    Release to the customer or return is compliance work, not built: it
+    needs a review RPC, the release posting (same code, suspense →
+    customer) and a `held -> settled` / `held -> rejected` transition.
+37. **An unscreenable debtor name counts as a potential match**, so it is
+    held for a person rather than credited unchecked or returned.
+38. **A sanctions match is returned (RR04), as the brief asks.** UAE
+    targeted financial sanctions normally require freezing the funds and
+    reporting (to the Executive Office), not returning them; this should be
+    confirmed with compliance before production, and the suspense path is
+    the natural place for a freeze. Only the UN list is screened (no local
+    list, no PEP).
+39. **A payee that is a sanctions match is saved, deleted and refused
+    without a reason**, in the add transaction, so compliance keeps the
+    record and the audit row while the customer learns nothing (no
+    tipping-off). It is never listed.
+40. **Cooling-off defaults to 1h in cmd/payments and 0 in tests.** It
+    applies to the first payment only by construction (it is measured from
+    the payee's `created_at`). Its value is a product decision.
+41. **Inbound is stored but not credited in deployment** until customers
+    offers `ResolveAccount` and the ledger has `payment_suspense`. This
+    supersedes decision 29: nothing is refused any more, and the rows wait
+    for recovery once both exist.
+42. **The RPC is `DeletePayee`**, the name the 00001 store and the brief's
+    "Remove/DeletePayee" allow; RemovePayee was not added as a second name.
+43. **A pacs.004 for an outbound payment that is not settled is an
+    incident** (for example `unknown` whose ACSC was lost). It is not
+    queued: the rail does not redeliver it, so it is lost from payments'
+    view until P3.9 finds it on the camt.053.
+44. **Incidents are answered 200**: the rail does not retry, so a 5xx gains
+    nothing and the incident is in the error log.
+45. **A pacs.008 that is not for Mizan, or with an invalid IBAN, is answered
+    400 and not stored**; if the rail settled it anyway, P3.9 finds it.
+46. **A return credit the ledger refuses is an incident and is retried by
+    recovery**: the money is Mizan's at the rail, so it must reach the
+    customer once the account allows it.
+47. **Payees use one transaction for the key, insert, screening and audit**
+    (`AddPayeeOnce`), unlike payments' claim-then-finish, because there is
+    no external call between them.

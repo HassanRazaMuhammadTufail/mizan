@@ -119,3 +119,29 @@ func TestConfigRailOptional(t *testing.T) {
 		}
 	}
 }
+
+func TestConfigPayeesAndInbound(t *testing.T) {
+	c, err := loadPaymentsConfig(env(base), noFiles)
+	if err != nil || c.PayeeCoolingOff != time.Hour || c.ScreeningUNList != "" {
+		t.Fatalf("defaults %+v %v", c, err)
+	}
+	c, err = loadPaymentsConfig(env(with(map[string]string{"PAYEE_COOLING_OFF": "0s", "SCREENING_UN_LIST": "/lists/un.xml"})), noFiles)
+	if err != nil || c.PayeeCoolingOff != 0 || c.ScreeningUNList != "/lists/un.xml" {
+		t.Fatalf("%+v %v", c, err)
+	}
+	_, err = loadPaymentsConfig(env(with(map[string]string{"PAYEE_COOLING_OFF": "-1h"})), noFiles)
+	if err == nil || !strings.Contains(err.Error(), "PAYEE_COOLING_OFF") {
+		t.Fatalf("a negative cooling-off was accepted: %v", err)
+	}
+	rail := map[string]string{"RAIL_URL": "https://rail:8443", "RAIL_BIC": "MIZNAEA0XXX",
+		"RAIL_ORIGINATOR_IBAN": "AE070331234567890123456", "RAIL_SETTLEMENT_ACCOUNT_ID": "01890a5d-ac96-774b-bcce-b302099a8057",
+		"RAIL_SUSPENSE_ACCOUNT_ID": "01890a5d-ac96-774b-bcce-b302099a8058"}
+	c, err = loadPaymentsConfig(env(with(rail)), noFiles)
+	if err != nil || c.Rail.Service.SuspenseAccountID.String() != "01890a5d-ac96-774b-bcce-b302099a8058" {
+		t.Fatalf("suspense %+v %v", c.Rail.Service, err)
+	}
+	rail["RAIL_SUSPENSE_ACCOUNT_ID"] = "nope"
+	if _, err = loadPaymentsConfig(env(with(rail)), noFiles); err == nil || !strings.Contains(err.Error(), "RAIL_SUSPENSE_ACCOUNT_ID") {
+		t.Fatalf("a bad suspense account was accepted: %v", err)
+	}
+}

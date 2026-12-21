@@ -38,8 +38,56 @@ func (q *Queries) GetIdempotencyKeyForPayment(ctx context.Context, paymentID pgt
 	return i, err
 }
 
+const getLiveReturn = `-- name: GetLiveReturn :one
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id FROM payments.payments
+WHERE original_payment_id = $1 AND kind = 'return' AND state <> 'rejected'
+`
+
+// The return of a payment that is not rejected (at most one, by index).
+func (q *Queries) GetLiveReturn(ctx context.Context, originalPaymentID pgtype.UUID) (PaymentsPayment, error) {
+	row := q.db.QueryRow(ctx, getLiveReturn, originalPaymentID)
+	var i PaymentsPayment
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.State,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.CustomerID,
+		&i.DebtorAccountID,
+		&i.CreditorAccountID,
+		&i.PayeeID,
+		&i.CounterpartyIban,
+		&i.CounterpartyName,
+		&i.CounterpartyAgentBic,
+		&i.CounterpartyIbanMasked,
+		&i.CounterpartyNameMasked,
+		&i.RemittanceInfo,
+		&i.Uetr,
+		&i.EndToEndID,
+		&i.OriginalPaymentID,
+		&i.ReturnReasonCode,
+		&i.LedgerHoldID,
+		&i.LedgerTxnID,
+		&i.LedgerVoidID,
+		&i.RailStatus,
+		&i.RailReasonCode,
+		&i.Reason,
+		&i.CreatedService,
+		&i.CreatedActor,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CreditorIban,
+		&i.CreditorIbanMasked,
+		&i.ScreeningStatus,
+		&i.ScreeningListVersion,
+		&i.LedgerSuspenseTxnID,
+	)
+	return i, err
+}
+
 const getPayment = `-- name: GetPayment :one
-SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at FROM payments.payments WHERE id = $1
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id FROM payments.payments WHERE id = $1
 `
 
 func (q *Queries) GetPayment(ctx context.Context, id uuid.UUID) (PaymentsPayment, error) {
@@ -75,12 +123,17 @@ func (q *Queries) GetPayment(ctx context.Context, id uuid.UUID) (PaymentsPayment
 		&i.CreatedActor,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CreditorIban,
+		&i.CreditorIbanMasked,
+		&i.ScreeningStatus,
+		&i.ScreeningListVersion,
+		&i.LedgerSuspenseTxnID,
 	)
 	return i, err
 }
 
 const getPaymentByUETR = `-- name: GetPaymentByUETR :one
-SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at FROM payments.payments WHERE uetr = $1
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id FROM payments.payments WHERE uetr = $1
 `
 
 func (q *Queries) GetPaymentByUETR(ctx context.Context, uetr pgtype.Text) (PaymentsPayment, error) {
@@ -116,6 +169,11 @@ func (q *Queries) GetPaymentByUETR(ctx context.Context, uetr pgtype.Text) (Payme
 		&i.CreatedActor,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CreditorIban,
+		&i.CreditorIbanMasked,
+		&i.ScreeningStatus,
+		&i.ScreeningListVersion,
+		&i.LedgerSuspenseTxnID,
 	)
 	return i, err
 }
@@ -124,15 +182,15 @@ const insertPayment = `-- name: InsertPayment :one
 INSERT INTO payments.payments (
   id, kind, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id,
   payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, remittance_info,
-  uetr, end_to_end_id, original_payment_id, return_reason_code
+  uetr, end_to_end_id, original_payment_id, return_reason_code, creditor_iban
 ) VALUES (
   $1, $2, $3, $4, $5, $6,
   $7, $8, $9,
   $10, $11, $12,
   $13, $14, $15,
-  $16
+  $16, $17
 )
-RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id
 `
 
 type InsertPaymentParams struct {
@@ -152,6 +210,7 @@ type InsertPaymentParams struct {
 	EndToEndID           pgtype.Text
 	OriginalPaymentID    pgtype.UUID
 	ReturnReasonCode     pgtype.Text
+	CreditorIban         pgtype.Text
 }
 
 // State, outcome, the calling service and actor, timestamps and an outbound
@@ -174,6 +233,7 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (P
 		arg.EndToEndID,
 		arg.OriginalPaymentID,
 		arg.ReturnReasonCode,
+		arg.CreditorIban,
 	)
 	var i PaymentsPayment
 	err := row.Scan(
@@ -206,12 +266,17 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (P
 		&i.CreatedActor,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CreditorIban,
+		&i.CreditorIbanMasked,
+		&i.ScreeningStatus,
+		&i.ScreeningListVersion,
+		&i.LedgerSuspenseTxnID,
 	)
 	return i, err
 }
 
 const listCustomerPayments = `-- name: ListCustomerPayments :many
-SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at FROM payments.payments
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id FROM payments.payments
 WHERE (customer_id = $1 OR creditor_account_id = ANY($2::uuid[]))
   AND (NOT $3::boolean OR (created_at, id) < ($4::timestamptz, $5::uuid))
 ORDER BY created_at DESC, id DESC
@@ -275,6 +340,11 @@ func (q *Queries) ListCustomerPayments(ctx context.Context, arg ListCustomerPaym
 			&i.CreatedActor,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CreditorIban,
+			&i.CreditorIbanMasked,
+			&i.ScreeningStatus,
+			&i.ScreeningListVersion,
+			&i.LedgerSuspenseTxnID,
 		); err != nil {
 			return nil, err
 		}
@@ -287,8 +357,9 @@ func (q *Queries) ListCustomerPayments(ctx context.Context, arg ListCustomerPaym
 }
 
 const listOpenPayments = `-- name: ListOpenPayments :many
-SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at FROM payments.payments
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id FROM payments.payments
 WHERE state IN ('created', 'held', 'sent', 'unknown') AND updated_at < $1
+  AND NOT (kind = 'inbound' AND state = 'held')
 ORDER BY updated_at
 LIMIT $2
 `
@@ -299,6 +370,7 @@ type ListOpenPaymentsParams struct {
 }
 
 // Saga recovery: payments not final or settled, untouched since before.
+// An inbound payment held in suspense waits for compliance, not recovery.
 func (q *Queries) ListOpenPayments(ctx context.Context, arg ListOpenPaymentsParams) ([]PaymentsPayment, error) {
 	rows, err := q.db.Query(ctx, listOpenPayments, arg.UpdatedBefore, arg.MaxRows)
 	if err != nil {
@@ -338,6 +410,11 @@ func (q *Queries) ListOpenPayments(ctx context.Context, arg ListOpenPaymentsPara
 			&i.CreatedActor,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.CreditorIban,
+			&i.CreditorIbanMasked,
+			&i.ScreeningStatus,
+			&i.ScreeningListVersion,
+			&i.LedgerSuspenseTxnID,
 		); err != nil {
 			return nil, err
 		}
@@ -387,11 +464,143 @@ func (q *Queries) ListPaymentEvents(ctx context.Context, paymentID uuid.UUID) ([
 	return items, nil
 }
 
+const recordInboundDecision = `-- name: RecordInboundDecision :one
+UPDATE payments.payments
+SET customer_id = $1, creditor_account_id = $2,
+    screening_status = $3, screening_list_version = $4
+WHERE id = $5 AND kind = 'inbound' AND state = 'created' AND screening_status IS NULL
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id
+`
+
+type RecordInboundDecisionParams struct {
+	CustomerID           pgtype.UUID
+	CreditorAccountID    pgtype.UUID
+	ScreeningStatus      NullPaymentsScreeningStatus
+	ScreeningListVersion pgtype.Text
+	ID                   uuid.UUID
+}
+
+// Records the debtor's screening and the resolved customer and account of a
+// created inbound payment, before any ledger call. Set once (trigger); no
+// row if the payment is not a created, undecided inbound payment.
+func (q *Queries) RecordInboundDecision(ctx context.Context, arg RecordInboundDecisionParams) (PaymentsPayment, error) {
+	row := q.db.QueryRow(ctx, recordInboundDecision,
+		arg.CustomerID,
+		arg.CreditorAccountID,
+		arg.ScreeningStatus,
+		arg.ScreeningListVersion,
+		arg.ID,
+	)
+	var i PaymentsPayment
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.State,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.CustomerID,
+		&i.DebtorAccountID,
+		&i.CreditorAccountID,
+		&i.PayeeID,
+		&i.CounterpartyIban,
+		&i.CounterpartyName,
+		&i.CounterpartyAgentBic,
+		&i.CounterpartyIbanMasked,
+		&i.CounterpartyNameMasked,
+		&i.RemittanceInfo,
+		&i.Uetr,
+		&i.EndToEndID,
+		&i.OriginalPaymentID,
+		&i.ReturnReasonCode,
+		&i.LedgerHoldID,
+		&i.LedgerTxnID,
+		&i.LedgerVoidID,
+		&i.RailStatus,
+		&i.RailReasonCode,
+		&i.Reason,
+		&i.CreatedService,
+		&i.CreatedActor,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CreditorIban,
+		&i.CreditorIbanMasked,
+		&i.ScreeningStatus,
+		&i.ScreeningListVersion,
+		&i.LedgerSuspenseTxnID,
+	)
+	return i, err
+}
+
+const rejectInbound = `-- name: RejectInbound :one
+UPDATE payments.payments
+SET state = 'rejected', reason = $1,
+    screening_status = coalesce($2, screening_status),
+    screening_list_version = coalesce($3, screening_list_version)
+WHERE id = $4 AND kind = 'inbound' AND state = 'created'
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id
+`
+
+type RejectInboundParams struct {
+	Reason               pgtype.Text
+	ScreeningStatus      NullPaymentsScreeningStatus
+	ScreeningListVersion pgtype.Text
+	ID                   uuid.UUID
+}
+
+// created -> rejected for an inbound payment, recording the screening if
+// one was made. No row if it is not a created inbound payment.
+func (q *Queries) RejectInbound(ctx context.Context, arg RejectInboundParams) (PaymentsPayment, error) {
+	row := q.db.QueryRow(ctx, rejectInbound,
+		arg.Reason,
+		arg.ScreeningStatus,
+		arg.ScreeningListVersion,
+		arg.ID,
+	)
+	var i PaymentsPayment
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.State,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.CustomerID,
+		&i.DebtorAccountID,
+		&i.CreditorAccountID,
+		&i.PayeeID,
+		&i.CounterpartyIban,
+		&i.CounterpartyName,
+		&i.CounterpartyAgentBic,
+		&i.CounterpartyIbanMasked,
+		&i.CounterpartyNameMasked,
+		&i.RemittanceInfo,
+		&i.Uetr,
+		&i.EndToEndID,
+		&i.OriginalPaymentID,
+		&i.ReturnReasonCode,
+		&i.LedgerHoldID,
+		&i.LedgerTxnID,
+		&i.LedgerVoidID,
+		&i.RailStatus,
+		&i.RailReasonCode,
+		&i.Reason,
+		&i.CreatedService,
+		&i.CreatedActor,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CreditorIban,
+		&i.CreditorIbanMasked,
+		&i.ScreeningStatus,
+		&i.ScreeningListVersion,
+		&i.LedgerSuspenseTxnID,
+	)
+	return i, err
+}
+
 const setRailStatus = `-- name: SetRailStatus :one
 UPDATE payments.payments
 SET rail_status = $1, rail_reason_code = $2
 WHERE id = $3 AND state = $4
-RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id
 `
 
 type SetRailStatusParams struct {
@@ -441,6 +650,11 @@ func (q *Queries) SetRailStatus(ctx context.Context, arg SetRailStatusParams) (P
 		&i.CreatedActor,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CreditorIban,
+		&i.CreditorIbanMasked,
+		&i.ScreeningStatus,
+		&i.ScreeningListVersion,
+		&i.LedgerSuspenseTxnID,
 	)
 	return i, err
 }
@@ -453,21 +667,23 @@ UPDATE payments.payments SET
   ledger_void_id   = coalesce($4, ledger_void_id),
   rail_status      = coalesce($5, rail_status),
   rail_reason_code = coalesce($6, rail_reason_code),
-  reason           = coalesce($7, reason)
-WHERE id = $8 AND state = $9
-RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at
+  reason           = coalesce($7, reason),
+  ledger_suspense_txn_id = coalesce($8, ledger_suspense_txn_id)
+WHERE id = $9 AND state = $10
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id
 `
 
 type TransitionPaymentParams struct {
-	ToState        PaymentsPaymentState
-	LedgerHoldID   pgtype.UUID
-	LedgerTxnID    pgtype.UUID
-	LedgerVoidID   pgtype.UUID
-	RailStatus     NullPaymentsRailStatus
-	RailReasonCode pgtype.Text
-	Reason         pgtype.Text
-	ID             uuid.UUID
-	FromState      PaymentsPaymentState
+	ToState             PaymentsPaymentState
+	LedgerHoldID        pgtype.UUID
+	LedgerTxnID         pgtype.UUID
+	LedgerVoidID        pgtype.UUID
+	RailStatus          NullPaymentsRailStatus
+	RailReasonCode      pgtype.Text
+	Reason              pgtype.Text
+	LedgerSuspenseTxnID pgtype.UUID
+	ID                  uuid.UUID
+	FromState           PaymentsPaymentState
 }
 
 // Compare and set on the state: no row if the payment is no longer in
@@ -481,6 +697,7 @@ func (q *Queries) TransitionPayment(ctx context.Context, arg TransitionPaymentPa
 		arg.RailStatus,
 		arg.RailReasonCode,
 		arg.Reason,
+		arg.LedgerSuspenseTxnID,
 		arg.ID,
 		arg.FromState,
 	)
@@ -515,6 +732,11 @@ func (q *Queries) TransitionPayment(ctx context.Context, arg TransitionPaymentPa
 		&i.CreatedActor,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.CreditorIban,
+		&i.CreditorIbanMasked,
+		&i.ScreeningStatus,
+		&i.ScreeningListVersion,
+		&i.LedgerSuspenseTxnID,
 	)
 	return i, err
 }

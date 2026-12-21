@@ -22,13 +22,12 @@ import "google/protobuf/timestamp.proto";
 
 option go_package = "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1;paymentsv1";
 
-// PaymentService owns payments: internal transfers and outbound payments
-// now; inbound payments and returns, payees and fraud rules in later versions
-// of this file (added RPCs, never changed ones):
+// PaymentService owns payments: internal transfers, outbound payments and
+// saved payees; fraud rules come in a later version of this file (added
+// RPCs, never changed ones):
 //
-//   - P3.6 inbound pacs.008 and pacs.004 come from the rail adapter, not from
+//   - inbound pacs.008 and pacs.004 (P3.6) come from the rail, not from
 //     clients; they appear here only as payments of kind INBOUND and RETURN
-//   - P3.7 AddPayee, ListPayees, DeletePayee
 //   - P3.8 fraud rules refuse with their own ErrorReason values
 //
 // Every money-moving RPC is idempotent per (calling service, API client,
@@ -69,6 +68,24 @@ service PaymentService {
   // ListPayments lists the payments a customer made or received, newest
   // first, one page at a time.
   rpc ListPayments(ListPaymentsRequest) returns (ListPaymentsResponse);
+
+  // AddPayee saves a beneficiary at another UAE bank for a customer. The
+  // IBAN must be a valid UAE IBAN that is not a Mizan one (pay those with an
+  // internal transfer). The name is screened against the sanctions list
+  // before anything is saved: clear, the payee can be paid once its
+  // cooling-off period has passed (available_at); a potential match, it is
+  // saved PENDING_REVIEW and cannot be paid until compliance clears it; a
+  // match, nothing usable is saved and the call fails with PAYEE_REFUSED.
+  // Idempotent per key, like the payment RPCs.
+  rpc AddPayee(AddPayeeRequest) returns (AddPayeeResponse);
+
+  // ListPayees lists a customer's saved payees, newest first. Customers see
+  // their own; staff read any customer's.
+  rpc ListPayees(ListPayeesRequest) returns (ListPayeesResponse);
+
+  // DeletePayee removes a saved payee. Payments already made keep it.
+  // Deleting a payee that is already deleted returns it again.
+  rpc DeletePayee(DeletePayeeRequest) returns (DeletePayeeResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -91,12 +108,15 @@ enum PaymentKind {
 // PaymentState is where a payment is. An INTERNAL payment goes from CREATED
 // to SETTLED or REJECTED. An OUTBOUND payment goes CREATED, HELD, SENT and
 // then SETTLED (the rail's ACSC) or VOIDED (its RJCT); UNKNOWN in between
-// means the rail's answer was lost and the money stays held.
+// means the rail's answer was lost and the money stays held. An INBOUND
+// payment is SETTLED (credited), REJECTED (returned to the sender's bank
+// with a pacs.004, nothing credited) or HELD (in suspense).
 enum PaymentState {
   PAYMENT_STATE_UNSPECIFIED = 0;
   // Accepted; not yet settled or refused.
   PAYMENT_STATE_CREATED = 1;
-  // Outbound: money held in the ledger.
+  // Outbound: money held in the ledger. Inbound: the money is in the
+  // suspense account while compliance reviews the sender.
   PAYMENT_STATE_HELD = 2;
   // Outbound: the rail accepted it.
   PAYMENT_STATE_SENT = 3;
@@ -185,7 +205,30 @@ enum ErrorReason {
   // FAILED_PRECONDITION. This deployment has no connection to the rail, so
   // it cannot send outbound payments. Nothing was recorded.
   ERROR_REASON_RAIL_NOT_CONFIGURED = 23;
-  // Values from 24 are for later RPCs: returns and fraud rules.
+  // ALREADY_EXISTS. The customer already has a live payee with this IBAN.
+  // Metadata `payee_id` names it.
+  ERROR_REASON_PAYEE_ALREADY_EXISTS = 24;
+  // FAILED_PRECONDITION. The payee cannot be added. No further detail is
+  // given.
+  ERROR_REASON_PAYEE_REFUSED = 25;
+  // FAILED_PRECONDITION. The payee was added too recently to be paid.
+  // Metadata `available_at` (RFC 3339) says when it can be.
+  ERROR_REASON_PAYEE_COOLING_OFF = 26;
+  // FAILED_PRECONDITION. This deployment has no sanctions list loaded, so
+  // it cannot add payees. Nothing was recorded.
+  ERROR_REASON_SCREENING_NOT_CONFIGURED = 27;
+  // Values from 28 are for later RPCs: fraud rules.
+}
+
+// PayeeScreening is where a payee stands with sanctions screening.
+enum PayeeScreening {
+  PAYEE_SCREENING_UNSPECIFIED = 0;
+  // Not screened yet: cannot be paid.
+  PAYEE_SCREENING_NOT_SCREENED = 1;
+  // Screened clear: can be paid (after the cooling-off period).
+  PAYEE_SCREENING_CLEAR = 2;
+  // Under review by compliance: cannot be paid.
+  PAYEE_SCREENING_PENDING_REVIEW = 3;
 }
 
 // RailStatus is the last pacs.002 transaction status the rail reported for
@@ -250,8 +293,30 @@ message Payment {
   // OUTBOUND: the ledger hold, and its release once VOIDED.
   string ledger_hold_id = 22;
   string ledger_void_id = 23;
-  // Field numbers 24 to 29 are left for inbound and return details, such as
-  // a return's original payment and reason code.
+  // RETURN: the payment returned, and the pacs.004 reason code.
+  string original_payment_id = 24;
+  string return_reason_code = 25;
+  // INBOUND: the Mizan account the payment was sent to, masked.
+  string creditor_iban_masked = 26;
+  // INBOUND: the posting into the suspense account while compliance
+  // reviews it (state HELD).
+  string ledger_suspense_transaction_id = 27;
+  // Field numbers 28 and 29 are free.
+}
+
+// Payee is a customer's saved beneficiary at another bank. The IBAN and
+// name are masked; the full values never leave the service.
+message Payee {
+  string id = 1;
+  string customer_id = 2;
+  // "AE07****3456" and "M*** A*** H***".
+  string iban_masked = 3;
+  string name_masked = 4;
+  string agent_bic = 5;
+  PayeeScreening screening = 6;
+  google.protobuf.Timestamp created_at = 7;
+  // When the cooling-off period ends and the payee can first be paid.
+  google.protobuf.Timestamp available_at = 8;
 }
 
 // ---------------------------------------------------------------------------
@@ -317,6 +382,46 @@ message CreateOutboundPaymentResponse {
   // True if this is the answer to an earlier request with the same key.
   // Nothing was done this time; GetPayment has the current state.
   bool replayed = 2;
+}
+
+message AddPayeeRequest {
+  // The caller's key for this request: 1 to 128 of A-Z a-z 0-9 _ . : -
+  string idempotency_key = 1;
+  // The customer saving the payee. A customer actor may only name
+  // themselves.
+  string customer_id = 2;
+  // A UAE IBAN, with or without spaces.
+  string iban = 3;
+  // The account holder's name, 1 to 140 characters.
+  string name = 4;
+  // The payee's bank's BIC (8 or 11 characters).
+  string agent_bic = 5;
+}
+
+message AddPayeeResponse {
+  Payee payee = 1;
+  // True if this is the answer to an earlier request with the same key.
+  bool replayed = 2;
+}
+
+message ListPayeesRequest {
+  // A customer actor may only name themselves.
+  string customer_id = 1;
+}
+
+message ListPayeesResponse {
+  // Live payees, newest first.
+  repeated Payee payees = 1;
+}
+
+message DeletePayeeRequest {
+  // A customer actor may only name themselves.
+  string customer_id = 1;
+  string payee_id = 2;
+}
+
+message DeletePayeeResponse {
+  Payee payee = 1;
 }
 
 message GetPaymentRequest {

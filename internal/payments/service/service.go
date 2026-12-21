@@ -3,8 +3,9 @@
 // money between Mizan customers (CreateInternalTransfer), pays saved payees
 // at other banks over the instant rail (CreateOutboundPayment, the saga in
 // outbound.go, with the rail's pacs.002 callbacks in railcallback.go) and
-// reads payments (GetPayment, ListPayments); payees, inbound payments and
-// returns come in later tasks.
+// reads payments (GetPayment, ListPayments), credits or returns inbound
+// payments and applies returns of outbound ones (inbound.go), and keeps
+// customers' saved payees (payees.go).
 //
 // Every transfer follows ADR-002: the idempotency key and the payment are
 // committed before anything leaves the service; the decision (KYC, customer
@@ -35,6 +36,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/railclient"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/sanctions"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
@@ -56,6 +58,22 @@ type Store interface {
 	GetPayee(ctx context.Context, id db.Identity, payeeID uuid.UUID) (store.Payee, error)
 	ListCustomerPayments(ctx context.Context, id db.Identity, customerID uuid.UUID, accountIDs []uuid.UUID,
 		after store.PageCursor, limit int32) ([]store.Payment, error)
+
+	// Inbound payments and returns (P3.6).
+	CreatePayment(ctx context.Context, id db.Identity, p store.NewPayment) (store.Payment, error)
+	RecordInboundDecision(ctx context.Context, id db.Identity, paymentID uuid.UUID, d store.InboundDecision) (store.Payment, error)
+	RejectInbound(ctx context.Context, id db.Identity, paymentID uuid.UUID, reason, returnCode string, sc *store.Screening) (store.Payment, store.InboundReturn, error)
+	GetInboundReturn(ctx context.Context, id db.Identity, paymentID uuid.UUID) (store.InboundReturn, error)
+	ListDueInboundReturns(ctx context.Context, id db.Identity, before time.Time, limit int32) ([]store.InboundReturn, error)
+	MarkInboundReturn(ctx context.Context, id db.Identity, paymentID uuid.UUID, refusedStatus int32) (store.InboundReturn, error)
+	GetLiveReturn(ctx context.Context, id db.Identity, originalID uuid.UUID) (store.Payment, error)
+	SettleReturn(ctx context.Context, id db.Identity, ret store.Payment, ledgerTxnID uuid.UUID) (store.Payment, error)
+
+	// Payees (P3.7).
+	AddPayeeOnce(ctx context.Context, id db.Identity, c store.Claim, p store.NewPayee, sc store.Screening, answer store.PayeeAnswer) (store.Begun, store.Payee, error)
+	GetLivePayeeByIBAN(ctx context.Context, id db.Identity, customerID uuid.UUID, iban string) (store.Payee, error)
+	ListPayees(ctx context.Context, id db.Identity, customerID uuid.UUID) ([]store.Payee, error)
+	DeletePayee(ctx context.Context, id db.Identity, customerID, payeeID uuid.UUID) (store.Payee, error)
 }
 
 var _ Store = (*store.Store)(nil)
@@ -67,6 +85,7 @@ type Ledger interface {
 	CreateHold(ctx context.Context, actor string, h ledgerclient.Hold) (uuid.UUID, error)
 	SettleHold(ctx context.Context, actor string, r ledgerclient.Resolve) (uuid.UUID, error)
 	VoidHold(ctx context.Context, actor string, r ledgerclient.Resolve) (uuid.UUID, error)
+	PostPayment(ctx context.Context, actor string, p ledgerclient.Posting) (uuid.UUID, error)
 }
 
 var _ Ledger = (*ledgerclient.Client)(nil)
@@ -80,10 +99,42 @@ type Customers interface {
 
 var _ Customers = (*customersclient.Client)(nil)
 
-// Rail submits pacs.008 messages; *railclient.Client.
+// Rail submits pacs.008 and pacs.004 messages; *railclient.Client.
 type Rail interface {
 	Submit(ctx context.Context, pacs008 []byte) (railclient.Outcome, error)
+	SubmitReturn(ctx context.Context, pacs004 []byte) (railclient.Outcome, int, error)
 }
+
+// ResolvedAccount is the Mizan account an IBAN belongs to.
+type ResolvedAccount struct {
+	CustomerID uuid.UUID
+	AccountID  uuid.UUID // the ledger account
+	Currency   string
+	// CustomerClosed is true when the customer is no longer a customer.
+	CustomerClosed bool
+}
+
+// ErrAccountNotFound is what an AccountResolver returns for an IBAN that is
+// not a Mizan account.
+var ErrAccountNotFound = errors.New("payments: no Mizan account has this IBAN")
+
+// AccountResolver finds the Mizan account an IBAN names. The customers
+// service has no such RPC yet (docs/design/payments.md, "Needed from
+// customers"); until it does, inbound payments are stored but not credited
+// in a deployment, and the tests use a resolver over the customers
+// database. Errors other than ErrAccountNotFound are a lookup that did not
+// work and is tried again.
+type AccountResolver interface {
+	ResolveAccount(ctx context.Context, actor, iban string) (ResolvedAccount, error)
+}
+
+// NameScreener screens a name against the sanctions list;
+// *sanctions.List.
+type NameScreener interface {
+	ScreenName(name string) (sanctions.Result, error)
+}
+
+var _ NameScreener = (*sanctions.List)(nil)
 
 var _ Rail = (*railclient.Client)(nil)
 
@@ -100,6 +151,10 @@ type RailConfig struct {
 	// payments a way to (docs/design/payments.md, decision 23).
 	OriginatorName string
 	OriginatorIBAN string
+	// SuspenseAccountID is the ledger's suspense account (suspense:AED):
+	// inbound payments whose sender is a potential sanctions match wait
+	// there for compliance. Needed to credit inbound payments.
+	SuspenseAccountID uuid.UUID
 }
 
 // Defaults for Deps.
@@ -132,6 +187,10 @@ type Service struct {
 
 	rail    Rail // nil: outbound payments are not configured
 	railCfg RailConfig
+
+	accounts  AccountResolver // nil: inbound payments are stored, not credited
+	sanctions NameScreener    // nil: no payees can be added; inbound stored only
+	coolOff   time.Duration
 	// crash, in tests, stops a saga at a named point as if the process
 	// died there: nothing after it runs. Nil in production.
 	crash func(point string) bool
@@ -152,6 +211,17 @@ type Deps struct {
 	// CreateOutboundPayment answers RAIL_NOT_CONFIGURED.
 	Rail       Rail
 	RailConfig RailConfig
+	// Accounts resolves the creditor IBAN of an inbound pacs.008. With
+	// Sanctions, a Rail and RailConfig.SuspenseAccountID it enables
+	// crediting inbound payments; without them they are stored and left
+	// for recovery once configured.
+	Accounts AccountResolver
+	// Sanctions screens payee names and inbound debtors. Without it
+	// AddPayee answers SCREENING_NOT_CONFIGURED.
+	Sanctions NameScreener
+	// PayeeCoolingOff is how long after it was added a payee can first be
+	// paid. Zero is none.
+	PayeeCoolingOff time.Duration
 }
 
 // New returns the payments service.
@@ -175,7 +245,10 @@ func New(d Deps) (*Service, error) {
 	}
 	s := &Service{store: d.Store, ledger: d.Ledger, customers: d.Customers, identity: d.Identity,
 		log: d.Logger, callTimeout: d.CallTimeout, now: time.Now, newID: uuid.NewV7,
-		rail: d.Rail, railCfg: d.RailConfig}
+		rail: d.Rail, railCfg: d.RailConfig, accounts: d.Accounts, sanctions: d.Sanctions, coolOff: d.PayeeCoolingOff}
+	if d.PayeeCoolingOff < 0 {
+		return nil, errors.New("payments service: the payee cooling-off period cannot be negative")
+	}
 	s.lease.Store(int64(d.Lease))
 	return s, nil
 }

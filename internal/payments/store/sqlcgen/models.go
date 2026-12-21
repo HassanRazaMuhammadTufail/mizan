@@ -263,6 +263,16 @@ type PaymentsIdempotencyKey struct {
 	CompletedAt  pgtype.Timestamptz
 }
 
+type PaymentsInboundReturn struct {
+	PaymentID         uuid.UUID
+	ReasonCode        string
+	CreatedService    string
+	CreatedActor      string
+	CreatedAt         pgtype.Timestamptz
+	SentAt            pgtype.Timestamptz
+	RailRefusedStatus pgtype.Int4
+}
+
 type PaymentsPayee struct {
 	ID                   uuid.UUID
 	CustomerID           uuid.UUID
@@ -310,6 +320,11 @@ type PaymentsPayment struct {
 	CreatedActor           string
 	CreatedAt              pgtype.Timestamptz
 	UpdatedAt              pgtype.Timestamptz
+	CreditorIban           pgtype.Text
+	CreditorIbanMasked     pgtype.Text
+	ScreeningStatus        NullPaymentsScreeningStatus
+	ScreeningListVersion   pgtype.Text
+	LedgerSuspenseTxnID    pgtype.UUID
 }
 
 type PaymentsPaymentApproval struct {

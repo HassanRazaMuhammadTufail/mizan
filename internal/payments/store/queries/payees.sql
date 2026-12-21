@@ -27,3 +27,7 @@ RETURNING *;
 UPDATE payments.payees SET deleted_at = now()
 WHERE id = @id AND customer_id = @customer_id AND deleted_at IS NULL
 RETURNING *;
+
+-- name: GetLivePayeeByIBAN :one
+SELECT * FROM payments.payees
+WHERE customer_id = @customer_id AND iban = @iban AND deleted_at IS NULL;

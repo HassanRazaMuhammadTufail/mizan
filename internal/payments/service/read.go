@@ -191,6 +191,11 @@ func toPayment(p store.Payment) *paymentsv1.Payment {
 		RailReasonCode:         p.RailReasonCode.String,
 		LedgerHoldId:           uuidString(p.LedgerHoldID),
 		LedgerVoidId:           uuidString(p.LedgerVoidID),
+		// Returns and inbound payments.
+		OriginalPaymentId:           uuidString(p.OriginalPaymentID),
+		ReturnReasonCode:            p.ReturnReasonCode.String,
+		CreditorIbanMasked:          p.CreditorIbanMasked.String,
+		LedgerSuspenseTransactionId: uuidString(p.LedgerSuspenseTxnID),
 	}
 	if p.CreatedAt.Valid {
 		out.CreatedAt = timestamppb.New(p.CreatedAt.Time)

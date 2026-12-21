@@ -55,3 +55,34 @@ func TestNewRefusesPlaintext(t *testing.T) {
 		t.Fatal("no TLS accepted")
 	}
 }
+
+func TestClassifyReturn(t *testing.T) {
+	for code, want := range map[int]Outcome{
+		202: Accepted, 409: Refused, 404: Refused, 422: Refused, 403: Refused,
+		408: Unknown, 429: Unknown, 500: Unknown, 503: Unknown,
+	} {
+		if got, _ := ClassifyReturn(code); got != want {
+			t.Errorf("HTTP %d: %s, want %s", code, got, want)
+		}
+	}
+}
+
+func TestPacs004IsTheSameEveryAttempt(t *testing.T) {
+	id := uuid.MustParse("01890a5d-ac96-774b-bcce-b302099a8057")
+	r := Return{PaymentID: id, CreatedAt: time.Date(2026, 12, 1, 10, 0, 0, 123, time.UTC),
+		UETR: "4c3b1f2e-8a9d-4e7f-9b6a-1c2d3e4f5a6b", EndToEndID: "E2E-1",
+		Amount: iso20022.Amount{Minor: 12_50, Currency: "AED"}, ReasonCode: "AC01"}
+	a, err := Pacs004(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := Pacs004(r)
+	if !bytes.Equal(a, b) {
+		t.Fatal("two attempts built different messages")
+	}
+	pr, err := iso20022.ParsePaymentReturn(a)
+	if err != nil || pr.MessageID != "MR01890a5dac96774bbcceb302099a8057" || pr.OriginalUETR != r.UETR ||
+		pr.ReasonCode != "AC01" || pr.Amount != r.Amount {
+		t.Fatalf("%+v %v", pr, err)
+	}
+}
