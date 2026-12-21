@@ -68,6 +68,7 @@ target, `make smoke` included, follows them.
 | cards | cards | ISO 8583 cards:8583, chargebacks cards:8443 | 127.0.0.1:8187 | 128m | 8 MiB |
 | cardnet | simulators | the rail's namespace; control API on its loopback (8082) | 127.0.0.1:8184 (published by rail) | 64m | 4 MiB |
 | aml | aml | aml:9090; Kafka group aml.alerts | 127.0.0.1:8186 | 128m | 11 MiB |
+| aml-triage | — (database only; DeepSeek over HTTPS with `make triage-live`) | none | 127.0.0.1:8189 | 128m | 4 MiB |
 | staffapi | staffapi | staffapi:9090 | 127.0.0.1:8185 | 64m | 3 MiB |
 | console | — (Kong presents "console") | console:8080 | — | 32m | 4 MiB |
 | kong | kong (server) | 127.0.0.1:8443 | — | 384m | 104 MiB |
@@ -238,8 +239,6 @@ Not wired here, because the code is not on develop yet:
 
 - The product job's outbox publisher: product runs as a job and its engine
   is off in compose, so nothing publishes `product.events.v1`.
-- #156 (AML triage worker): a service in profile `ai`, with its model API
-  key as a secret file.
 - #158 (eod closes the day and runs the product engine): eod then needs the
   `eod` certificate for CloseBusinessDay and the product certificate or a
   product job; make smoke can then close D itself instead of waiting.
@@ -327,3 +326,19 @@ payments mean something other than the payment flow is reading. The
 - OpenBao is in memory: after its restart, customers created before it can
   no longer be decrypted and cards issued before it no longer tokenise to
   the same token. Restart the stack (`make down V=1 up`).
+
+## The AML triage worker
+
+`make up` starts `aml-triage` (profile `ai`) on the fake model: it drafts an
+advisory triage of each new alert within seconds, with no network and no
+key, and `make smoke` waits for the draft of its structuring alert and
+checks the alert is unchanged. Health: http://127.0.0.1:8189/readyz.
+
+`make triage-live` switches it to DeepSeek (`deploy/ai/compose.deepseek.yaml`):
+it needs `.secrets/deepseek_api_key`, a file you create yourself (one line,
+mode 600; nothing generates, prints or commits it), and caps the spend at
+`TRIAGE_DAILY_CALLS` (default 50 a day) and `TRIAGE_DAILY_TOKENS`. Alert
+content leaves the stack for DeepSeek's API (amounts, timings, patterns;
+no names or IBANs): the residency sign-off is in
+`docs/design/aml-triage.md`. `make triage-fake` goes back.
+

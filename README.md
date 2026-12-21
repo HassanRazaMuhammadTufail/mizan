@@ -264,7 +264,7 @@ What runs where:
 | statements, product engine, end of day, reconciliation | one-shot jobs: `make statements`, `make product-run`, `make eod-run`, `make recon-run` |
 | edge checks (72) | `make edge-check` against the running stack; not in CI |
 | console main path in Chromium (Keycloak login, customer lookup, maker-checker, an analyst refused) | `make console-e2e`: its own stack (project `mizane2e`), removed afterwards; not in CI |
-| AI triage worker | built ([`cmd/amltriage`](cmd/amltriage)), not in compose; the capped live evaluation is in [`docs/design/aml-triage.md`](docs/design/aml-triage.md) |
+| AI triage worker | built ([`cmd/amltriage`](cmd/amltriage)); `make up` runs it on the fake model (no network) and `make smoke` checks its draft; `make triage-live` switches it to DeepSeek with a key you provide; the capped live evaluation is in [`docs/design/aml-triage.md`](docs/design/aml-triage.md) |
 | trace viewer (Jaeger) | opt-in overlay, [`deploy/obs/compose.obs.yaml`](deploy/obs/compose.obs.yaml); not started by `make up` |
 
 ## Licence

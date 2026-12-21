@@ -205,7 +205,7 @@ func demo(ctx context.Context) error {
 	if _, err := staff.as(ctx, "analyst1"); err != nil {
 		return err
 	}
-	if err := amlAlert(ctx, staff.alerts("analyst1"), "staff API through Kong, as analyst1", pays, beta); err != nil {
+	if _, err := amlAlert(ctx, staff.alerts("analyst1"), "staff API through Kong, as analyst1", pays, beta); err != nil {
 		return err
 	}
 	say("Balances now:")
