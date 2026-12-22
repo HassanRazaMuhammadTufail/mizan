@@ -4,7 +4,7 @@
 // make smoke caused (payments, their outbox, Kafka, the AML service's rules);
 // its agent's draft was written by the triage worker on the fake model, which
 // is what the stack runs by default. run.sh passes the alert's id and lead
-// customer in, and put compliance1 in the AML service's officer register.
+// customer in; make up put compliance1 in the AML service's officer register.
 //
 // One story, in order:
 //   1. ops1 is offered no AML screen and is refused when it asks anyway.
@@ -180,7 +180,7 @@ test("suspicious transaction report: analyst drafts and is refused approval, com
     wellFormed: true,
     root: "report",
     code: ["STR"],
-    entity: ["1001"], // console/test/stack/compose.yaml
+    entity: ["1001"], // the demo id in compose.yaml
     reference: [`MZN-STR-${strId}`],
     reason: [`${alertReason}\n${NARRATIVE}`],
     indicators: ["STRUCTURING"],

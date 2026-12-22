@@ -275,6 +275,13 @@ INSERT INTO aml.compliance_officers (actor) VALUES ('user:<keycloak id>');
 UPDATE aml.compliance_officers SET revoked_at = now() WHERE actor = 'user:<keycloak id>';
 ```
 
+A migration leaves the register empty. On the local stack only, `make up`
+adds the demo user `compliance1` (`make demo-officer`) and compose sets a
+made-up reporting entity id (`GOAML_RENTITY_ID`, 1001), so a report can be
+approved and exported in a demo. Both are demo data, not a real officer or a
+real FIU registration, and the four-eyes rule is unchanged: the drafter still
+cannot approve.
+
 Gaps, stated plainly: the register must be kept in step with Keycloak by
 hand; and there is no Kong route to `AmlService` yet. When one is added,
 the STR decision RPCs should also require the `compliance-officer` role at
