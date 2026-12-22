@@ -163,7 +163,7 @@ func run(ctx context.Context, args []string) error {
 	}
 	log := logging.WithTrace(logging.New(os.Stdout, "cardnet", c.LogLevel))
 	slog.SetDefault(log)
-	c.Net.Logger = log
+	c.Net.Logger, c.Net.Tracing = log, tracing
 
 	n, err := cardnet.New(c.Net)
 	if err != nil {
