@@ -14,7 +14,7 @@ names were read on that commit. `make prove` on it: [output](README.md#make-prov
 CI's proof harness job passed on the same tree (PR #194's final run), with
 all four phase 2 scenarios PASS. `make smoke` and `make demo-full` passed on
 GitHub's Linux runners on the same tree (`.github/workflows/stack.yml`, PR
-#194), and run nightly on develop once stack.yml is on `main`
+#194), and run nightly on develop
 ([how these were checked](README.md#how-these-were-checked)).
 
 Tasks: P2.1 to P2.9 (issues #16 to #24). Plan:

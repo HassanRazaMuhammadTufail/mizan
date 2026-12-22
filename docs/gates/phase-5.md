@@ -21,7 +21,7 @@ and `compose.yaml` were read on that commit. `make prove` on it: [output](README
 CI's proof harness job passed on the same tree (PR #194's final run), with
 both phase 5 scenarios PASS. `make smoke` passed on GitHub's Linux runners
 on the same tree (`.github/workflows/stack.yml`, PR #194), and runs nightly
-on develop once stack.yml is on `main`
+on develop
 ([how these were checked](README.md#how-these-were-checked)). The Go test
 suites were not re-run here; CI runs them on every pull request.
 
