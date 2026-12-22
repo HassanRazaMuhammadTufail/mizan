@@ -32,6 +32,14 @@ func (f *fakePii) PaymentOriginator(context.Context, db.Identity, store.Originat
 	return o, nil
 }
 
+func (f *fakePii) ResolveAccount(context.Context, db.Identity, string) (store.ResolvedAccount, error) {
+	if f.err != nil {
+		return store.ResolvedAccount{}, f.err
+	}
+	return store.ResolvedAccount{Found: f.outcome == AccountResolved, CustomerID: uuid.New(), CustomerStatus: "active",
+		Account: store.Account{LedgerAccountID: uuid.New(), IBAN: "AE070331234567890123456", Currency: "AED", ProductCode: "current"}}, nil
+}
+
 func (f *fakePii) AuditOriginatorRefusal(_ context.Context, _ db.Identity, _ store.OriginatorRead, outcome string) error {
 	f.audited = append(f.audited, outcome)
 	return nil
@@ -104,5 +112,51 @@ func TestOriginatorMetricsDefault(t *testing.T) {
 	u := newUnit(t)
 	if u.svc.OriginatorMetrics() == nil {
 		t.Fatal("no default originator metrics")
+	}
+}
+
+// TestAccountResolutionMetrics: every ResolveAccount answer counts once, as
+// resolved or not_found; a refused or failed call answers nothing.
+func TestAccountResolutionMetrics(t *testing.T) {
+	u := newUnit(t)
+	pii := &fakePii{outcome: AccountResolved}
+	m := NewAccountResolutionMetrics()
+	svc, err := New(Deps{Store: u.store, Kyc: (*store.Store)(nil), Screening: fakeScreen{}, Changes: (*store.Store)(nil), Pii: pii,
+		Lists: testLists(t), Ledger: nopLedger{}, Verifier: MockIDVerifier{}, Sealer: u.ciph, Hasher: u.keys, Identity: MetadataIdentity{},
+		AccountResolutionMetrics: m, Logger: slog.New(slog.DiscardHandler)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(actor, ib string) error {
+		_, err := svc.ResolveAccount(ctxAs(Payments, actor), &customersv1.ResolveAccountRequest{Iban: ib})
+		return err
+	}
+	want := func(resolved, notFound int64) {
+		t.Helper()
+		if r, n := m.Get(AccountResolved), m.Get(AccountNotFound); r != resolved || n != notFound {
+			t.Errorf("resolved %d not_found %d, want %d %d", r, n, resolved, notFound)
+		}
+	}
+	want(0, 0)
+	const valid = "AE070331234567890123456"
+	if err := call("system:rail", valid); err != nil {
+		t.Fatal(err)
+	}
+	want(1, 0)
+	pii.outcome = AccountNotFound
+	if err := call("system:rail", valid); err == nil {
+		t.Fatal("an unknown IBAN resolved")
+	}
+	want(1, 1)
+	if call("system:rail", "AE00") == nil || call("customer:sub-1", valid) == nil {
+		t.Fatal("an invalid IBAN or a customer actor was answered")
+	}
+	pii.err = errors.New("db down")
+	if err := call("system:rail", valid); err == nil {
+		t.Fatal("store failure answered")
+	}
+	want(1, 1)
+	if u.svc.AccountResolutionMetrics() == nil {
+		t.Fatal("no default account resolution metrics")
 	}
 }

@@ -25,24 +25,25 @@
 //
 //  1. onboarding -> customers: four customers (Alpha, Beta, Gamma, Delta)
 //     and their KYC; customers opens each one's ledger account.
-//  2. A saved, screened payee for Alpha, written through the payments store
-//     as AddPayee and its screening would (payments has the AddPayee RPC,
-//     but the local stack loads no sanctions list into payments, so it would
-//     answer SCREENING_NOT_CONFIGURED).
+//  2. api -> payments: Alpha saves a payee (AddPayee); payments screens it.
 //  3. On D0, the ledger's open day: a book with one Wakala savings contract
 //     for Beta (expected rate 0.0325, published before the month); the
 //     product engine's set-up for D0 as "product" (it opens the contract's
-//     accounts); payments -> ledger funds the savings with 10,000.00 AED
-//     (payment_in from the rail settlement account); D0 is closed as eod.
+//     accounts); another bank pays Beta 10,000.00 AED over the rail and Beta
+//     moves it into the savings (which have no IBAN); D0 is closed as eod.
 //     The ledger closes a day only when asked (LEDGER_DAY_CLOSE_MANUAL), and
 //     neither D0 nor D is ever the last day of a month (eod would then need
 //     December's statements before December is over).
 //  4. In D, the next day: the rail's business date is set
-//     to D; payments -> ledger funds Alpha, Gamma and Delta with one
-//     payment_in from the rail settlement account (standing in for inbound
-//     payments, which payments cannot credit yet); api -> payments sends
+//     to D; another bank pays Alpha, Gamma and Delta over the rail, and
+//     each payment is checked as the customer sees it, in the ledger and as
+//     the event on Kafka; it also pays an IBAN nobody has, which payments
+//     returns (pacs.004 AC01) with nothing posted; api -> payments sends
 //     100.00 AED from Alpha to the payee over the rail and waits for the
-//     rail's pacs.002.
+//     rail's pacs.002. The smoke plays the other bank: it submits the
+//     pacs.008 with the rail's second participant's certificate, and reads
+//     the full IBANs from the customers database, since no API gives a
+//     customer their own IBAN unmasked yet (inbound.go).
 //  5. api -> payments: internal transfers, 250.00 Alpha -> Beta, and five of
 //     9,000.00 into Beta (three from Gamma, two from Delta): a structuring
 //     pattern (five inbound transfers just under 10,000.00 within a week).
@@ -86,16 +87,18 @@ type State struct {
 	BusinessDate string `json:"business_date"` // D, YYYY-MM-DD
 	// StatementMonth is the last month that is over in Asia/Dubai: the
 	// statements job refuses one that is not.
-	StatementMonth    string            `json:"statement_month"`
-	StatementAccount  string            `json:"statement_account"`
-	Accounts          map[string]string `json:"accounts"` // name -> ledger account id
-	FundingTxn        string            `json:"funding_txn"`
-	FundingMinor      int64             `json:"funding_minor"`
-	OutboundPaymentID string            `json:"outbound_payment_id"`
-	OutboundUETR      string            `json:"outbound_uetr"`
-	OutboundMinor     int64             `json:"outbound_minor"`
-	PaymentIDs        []string          `json:"payment_ids"` // every payment the run made
-	LedgerTxns        []string          `json:"ledger_txns"` // every ledger transaction they made
+	StatementMonth   string            `json:"statement_month"`
+	StatementAccount string            `json:"statement_account"`
+	Accounts         map[string]string `json:"accounts"` // name -> ledger account id
+	// Inbound are the payments another bank sent the customers on D;
+	// Returned is the one to an unknown IBAN, which payments sent back.
+	Inbound           []inboundPayment `json:"inbound"`
+	Returned          inboundPayment   `json:"returned"`
+	OutboundPaymentID string           `json:"outbound_payment_id"`
+	OutboundUETR      string           `json:"outbound_uetr"`
+	OutboundMinor     int64            `json:"outbound_minor"`
+	PaymentIDs        []string         `json:"payment_ids"` // every payment the run made
+	LedgerTxns        []string         `json:"ledger_txns"` // every ledger transaction they made
 	// The demo's customers (name -> login subject, name -> customer id), for
 	// the refusal demo-finish shows.
 	Subjects    map[string]string `json:"subjects,omitempty"`

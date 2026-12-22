@@ -592,6 +592,11 @@ func TestReturns(t *testing.T) {
 	if _, c := checkStatement(t, st); c != 0 {
 		t.Fatalf("closing = %d, want 0 after a full return", c)
 	}
+	// The control API shows the return and its reason.
+	_, views := e.ctl(http.MethodGet, "/transfers", "")
+	if !strings.Contains(string(views), `"returned_minor":10000`) || !strings.Contains(string(views), `"return_reason":"AC04"`) {
+		t.Fatalf("control API: %s", views)
+	}
 	other := pr
 	other.Amount.Minor = 5
 	body, _ = iso20022.BuildPaymentReturn(other)

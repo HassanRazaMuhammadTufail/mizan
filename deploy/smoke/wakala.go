@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/credentials"
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
+	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/money"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/product"
@@ -23,7 +24,7 @@ import (
 )
 
 // The smoke's Wakala savings contract: the product engine sets it up on D0,
-// the day before D; payments funds it on D0; end of day accrues the expected
+// the day before D; the customer deposits into it on D0; end of day accrues the expected
 // profit on D, on D's opening balance (the funding), and then closes D.
 const (
 	wakalaDepositMinor = 1_000_000 // 10,000.00 AED
@@ -69,9 +70,10 @@ func writeBook(c product.Contract, d0, d time.Time) error {
 func monthOf(d time.Time) time.Time { return time.Date(d.Year(), d.Month(), 1, 0, 0, 0, 0, time.UTC) }
 
 // setUpWakala does D0: the book with one Wakala savings contract for cu, the
-// engine's set-up for D0 (it opens the contract's accounts), the funding,
+// engine's set-up for D0 (it opens the contract's accounts), the deposit (a
+// payment from another bank to cu, then cu's transfer into the savings),
 // and the close of D0. It returns D, the day the ledger opens next.
-func setUpWakala(ctx context.Context, c clients, settlement string, cu *customer, d0 string) (*wakalaState, string, error) {
+func setUpWakala(ctx context.Context, c clients, runID string, cu *customer, d0 string) (*wakalaState, string, error) {
 	day0, err := time.Parse(time.DateOnly, d0)
 	if err != nil {
 		return nil, "", err
@@ -97,19 +99,38 @@ func setUpWakala(ctx context.Context, c clients, settlement string, cu *customer
 		Savings: ids[savingsCode], Payable: ids[payableCode], PayableCode: payableCode, FundingMinor: wakalaDepositMinor}
 	outf("savings %s, profit payable %s\n", w.Savings, w.Payable)
 
-	step("ledger.Post (as payments): payment_in %s AED from the rail settlement account into the Wakala savings", aed(wakalaDepositMinor))
-	p, err := c.ledger.Post(actor(ctx, "x-mizan-actor", "system:smoke"), &ledgerv1.PostRequest{
-		IdempotencyKey: "smoke-wakala-" + w.ContractID, Code: "payment_in", Description: "Wakala deposit (smoke)",
-		ExternalRef: "smoke-wakala", Entries: []*ledgerv1.Entry{
-			{AccountId: settlement, Side: ledgerv1.EntrySide_ENTRY_SIDE_DEBIT, AmountMinor: wakalaDepositMinor, Currency: "AED"},
-			{AccountId: w.Savings, Side: ledgerv1.EntrySide_ENTRY_SIDE_CREDIT, AmountMinor: wakalaDepositMinor, Currency: "AED"},
-		}})
-	if err != nil {
-		return nil, "", fmt.Errorf("fund the Wakala savings: %w", err)
+	// The savings account has no IBAN, so the money arrives in Beta's current
+	// account and Beta moves it: two real payments, both on D0.
+	if err := setRailDate(ctx, d0); err != nil {
+		return nil, "", err
 	}
-	w.FundingTxn = p.GetId()
-	outf("ledger transaction %s effective date %s\n", p.GetId(), fmtDate(p.GetEffectiveDate()))
-	if got := fmtDate(p.GetEffectiveDate()); got != d0 {
+	if _, err := receive(ctx, c, cu, wakalaDepositMinor, d0); err != nil {
+		return nil, "", err
+	}
+	step("payments.CreateInternalTransfer (as api, customer:%s): %s AED %s -> their Wakala savings", cu.sub, aed(wakalaDepositMinor), cu.name)
+	as := asCustomer(ctx, cu)
+	r, err := c.payments.CreateInternalTransfer(as, &paymentsv1.CreateInternalTransferRequest{
+		IdempotencyKey: "smoke-" + runID + "-wakala", CustomerId: cu.id, DebtorAccountId: cu.account,
+		Creditor:    &paymentsv1.CreateInternalTransferRequest_CreditorAccountId{CreditorAccountId: w.Savings},
+		AmountMinor: wakalaDepositMinor, Currency: "AED", Reference: "Wakala deposit"})
+	if err != nil {
+		return nil, "", fmt.Errorf("deposit into the Wakala savings: %w", err)
+	}
+	p, err := settled(as, c, r.GetPayment())
+	if err != nil {
+		return nil, "", err
+	}
+	w.FundingTxn = p.GetLedgerTransactionId()
+	es, err := c.ledger.ListEntries(actor(ctx, "x-mizan-actor", "system:smoke"), &ledgerv1.ListEntriesRequest{AccountId: w.Savings})
+	if err != nil {
+		return nil, "", fmt.Errorf("ListEntries: %w", err)
+	}
+	if len(es.GetItems()) != 1 || es.GetItems()[0].GetTransactionId() != w.FundingTxn {
+		return nil, "", fmt.Errorf("the Wakala savings have %d entries, want the deposit alone", len(es.GetItems()))
+	}
+	got := fmtDate(es.GetItems()[0].GetEffectiveDate())
+	outf("payment %s state=%s ledger txn=%s effective date %s\n", p.GetId(), p.GetState(), w.FundingTxn, got)
+	if got != d0 {
 		return nil, "", fmt.Errorf("the Wakala deposit is dated %s, not %s", got, d0)
 	}
 

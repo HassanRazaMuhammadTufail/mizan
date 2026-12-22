@@ -136,12 +136,9 @@ type ResolvedAccount struct {
 // not a Mizan account.
 var ErrAccountNotFound = errors.New("payments: no Mizan account has this IBAN")
 
-// AccountResolver finds the Mizan account an IBAN names. The customers
-// service has no such RPC yet (docs/design/payments.md, "Needed from
-// customers"); until it does, inbound payments are stored but not credited
-// in a deployment, and the tests use a resolver over the customers
-// database. Errors other than ErrAccountNotFound are a lookup that did not
-// work and is tried again.
+// AccountResolver finds the Mizan account an IBAN names; NewAccountResolver
+// asks the customers service. Errors other than ErrAccountNotFound are a
+// lookup that did not work and is tried again.
 type AccountResolver interface {
 	ResolveAccount(ctx context.Context, actor, iban string) (ResolvedAccount, error)
 }

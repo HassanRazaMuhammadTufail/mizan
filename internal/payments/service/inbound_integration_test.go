@@ -16,7 +16,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"google.golang.org/grpc/codes"
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
@@ -42,28 +41,6 @@ const (
 	potentialSender = "Mohammed Belqadir"         // two of its three tokens: a potential match
 	inRef           = "Rent December flat 12"
 )
-
-// customersDBResolver resolves a Mizan IBAN by reading the customers
-// database, exactly what the customers ResolveAccount RPC proposed in
-// docs/design/payments.md would read (customer_accounts by its unique
-// IBAN, and the customer's status). It stands in for that RPC, which does
-// not exist yet.
-type customersDBResolver struct{ db *pgxpool.Pool }
-
-func (r customersDBResolver) ResolveAccount(ctx context.Context, _, ib string) (ResolvedAccount, error) {
-	var (
-		out    ResolvedAccount
-		status string
-	)
-	err := r.db.QueryRow(ctx, `SELECT ca.customer_id, ca.ledger_account_id, ca.currency, c.status::text
-		FROM customers.customer_accounts ca JOIN customers.customers c ON c.id = ca.customer_id
-		WHERE ca.iban = $1`, ib).Scan(&out.CustomerID, &out.AccountID, &out.Currency, &status)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return out, ErrAccountNotFound
-	}
-	out.CustomerClosed = status == "closed"
-	return out, err
-}
 
 func testSanctions(t *testing.T) *sanctions.List {
 	t.Helper()

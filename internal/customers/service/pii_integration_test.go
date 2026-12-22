@@ -473,6 +473,13 @@ func TestNoPersonalDataInLogs(t *testing.T) {
 		_, _ = e.client.GetPaymentOriginator(e.as(Payments, "system:payments-recovery"), &customersv1.GetPaymentOriginatorRequest{
 			CustomerId: q[0].String(), LedgerAccountId: q[1].String(), PaymentId: uuid.NewString()})
 	}
+	// Accounts by IBAN: found, unknown, invalid, and from a customer actor.
+	unknown := unknownMizanIBAN(t)
+	secrets = append(secrets, ibanForms(unknown)...)
+	for _, v := range []string{e.ibanOf(t, a), unknown, "AE00" + e.ibanOf(t, b)[4:]} {
+		_, _ = e.client.ResolveAccount(e.as(Payments, "system:rail"), &customersv1.ResolveAccountRequest{Iban: v})
+		_, _ = e.client.ResolveAccount(e.as(Payments, "customer:sub-log-0"), &customersv1.ResolveAccountRequest{Iban: v})
+	}
 	for _, cid := range []uuid.UUID{a, b, listedID} {
 		if _, err := reveal(e, "user:staff-a", cid, "LOG-1"); err != nil {
 			t.Fatal(err)

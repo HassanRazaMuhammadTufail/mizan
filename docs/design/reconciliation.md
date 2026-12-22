@@ -35,7 +35,7 @@ reaches no outbound or inbound payment is its own item.
 | `amount_mismatch` | some | some | some | yes | rail net ≠ ledger net, the rail amount ≠ the payment amount, or currencies differ |
 | `missing_payment` | entries | no row with the UETR | (cannot be linked) | yes | missed inbound: the rail does not retry callbacks (payments' 500, or a 400 for a message the rail settled) |
 | `missing_on_rail` | nothing | the payment | a posting | yes | the ledger moved money for a payment the rail did not settle that day |
-| `missing_posting` | entries | the payment | nothing | yes | inbound stored but not credited (payments decision 41), an outbound whose ACSC was lost, a return the rail booked that payments refused (decision 43), a timing difference across the cut-off |
+| `missing_posting` | entries | the payment | nothing | yes | inbound stored but not credited yet (a dependency down, or crediting not configured: payments decision 41), an outbound whose ACSC was lost, a return the rail booked that payments refused (decision 43), a timing difference across the cut-off |
 | `ledger_without_payment` | – | no outbound/inbound payment | a posting | yes | anything else touching the rail settlement account |
 
 The checks run in this order, so each item has exactly one type: no payment →

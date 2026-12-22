@@ -72,6 +72,38 @@ func (q *Queries) FindCustomerByEmiratesIDIndex(ctx context.Context, arg FindCus
 	return items, nil
 }
 
+const getAccountByIBAN = `-- name: GetAccountByIBAN :one
+SELECT a.customer_id, a.ledger_account_id, a.iban, a.currency, a.product_code, c.status
+FROM customers.customer_accounts a
+JOIN customers.customers c ON c.id = a.customer_id
+WHERE a.iban = $1
+`
+
+type GetAccountByIBANRow struct {
+	CustomerID      uuid.UUID
+	LedgerAccountID uuid.UUID
+	Iban            string
+	Currency        string
+	ProductCode     string
+	Status          CustomersCustomerStatus
+}
+
+// The account with a Mizan IBAN (unique) and its customer's status, for
+// ResolveAccount. Nothing about the person.
+func (q *Queries) GetAccountByIBAN(ctx context.Context, iban string) (GetAccountByIBANRow, error) {
+	row := q.db.QueryRow(ctx, getAccountByIBAN, iban)
+	var i GetAccountByIBANRow
+	err := row.Scan(
+		&i.CustomerID,
+		&i.LedgerAccountID,
+		&i.Iban,
+		&i.Currency,
+		&i.ProductCode,
+		&i.Status,
+	)
+	return i, err
+}
+
 const getCustomer = `-- name: GetCustomer :one
 SELECT c.id, c.status, c.tier, c.full_name, c.date_of_birth, c.nationality, c.mobile, c.email,
        c.screening_status, c.enhanced_due_diligence, c.emirates_id_index_version, c.create_request_hash,

@@ -209,13 +209,15 @@ services:
       - ./internal/screening/testdata/pep.csv:/lists/pep.csv:ro
 
   # The payments service: internal transfers through the ledger, outbound
-  # payments over the rail simulator. It calls the ledger and customers with
+  # and inbound payments over the rail simulator. It calls the ledger and customers with
   # its "payments" certificate, submits pacs.008 to the rail over mutual TLS
-  # and takes the rail's pacs.002 on its callback listener (8443, compose
-  # network only, accepts only the "simulators" certificate).
-  # RAIL_SETTLEMENT_ACCOUNT_ID is the ledger's settlement:aani:AED account,
-  # whose id the ledger migration generates: `make payments-env` reads it
-  # into .secrets/payments.env after the migrations.
+  # and takes the rail's pacs.002 and other banks' pacs.008 on its callback
+  # listener (8443, compose network only, accepts only the "simulators"
+  # certificate). RAIL_SETTLEMENT_ACCOUNT_ID and RAIL_SUSPENSE_ACCOUNT_ID are
+  # the ledger's settlement:aani:AED and suspense:AED accounts, whose ids the
+  # ledger migrations generate: `make service-env` reads them into
+  # .secrets/payments.env after the migrations. Without the suspense account
+  # or the sanctions list, inbound payments are only stored, not credited.
   payments:
     profiles: [core]
     image: mizan/payments:${MIZAN_TAG:-dev}
@@ -256,6 +258,9 @@ services:
       # Events name an account at another bank by HMAC(key, IBAN), never the
       # IBAN (docs/design/events.md).
       COUNTERPARTY_REF_KEY_FILE: /run/secrets/payments_counterparty_ref_key
+      # Screens payees and the payers of inbound payments. The repository's
+      # synthetic list, the same one customers screens with.
+      SCREENING_UN_LIST: /lists/un_list.xml
       # The local stack pays a new payee at once so make smoke can add one and
       # pay it in the same run; the service's own default is 1h
       # (payments.md decision 40). To try the wait, set it for both:
@@ -277,6 +282,7 @@ services:
       - ./.certs/payments.crt:/certs/payments.crt:ro
       - ./.certs/payments.key:/certs/payments.key:ro
       - ./.certs/ca.crt:/certs/ca.crt:ro
+      - ./internal/screening/testdata/un_list.xml:/lists/un_list.xml:ro
 
   # The instant-payment rail simulator (internal/rail). Participants are in
   # deploy/rail/participants.json: Mizan (MIZNAEA0XXX, called back at

@@ -77,3 +77,11 @@ SELECT status, screening_status, full_name FROM customers.customers WHERE id = @
 -- theirs.
 SELECT iban FROM customers.customer_accounts
 WHERE customer_id = @customer_id AND ledger_account_id = @ledger_account_id;
+
+-- name: GetAccountByIBAN :one
+-- The account with a Mizan IBAN (unique) and its customer's status, for
+-- ResolveAccount. Nothing about the person.
+SELECT a.customer_id, a.ledger_account_id, a.iban, a.currency, a.product_code, c.status
+FROM customers.customer_accounts a
+JOIN customers.customers c ON c.id = a.customer_id
+WHERE a.iban = @iban;

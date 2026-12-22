@@ -73,10 +73,9 @@ func verifyEOD(st *State) error {
 	return nil
 }
 
-// verifyRecon: the outbound payment is matched (rail, payments and ledger
-// agree), and the only break that touches the smoke's money is its funding
-// posting, ledger_without_payment, as expected: it stands in for inbound
-// payments, which payments cannot credit yet, so no payment backs it.
+// verifyRecon: the outbound payment and every inbound one are matched (rail,
+// payments and ledger agree), the payment to an unknown IBAN is a returned
+// pair with nothing in the ledger, and no break touches the run's money.
 func verifyRecon(st *State) error {
 	step("recon report for %s", st.BusinessDate)
 	b, err := os.ReadFile(stateDir + "/recon.json")
@@ -92,7 +91,7 @@ func verifyRecon(st *State) error {
 		return fmt.Errorf("recon report is for %s, want %s", r.BusinessDate, st.BusinessDate)
 	}
 	mine := func(it recon.Item) bool {
-		if it.UETR == st.OutboundUETR || slices.Contains(st.PaymentIDs, it.PaymentID) {
+		if it.UETR == st.OutboundUETR || it.UETR == st.Returned.UETR || slices.Contains(st.PaymentIDs, it.PaymentID) {
 			return true
 		}
 		for _, t := range it.LedgerTxnIDs {
@@ -103,7 +102,12 @@ func verifyRecon(st *State) error {
 		return false
 	}
 	var problems []error
-	matched, funding, others := false, false, 0
+	// What each of the run's rail payments must be matched at.
+	want := map[string]int64{st.OutboundUETR: -st.OutboundMinor}
+	for _, in := range st.Inbound {
+		want[in.UETR] = in.Minor
+	}
+	rail, returned, others := len(want), false, 0
 	for _, it := range r.Items {
 		if !mine(it) {
 			if recon.IsBreak(it.Type) {
@@ -114,29 +118,28 @@ func verifyRecon(st *State) error {
 		outf("%-22s uetr=%s payment=%s ledger=%v rail entries=%d rail net=%s ledger net=%s\n", it.Type, it.UETR,
 			it.PaymentID, it.LedgerTxnIDs, it.RailEntries, aed(it.RailNetMinor), aed(it.LedgerNetMinor))
 		switch {
-		case it.UETR == st.OutboundUETR && it.Type == recon.TypeMatched:
-			if it.RailNetMinor != -st.OutboundMinor || it.LedgerNetMinor != -st.OutboundMinor {
-				problems = append(problems, fmt.Errorf("outbound %s matched with rail net %s, ledger net %s, want -%s",
-					it.UETR, aed(it.RailNetMinor), aed(it.LedgerNetMinor), aed(st.OutboundMinor)))
+		case it.Type == recon.TypeMatched && want[it.UETR] != 0:
+			if it.RailNetMinor != want[it.UETR] || it.LedgerNetMinor != want[it.UETR] {
+				problems = append(problems, fmt.Errorf("%s matched with rail net %s, ledger net %s, want %s",
+					it.UETR, aed(it.RailNetMinor), aed(it.LedgerNetMinor), aed(want[it.UETR])))
 			}
-			matched = true
-		case it.Type == recon.BreakLedgerWithoutPayment && slices.Equal(it.LedgerTxnIDs, []string{st.FundingTxn}) &&
-			it.LedgerNetMinor == st.FundingMinor:
-			funding = true
+			delete(want, it.UETR)
+		case it.Type == recon.TypeReturnedPair && it.UETR == st.Returned.UETR && len(it.LedgerTxnIDs) == 0 &&
+			it.RailEntries == 2 && it.RailNetMinor == 0:
+			returned = true
 		default:
 			problems = append(problems, fmt.Errorf("unexpected %s for this run's own money: uetr %s payment %s ledger %v",
 				it.Type, it.UETR, it.PaymentID, it.LedgerTxnIDs))
 		}
 	}
-	if !matched {
-		problems = append(problems, fmt.Errorf("the outbound payment (uetr %s) is not matched", st.OutboundUETR))
+	for uetr := range want {
+		problems = append(problems, fmt.Errorf("the payment with uetr %s is not matched", uetr))
 	}
-	if !funding {
-		problems = append(problems, fmt.Errorf("the funding posting %s is not the one expected ledger_without_payment of %s",
-			st.FundingTxn, aed(st.FundingMinor)))
+	if !returned {
+		problems = append(problems, fmt.Errorf("the payment to an unknown IBAN (uetr %s) is not a returned pair without a posting", st.Returned.UETR))
 	}
-	outf("this run's own money: outbound matched, funding ledger_without_payment (expected: it stands in for inbound "+
-		"payments); unexpected breaks: %d; breaks not this run's: %d\n", len(problems), others)
+	outf("this run's own money: %d of %d rail payments matched, the unknown IBAN's returned=%t; unexpected: %d; breaks not this run's: %d\n",
+		rail-len(want), rail, returned, len(problems), others)
 	return errors.Join(problems...)
 }
 

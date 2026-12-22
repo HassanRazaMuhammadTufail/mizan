@@ -7,8 +7,9 @@
 //	MIZAN_SERVICE        this service's name, normally "customers" (required)
 //	DATABASE_URL(_FILE)  Postgres DSN of a mizan_customers_app login, sslmode=verify-full (secret)
 //	GRPC_ADDR            gRPC listen address, default :9090
-//	HTTP_ADDR            health endpoints and /debug/vars (the expvar
-//	                     "customers_originator_reads"), default :8080
+//	HTTP_ADDR            health endpoints and /debug/vars (the expvars
+//	                     "customers_originator_reads" and
+//	                     "customers_account_resolutions"), default :8080
 //	TLS_CERT_FILE        the service's certificate (PEM), required for mutual TLS
 //	TLS_KEY_FILE         its private key (PEM)
 //	TLS_CA_FILE          the CA that every caller's client certificate must chain to
@@ -255,7 +256,9 @@ func run(ctx context.Context) error {
 	log.Info("screening lists loaded", "version", lists.Version(), "entries", lists.Entries())
 	originatorMetrics := service.NewOriginatorMetrics()
 	originatorMetrics.Publish(service.OriginatorMetricsName)
-	svc, err := service.New(service.Deps{OriginatorMetrics: originatorMetrics, Store: st, Kyc: st, Screening: st, Changes: st, Pii: st, RevealDailyCap: cc.RevealDailyCap, ChangeTTL: cc.ChangeTTL, Lists: lists, Ledger: ledger,
+	accountMetrics := service.NewAccountResolutionMetrics()
+	accountMetrics.Publish(service.AccountResolutionMetricsName)
+	svc, err := service.New(service.Deps{OriginatorMetrics: originatorMetrics, AccountResolutionMetrics: accountMetrics, Store: st, Kyc: st, Screening: st, Changes: st, Pii: st, RevealDailyCap: cc.RevealDailyCap, ChangeTTL: cc.ChangeTTL, Lists: lists, Ledger: ledger,
 		Verifier: service.MockIDVerifier{}, Sealer: cipher, Hasher: transit, Identity: identity, Logger: log})
 	if err != nil {
 		pool.Close()

@@ -12,6 +12,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store/sqlcgen"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel/oteltest"
@@ -42,8 +43,9 @@ func spanText(t *testing.T, spans tracetest.SpanStubs) string {
 }
 
 // TestNoPersonalDataInPaymentsSpans: traced AddPayee, CreateOutboundPayment
-// (through the ledger, customers and rail) and GetPayment export spans that
-// hold none of the payee's name, IBANs, BIC, or the payer's reference
+// (through the ledger, customers and rail), GetPayment and an inbound payment
+// (whose account customers looks up by IBAN) export spans that hold none of
+// the payee's or payer's name, IBANs, BIC, or the payer's reference
 // (ADR-007), and the spans are the ones that were meant to be there: the
 // payments server spans, the ledger and customers client spans, and the rail
 // call's client span.
@@ -69,15 +71,22 @@ func TestNoPersonalDataInPaymentsSpans(t *testing.T) {
 	}
 	e.payee(t, cid, sqlcgen.PaymentsScreeningStatusClear) // a second payee: its name is the same constant
 
+	creditor := e.ibanOf(t, acct)
+	in := e.inbound(t, creditor, clearSender, 30_00)
+	e.sendViaRail(t, in)
+	e.waitUETR(t, in.UETR, store.StateSettled)
+
 	time.Sleep(200 * time.Millisecond) // server spans end just after the reply
 	spans := exp.GetSpans()
-	var server, ledgerCall, customersCall, railCall bool
+	var server, ledgerCall, customersCall, lookupCall, railCall bool
 	for _, s := range spans {
 		switch {
 		case s.SpanKind == trace.SpanKindServer && s.Name == "mizan.payments.v1.PaymentService/CreateOutboundPayment":
 			server = true
 		case s.SpanKind == trace.SpanKindClient && strings.HasPrefix(s.Name, "mizan.ledger.v1.LedgerService/"):
 			ledgerCall = true
+		case s.SpanKind == trace.SpanKindClient && s.Name == "mizan.customers.v1.CustomerService/ResolveAccount":
+			lookupCall = true
 		case s.SpanKind == trace.SpanKindClient && strings.HasPrefix(s.Name, "mizan.customers.v1.CustomerService/"):
 			customersCall = true
 		case s.SpanKind == trace.SpanKindClient && s.Name == "POST":
@@ -89,12 +98,12 @@ func TestNoPersonalDataInPaymentsSpans(t *testing.T) {
 			}
 		}
 	}
-	if !server || !ledgerCall || !customersCall || !railCall {
+	if !server || !ledgerCall || !customersCall || !lookupCall || !railCall {
 		names := make([]string, len(spans))
 		for i, s := range spans {
 			names[i] = fmt.Sprintf("%s/%s", s.SpanKind, s.Name)
 		}
-		t.Fatalf("server %v ledger %v customers %v rail %v; spans: %v", server, ledgerCall, customersCall, railCall, names)
+		t.Fatalf("server %v ledger %v customers %v lookup %v rail %v; spans: %v", server, ledgerCall, customersCall, lookupCall, railCall, names)
 	}
 
 	text := spanText(t, spans)
@@ -108,6 +117,10 @@ func TestNoPersonalDataInPaymentsSpans(t *testing.T) {
 		"reference":            "Invoice 4471",
 		"payee id key":         "trace-payee",
 		"UETR":                 settled.GetUetr(),
+		"creditor IBAN":        creditor,
+		"payer IBAN":           in.Debtor.IBAN,
+		"payer name":           clearSender,
+		"payer reference":      inRef,
 	} {
 		if needle != "" && strings.Contains(text, needle) {
 			t.Errorf("an exported span contains the %s %q", what, needle)

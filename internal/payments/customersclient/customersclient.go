@@ -2,7 +2,8 @@
 // customers service's gRPC API: KYC state, customer status, accounts and
 // limits, and, for one outbound payment at a time, the originator details
 // its pacs.008 must carry (issue #128), which the caller uses and never
-// stores or logs (ADR-007). It speaks as service
+// stores or logs (ADR-007), and the account an inbound payment's IBAN names.
+// It speaks as service
 // "payments" (the certificate's name under mutual TLS) with the actor of
 // the payment's request and that customer's token, or a system actor for
 // recovery and the rail.
@@ -76,6 +77,13 @@ func (c *Client) KycStatus(ctx context.Context, actor string, customerID uuid.UU
 // Limits returns the limits that apply to the customer now.
 func (c *Client) Limits(ctx context.Context, actor string, customerID uuid.UUID) (*customersv1.GetCustomerLimitsResponse, error) {
 	return c.customers.GetCustomerLimits(as(ctx, actor), &customersv1.GetCustomerLimitsRequest{CustomerId: customerID.String()})
+}
+
+// ResolveAccount returns the customer account a Mizan IBAN belongs to, for
+// crediting an inbound payment. Only a job actor may ask. ACCOUNT_NOT_FOUND
+// if no customer account has it. The customers service audits every answer.
+func (c *Client) ResolveAccount(ctx context.Context, actor, iban string) (*customersv1.ResolveAccountResponse, error) {
+	return c.customers.ResolveAccount(as(ctx, actor), &customersv1.ResolveAccountRequest{Iban: iban})
 }
 
 // ResolveActor returns the customer bound to a customer actor
