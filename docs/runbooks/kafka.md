@@ -126,6 +126,13 @@ removed on exit. It expects, and exits non-zero unless it sees:
 
 It takes a few minutes: every check starts a JVM.
 
+It can run against a stack in use: it changes no topic, ACL or group a service
+uses. It does leave one plain-text record on `payments.events.v1` per run,
+which is not an event envelope. A running AML consumer writes it to its
+dead-letter table as `undecodable` and goes on. In CI it is the last step of
+the nightly stack workflow's smoke job (`.github/workflows/stack.yml`), after
+`make smoke` has put real events on the topic.
+
 ## Looking at topics: Kafka UI
 
 `make kafka-ui` (after `make up`) starts Kafka UI (kafbat v1.5.0, profile

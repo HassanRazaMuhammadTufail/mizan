@@ -71,6 +71,10 @@ jobs:
       - if: matrix.up
         run: make up
       - run: ${{ matrix.run }}
+      # The broker's TLS and ACLs (docs/runbooks/kafka.md). Last on this stack:
+      # it leaves an undecodable record on payments.events.v1.
+      - if: matrix.check == 'smoke'
+        run: make kafka-check
       - if: failure() && matrix.up
         run: scripts/ci-stack.sh logs ${{ matrix.check }}
       - if: failure()
