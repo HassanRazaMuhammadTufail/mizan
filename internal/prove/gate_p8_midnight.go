@@ -464,6 +464,36 @@ func (sv *Services) reconciler(ctx context.Context) (*recon.Reconciler, error) {
 // The scenario
 // ---------------------------------------------------------------------------
 
+// finishLeftovers runs recovery until no payment of an earlier scenario is
+// open. Some negative controls abandon one (p3-6's keeps a hold it never
+// recorded). This scenario's own recovery would otherwise finish it on a day
+// that was moved back: an extra payment in that day's reconciliation, and an
+// account whose entries go back in time, which the statements step refuses.
+func (sv *Services) finishLeftovers(ctx context.Context) error {
+	for deadline, first := time.Now().Add(30*time.Second), true; ; first = false {
+		var open []string
+		if err := sv.PaymentsAuditor.QueryRow(ctx, `SELECT coalesce(array_agg(id::text || ' ' || state::text ORDER BY id), '{}')
+			FROM payments.payments WHERE state IN ('created', 'held', 'sent', 'unknown') AND NOT (kind = 'inbound' AND state = 'held')`).Scan(&open); err != nil {
+			return fmt.Errorf("find open payments: %w", err)
+		}
+		if len(open) == 0 {
+			return nil
+		}
+		if first {
+			sv.emb.log.WarnContext(ctx, "finishing payments earlier scenarios left open", "payments", open)
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("earlier scenarios left payments recovery cannot finish: %v", open)
+		}
+		if _, err := sv.PaymentsSvc.RecoverStale(ctx); err != nil {
+			return fmt.Errorf("recovery: %w", err)
+		}
+		if !sleepCtx(ctx, 200*time.Millisecond) {
+			return ctx.Err()
+		}
+	}
+}
+
 type flight struct {
 	payer
 	name, id, uetr string
@@ -484,6 +514,9 @@ func scenarioMidnight(ctx context.Context, sv *Services, s *sc) (*GateControl, s
 	d := sv.midnight
 	d1, d2 := d.AddDate(0, 0, 1), d.AddDate(0, 0, 2)
 	day, next := d.Format(time.DateOnly), d1.Format(time.DateOnly)
+	if err := sv.finishLeftovers(ctx); err != nil {
+		return nil, "", err
+	}
 	if err := env.moveOpenDayBack(ctx, d); err != nil {
 		return nil, "", err
 	}

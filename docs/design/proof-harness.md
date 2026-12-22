@@ -93,7 +93,9 @@ The two phase 8 scenarios run last because they move the ledger's open day:
 p8-midnight closes three days, then p8-4 leaves it on the first of the
 current month. Before the first of them the harness SIGKILLs the ledger
 process, whose day-close job (cut-off 24:00 Dubai) would otherwise close the
-moved-back days by itself.
+moved-back days by itself. p8-midnight also finishes, through recovery, any
+payment an earlier scenario left open (p3-6's control abandons one), so that
+none is settled on a moved-back day.
 
 **What reconciliation says about p8-midnight.** Reconciliation joins one
 date's camt.053 with the ledger's postings of the same date and never pairs
