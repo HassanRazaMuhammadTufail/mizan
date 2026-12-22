@@ -157,6 +157,8 @@ type TransferView struct {
 	Receiver  string `json:"receiver"`
 	SettledOn string `json:"settled_on,omitempty"`
 	Returned  int64  `json:"returned_minor,omitempty"`
+	// ReturnReason is the pacs.004's reason code, once returned.
+	ReturnReason string `json:"return_reason,omitempty"`
 }
 
 // ControlHandler is the harness-facing API. It has no authentication: bind
@@ -203,7 +205,7 @@ func (r *Rail) ControlHandler() http.Handler {
 		views := []TransferView{}
 		for _, t := range r.Transfers() {
 			v := TransferView{UETR: t.UETR, State: t.State, Reason: t.Reason, Amount: t.Amount.Minor,
-				Currency: t.Amount.Currency, Sender: t.DebtorBIC, Receiver: t.CdtrBIC, Returned: t.Returned}
+				Currency: t.Amount.Currency, Sender: t.DebtorBIC, Receiver: t.CdtrBIC, Returned: t.Returned, ReturnReason: t.ReturnReason}
 			if !t.SettledOn.IsZero() {
 				v.SettledOn = t.SettledOn.Format("2006-01-02")
 			}
