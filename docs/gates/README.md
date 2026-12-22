@@ -13,9 +13,9 @@ here.
 | Phase | Document | Gate verdict | What stands in the way |
 |---|---|---|---|
 | 2. Customers | [phase-2.md](phase-2.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
-| 3. Payments and rail | [phase-3.md](phase-3.md) | NOT PASSED | XSD check runs locally only, not in CI (#92); inbound payments are not credited by the shipped binary (no IBAN lookup); no model-based saga test; no scenario for the daily-limit race or KYC expiring mid-payment |
+| 3. Payments and rail | [phase-3.md](phase-3.md) | NOT PASSED | Only the owner's acceptance: every criterion is met. One accepted risk (#219) and two known gaps are listed in the document |
 | 4. Outbox and Kafka | [phase-4.md](phase-4.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
-| 5. AML and the AI agent | [phase-5.md](phase-5.md) | NOT PASSED | Live model measured on 10 alerts only (#190): no accuracy figure; no single run goes alert, draft, approval, export; no rule precision/recall table; thresholds not per environment; goAML export not checked against the FIU's schema |
+| 5. AML and the AI agent | [phase-5.md](phase-5.md) | NOT PASSED | Live model measured on 10 alerts only (#190), larger run on hold: no accuracy figure; goAML export not checked against the UAE FIU's schema (no public copy found) |
 | 6. Console and Kong | [phase-6.md](phase-6.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
 | 7. Cards | [phase-7.md](phase-7.md) | NOT PASSED | Card events reach Kafka on `make up` (#195), but nothing consumes `cards.events.v1` and AML does not read it |
 | 8. End of day | [phase-8.md](phase-8.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
