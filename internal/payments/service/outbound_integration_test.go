@@ -18,8 +18,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/fraud"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
@@ -152,17 +154,23 @@ func newOutboundEnvTraced(t *testing.T, tp *otel.Provider) *env {
 }
 
 // originatorSwitch counts GetPaymentOriginator calls and can make them fail
-// as if the customers service were down.
+// as if the customers service were down, or refuse as it refuses a frozen
+// customer.
 type originatorSwitch struct {
 	Customers
-	down  atomic.Bool
-	calls atomic.Int64
+	down   atomic.Bool
+	refuse atomic.Bool
+	calls  atomic.Int64
 }
 
 func (c *originatorSwitch) PaymentOriginator(ctx context.Context, actor string, cid, acct, pid uuid.UUID) (customersclient.Originator, error) {
 	c.calls.Add(1)
 	if c.down.Load() {
 		return customersclient.Originator{}, status.Error(codes.Unavailable, "customers is down")
+	}
+	if c.refuse.Load() {
+		return customersclient.Originator{}, customerserr.WithMetadata(codes.FailedPrecondition,
+			customersv1.ErrorReason_ERROR_REASON_ORIGINATOR_NOT_ALLOWED, "refused by the test", map[string]string{"cause": "customer_frozen"})
 	}
 	return c.Customers.PaymentOriginator(ctx, actor, cid, acct, pid)
 }

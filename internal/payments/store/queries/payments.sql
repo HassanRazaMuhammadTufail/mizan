@@ -38,10 +38,19 @@ RETURNING *;
 
 -- name: SetRailStatus :one
 -- Records a pacs.002 status without a state change (ACCP, PDNG), or ahead
--- of one. No row if the payment is not in state.
+-- of one. No row if the payment is not in state, or was refused meanwhile.
 UPDATE payments.payments
 SET rail_status = @rail_status, rail_reason_code = sqlc.narg(rail_reason_code)
-WHERE id = @id AND state = @state
+WHERE id = @id AND state = @state AND refused_reason IS NULL
+RETURNING *;
+
+-- name: RecordRefusal :one
+-- Records, before the hold is released, that a held payment was refused and
+-- why (00007). No row if it is not held, already refused, or the rail has
+-- given a status for it: whoever came first decides.
+UPDATE payments.payments
+SET refused_reason = @refused_reason::text
+WHERE id = @id AND state = 'held' AND refused_reason IS NULL AND rail_status IS NULL
 RETURNING *;
 
 -- name: ListOpenPayments :many

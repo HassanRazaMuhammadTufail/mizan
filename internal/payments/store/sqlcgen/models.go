@@ -364,6 +364,7 @@ type PaymentsPayment struct {
 	ScreeningListVersion   pgtype.Text
 	LedgerSuspenseTxnID    pgtype.UUID
 	CreditorCustomerID     pgtype.UUID
+	RefusedReason          pgtype.Text
 }
 
 type PaymentsPaymentApproval struct {

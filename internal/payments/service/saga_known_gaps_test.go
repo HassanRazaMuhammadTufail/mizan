@@ -4,17 +4,15 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 	"testing"
 
-	"github.com/google/uuid"
 	"google.golang.org/grpc/codes"
 
-	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
-	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/ledgererr"
-	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store/sqlcgen"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
 
 // Reproductions of defects that are known and not fixed. They fail today,
@@ -26,90 +24,41 @@ func knownGap(t *testing.T, what string) {
 	}
 }
 
-// TestReleasedHoldIsNeverSent: a held payment is refused, the ledger
-// releases its hold, and the ledger's answer is lost, so the payment is
-// still held. The next attempt must not send it: there is no hold left to
-// settle. Today it does when the refusal has gone away meanwhile, the rail
-// settles, and the customer is never charged.
-func TestReleasedHoldIsNeverSent(t *testing.T) {
-	knownGap(t, "a payment whose hold was released, but not recorded as voided, is sent to the rail.")
+// TestReleasedHoldOfAChangedPayeeIsNeverSent: the payee's screening changes
+// between the ledger's hold and recording it, so holdOutbound releases the
+// hold and rejects the payment. If the ledger's answer to the release is
+// lost the payment stays created and approved; once the payee is clear
+// again the next attempt gets the same, released, hold back and sends it.
+// The same shape as decision 67, in the step before held.
+func TestReleasedHoldOfAChangedPayeeIsNeverSent(t *testing.T) {
+	knownGap(t, "a payment whose hold was released because its payee changed is sent if the payee is cleared again.")
 	y := newSagaSystem(t)
 	ctx := context.Background()
-	setStatus := func(t *testing.T, cid uuid.UUID, st string) {
+	cid, acct := y.customer(t, true, 1000_00)
+	payee := y.payee(t, cid, sqlcgen.PaymentsScreeningStatusClear)
+	screen := func(st sqlcgen.PaymentsScreeningStatus) {
 		t.Helper()
-		if _, err := y.cdb.Super.Exec(ctx, `BEGIN; SELECT set_config('mizan.service', 'customers', true), set_config('mizan.actor', 'system:test', true);
-			UPDATE customers.customers SET status = '`+st+`' WHERE id = '`+cid.String()+`'; COMMIT`); err != nil {
+		if _, err := y.store.RecordPayeeScreening(ctx, db.Identity{Service: "payments", Actor: "system:screening"}, payee, st, "test"); err != nil {
 			t.Fatal(err)
 		}
 	}
-	for name, c := range map[string]struct {
-		crash         string // where the first attempt stops
-		refuse, allow func(t *testing.T, cid uuid.UUID)
-	}{
-		"the originator is refused, then allowed": {"before_send",
-			func(t *testing.T, cid uuid.UUID) { setStatus(t, cid, "suspended") },
-			func(t *testing.T, cid uuid.UUID) { setStatus(t, cid, "active") }},
-		"the rail refuses the message, then accepts it": {"before_send",
-			func(*testing.T, uuid.UUID) { y.script.set(railRefuse) },
-			func(*testing.T, uuid.UUID) { y.script.set(railAccept) }},
-	} {
-		t.Run(name, func(t *testing.T) {
-			const fund, amount = 1000_00, 100_00
-			cid, acct := y.customer(t, true, fund)
-			payee := y.payee(t, cid, sqlcgen.PaymentsScreeningStatusClear)
-			recoverOnce := func(f ledgerFault) {
-				t.Helper()
-				if err := y.passLease(ctx); err != nil {
-					t.Fatal(err)
-				}
-				y.ledgerFaults.fault.Store(&f)
-				defer y.ledgerFaults.fault.Store(nil)
-				if _, err := y.svc.RecoverStale(ctx); err != nil {
-					t.Fatal(err)
-				}
-			}
-			key := "gap-" + cid.String()
-			y.crashAt.Store(&c.crash)
-			_, err := y.client.CreateOutboundPayment(asCustomer(cid), outReq(key, cid, acct, payee, amount))
-			y.crashAt.Store(nil)
-			wantReason(t, err, codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
-			var id, uetr, e2e string
-			if err := y.pdb.Super.QueryRow(ctx, `SELECT id::text, uetr, end_to_end_id FROM payments.payments WHERE customer_id = $1`, cid).
-				Scan(&id, &uetr, &e2e); err != nil {
-				t.Fatal(err)
-			}
+	point := "after_hold"
+	y.crashAt.Store(&point)
+	_, err := y.client.CreateOutboundPayment(asCustomer(cid), outReq("payee-gap", cid, acct, payee, 100_00))
+	y.crashAt.Store(nil)
+	wantReason(t, err, codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
+	pid := y.onlyPayment(t, cid)
 
-			c.refuse(t, cid)
-			recoverOnce(ledgerLost)
-			if p := y.get(t, id); p.GetState() != paymentsv1.PaymentState_PAYMENT_STATE_HELD || y.ledgerTxns(t, id, "void") != 1 {
-				t.Fatalf("setup: %s with %d voids, want held with its hold released", p.GetState(), y.ledgerTxns(t, id, "void"))
-			}
-			c.allow(t, cid)
-			recoverOnce(ledgerOK)
-
-			y.script.mu.Lock()
-			atRail := y.script.has[uetr]
-			y.script.mu.Unlock()
-			p := y.get(t, id)
-			if !atRail {
-				if p.GetState() != paymentsv1.PaymentState_PAYMENT_STATE_VOIDED {
-					t.Fatalf("not sent, and %s; want voided", p.GetState())
-				}
-				return
-			}
-			// The harm: the rail settles it and Mizan cannot charge for it.
-			_, serr := y.svc.ApplyStatusReport(ctx, iso20022.StatusReport{OriginalUETR: uetr, OriginalEndToEndID: e2e, Status: iso20022.StatusACSC})
-			_, lerr := y.ledgerFaults.SettleHold(ctx, "system:test", ledgerclient.Resolve{PaymentID: uuid.MustParse(id),
-				HoldID: uuid.MustParse(p.GetLedgerHoldId()), CounterpartyRef: p.GetCounterpartyIbanMasked()})
-			for range 3 {
-				recoverOnce(ledgerOK)
-			}
-			posted, pending := y.balances(t, acct)
-			t.Errorf("sent to the rail with its hold released. The rail's ACSC: error %v. SettleHold answers %s (want for the harm: %s). "+
-				"After three more recovery passes the payment is %s, %s, and the customer has %d posted, %d held of %d: charged %d of %d.",
-				serr, ledgererr.Reason(lerr), ledgererr.ReasonName(ledgerv1.ErrorReason_ERROR_REASON_HOLD_NOT_OPEN),
-				y.get(t, id).GetState(), y.get(t, id).GetRailStatus(), posted, pending, fund, fund-posted, amount)
-		})
+	screen(sqlcgen.PaymentsScreeningStatusPotentialMatch)
+	y.recoverWith(t, ledgerVoidLost)
+	if p := y.get(t, pid); p.GetState() != paymentsv1.PaymentState_PAYMENT_STATE_CREATED || y.ledgerTxns(t, pid, "void") != 1 {
+		t.Fatalf("setup: %s with %d voids, want created with its hold released", p.GetState(), y.ledgerTxns(t, pid, "void"))
+	}
+	screen(sqlcgen.PaymentsScreeningStatusClear)
+	y.recoverWith(t, ledgerOK)
+	if p := y.get(t, pid); y.script.holds(p.GetUetr()) {
+		posted, pending := y.balances(t, acct)
+		t.Errorf("at the rail with its hold released: %s, the customer has %d posted, %d held", p.GetState(), posted, pending)
 	}
 }
 
@@ -155,5 +104,39 @@ func TestBlockedUnknownPaymentsDoNotStarveRecovery(t *testing.T) {
 	}
 	if state != "sent" {
 		t.Errorf("after %d recovery passes behind %d blocked payments, another customer's payment is still %s", passes, recoveryBatch, state)
+	}
+}
+
+// TestKnownRiskRefusedAfterACrashedSend records what happens today in the
+// case accepted as decision 68 (issue #219): the process dies right after
+// the send, and customers refuses the originator before recovery runs. The
+// payment is voided although the rail has it, so when the rail settles, the
+// bank has paid and the customer is not charged. The rail's ACSC is an
+// incident, which detects the loss and does not prevent it. This test passes
+// because the loss happens; whoever closes #219 changes it.
+func TestKnownRiskRefusedAfterACrashedSend(t *testing.T) {
+	y := newSagaSystem(t)
+	const fund = 1000_00
+	cid, acct := y.customer(t, true, fund)
+	payee := y.payee(t, cid, sqlcgen.PaymentsScreeningStatusClear)
+	point := "after_send"
+	y.crashAt.Store(&point)
+	_, err := y.client.CreateOutboundPayment(asCustomer(cid), outReq("risk-219", cid, acct, payee, 100_00))
+	y.crashAt.Store(nil)
+	wantReason(t, err, codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
+	p := y.get(t, y.onlyPayment(t, cid))
+	if p.GetState() != paymentsv1.PaymentState_PAYMENT_STATE_HELD || !y.script.holds(p.GetUetr()) {
+		t.Fatalf("setup: %s, at the rail: %v; want held and at the rail", p.GetState(), y.script.holds(p.GetUetr()))
+	}
+	y.originators.refuse.Store(true)
+	y.recoverWith(t, ledgerOK)
+	res, err := y.svc.ApplyStatusReport(context.Background(), iso20022.StatusReport{OriginalUETR: p.GetUetr(),
+		OriginalEndToEndID: p.GetEndToEndId(), Status: iso20022.StatusACSC})
+	if err != nil || res != StatusIncident || !strings.Contains(y.logs.String(), `"incident":"acsc_after_void"`) {
+		t.Errorf("the rail's ACSC: %q, %v; want an incident, logged", res, err)
+	}
+	posted, pending := y.balances(t, acct)
+	if s := y.get(t, p.GetId()).GetState(); s != paymentsv1.PaymentState_PAYMENT_STATE_VOIDED || posted != fund || pending != 0 {
+		t.Errorf("%s, %d posted, %d held; today the payment is voided and the customer not charged (#219)", s, posted, pending)
 	}
 }
