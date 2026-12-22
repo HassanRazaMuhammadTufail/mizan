@@ -345,6 +345,64 @@ func TestPaymentsSchema(t *testing.T) {
 		wantErr(t, err, store.ErrTransitionNotAllowed)
 	})
 
+	t.Run("a held payment's refusal is recorded before it is voided, and only voids it (00007)", func(t *testing.T) {
+		held := func(name string) store.Payment {
+			p, err := move(newOutbound(t, name), store.StateCreated, store.StateHeld,
+				func(tr *store.Transition) { tr.LedgerHoldID = id(uuid.New()) })
+			if err != nil {
+				t.Fatal(err)
+			}
+			return p
+		}
+		void := func(reason string) func(*store.Transition) {
+			return func(tr *store.Transition) { tr.LedgerVoidID, tr.Reason = id(uuid.New()), txt(reason) }
+		}
+		p := held("refused-1")
+		_, err := move(p, store.StateHeld, store.StateVoided, void("rail_refused"))
+		wantErr(t, err, store.ErrRefusalRule) // not recorded yet
+		if p, err = st.RecordRefusal(ctx, svc, p.ID, "rail_refused"); err != nil || p.State != store.StateHeld || p.Reason.Valid {
+			t.Fatalf("%+v, %v", p, err)
+		}
+		_, err = st.RecordRefusal(ctx, svc, p.ID, "originator_customer_frozen")
+		wantErr(t, err, store.ErrStaleState)
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET refused_reason = 'other' WHERE id = $1`, p.ID), "MP008")
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET refused_reason = NULL WHERE id = $1`, p.ID), "MP008")
+		for _, to := range []store.PaymentState{store.StateSent, store.StateUnknown} {
+			_, err = move(p, store.StateHeld, to, nil)
+			wantErr(t, err, store.ErrRefusalRule)
+		}
+		_, err = move(p, store.StateHeld, store.StateSettled, func(tr *store.Transition) {
+			tr.LedgerTxnID, tr.RailStatus = id(uuid.New()), rail(sqlcgen.PaymentsRailStatusACSC)
+		})
+		wantErr(t, err, store.ErrRefusalRule)
+		_, err = st.SetRailStatus(ctx, svc, sqlcgen.SetRailStatusParams{ID: p.ID, State: store.StateHeld, RailStatus: rail(sqlcgen.PaymentsRailStatusACSC)})
+		wantErr(t, err, store.ErrStaleState)
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET rail_status = 'ACSC' WHERE id = $1`, p.ID), "MP015")
+		_, err = move(p, store.StateHeld, store.StateVoided, void("another_reason"))
+		wantErr(t, err, store.ErrRefusalRule)
+		if _, err = move(p, store.StateHeld, store.StateVoided, void("rail_refused")); err != nil {
+			t.Fatal(err)
+		}
+
+		// The rail's status came first: no refusal; its RJCT voids as before.
+		p = held("refused-2")
+		if p, err = st.SetRailStatus(ctx, svc, sqlcgen.SetRailStatusParams{ID: p.ID, State: store.StateHeld,
+			RailStatus: rail(sqlcgen.PaymentsRailStatusRJCT), RailReasonCode: txt("AC04")}); err != nil {
+			t.Fatal(err)
+		}
+		_, err = st.RecordRefusal(ctx, svc, p.ID, "rail_refused")
+		wantErr(t, err, store.ErrStaleState)
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET refused_reason = 'rail_refused' WHERE id = $1`, p.ID), "MP015")
+		if _, err = move(p, store.StateHeld, store.StateVoided, void("rail_rejected")); err != nil {
+			t.Fatal(err)
+		}
+		// Only a held payment is refused this way.
+		p = newOutbound(t, "refused-3")
+		_, err = st.RecordRefusal(ctx, svc, p.ID, "rail_refused")
+		wantErr(t, err, store.ErrStaleState)
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET refused_reason = 'rail_refused' WHERE id = $1`, p.ID), "MP015")
+	})
+
 	t.Run("transition table", func(t *testing.T) {
 		rows, err := d.App.Query(ctx, `SELECT kind || ':' || from_state || '>' || to_state FROM payments.payment_transitions`)
 		if err != nil {

@@ -106,8 +106,9 @@ Rules the database enforces beyond the table:
 - An outbound payment settles only with `ACSC`, and is **never voided after
   `ACSC`**.
 - From `sent` or `unknown`, `voided` needs `RJCT`. From `held` (the rail
-  refused the submission outright, so it never had it) a void needs only a
-  reason code.
+  refused the submission outright, so it never had it, or customers refused
+  the originator) a void needs the refusal on record first (`refused_reason`,
+  00007, MP015), and a payment with one can only be voided.
 - `rejected` and `voided` need a `reason` code (never free text).
 - An outbound payment's hold is placed only for a live payee screened `clear`
   (MP006).
@@ -437,7 +438,8 @@ with the payment in `Begin`.
 |---|---|---|---|
 | `created`, no approval | key claimed, payment row committed | KYC, status, account, payee clear, limits → approval (request, retry, recovery) | refusal → `rejected` + key `failed` |
 | `created`, approved | approval committed (00003: no hold without it) | `CreateHold` (no `expires_at`), then record `held` | funds/frozen → `rejected` + key `failed`; ok → `held` |
-| `held` | hold in the ledger, maybe at the rail (crash after send) | customers `GetPaymentOriginator`, then submit pacs.008 | customers silent → stays `held`, nothing sent (`UNAVAILABLE`); originator refused → `VoidHold` → `voided` (`originator_<cause>`), nothing sent; 202 → `sent`; no answer/5xx/408/429/409 → `unknown`; other 4xx or unbuildable → `VoidHold` → `voided` (`rail_refused` / `message_invalid`) |
+| `held` | hold in the ledger, maybe at the rail (crash after send) | customers `GetPaymentOriginator`, then submit pacs.008 | customers silent → stays `held`, nothing sent (`UNAVAILABLE`); originator refused → refusal recorded (`originator_<cause>`), nothing sent; 202 → `sent`; no answer/5xx/408/429/409 → `unknown`; other 4xx or unbuildable → refusal recorded (`rail_refused` / `message_invalid`) |
+| `held` + refusal recorded | refused; the hold may already be released | `VoidHold`, then record `voided` with that reason (request, retry, recovery); neither customers nor the rail is asked again | `voided` |
 | `held`/`sent`/`unknown` + ACSC recorded | rail settled | `SettleHold` into the settlement account → `settled` (callback, retry, recovery) | `settled` |
 | `held`/`sent`/`unknown` + RJCT recorded | rail rejected | `VoidHold` → `voided` (`rail_rejected`) | `voided` |
 | `sent` | rail acknowledged | wait for pacs.002; after the lease with no final status → `unknown` (recovery) | |
@@ -461,7 +463,8 @@ so two concurrent reports serialise and the loser re-reads.
 |---|---|---|---|
 | `created`, `rejected` (never sent) | incident | incident | incident |
 | `held` / `sent` / `unknown`, no final status | record, settle → `settled` (late ACSC after `unknown` settles) | record, void → `voided` | record; `held`/`unknown` → `sent` |
-| same, ACSC recorded | duplicate; finish the settle if a crash left it | **incident** (conflicting final), not applied | stale, ignored |
+| `held`, refusal recorded | **incident** (`acsc_after_refusal`), not applied | ignored | ignored |
+| `held` / `sent` / `unknown`, ACSC recorded | duplicate; finish the settle if a crash left it | **incident** (conflicting final), not applied | stale, ignored |
 | same, RJCT recorded | **incident**, not applied | duplicate; finish the void if left | stale, ignored |
 | `settled` / `returned` | duplicate, ignored | **incident: RJCT after ACSC**, refused and logged | stale (out of order), ignored |
 | `voided` after RJCT | **incident: ACSC after void** | duplicate | stale |
@@ -503,9 +506,11 @@ inquiry the rail offers (resubmission).
 | `held` recorded, not sent (`before_send`) | `held`, key in progress | recovery or retry sends once | 1 | 1 |
 | customers does not answer `GetPaymentOriginator` | `held`, key in progress, nothing sent | retry or recovery asks again, then sends | 1 | 0, then 1 |
 | customers refuses the originator (account not theirs, frozen, suspended, closed, KYC lapsed) | `voided` (`originator_<cause>`), hold released, key completed | answer replayed | 1 (voided) | 0 |
-| sent, answer not recorded (`after_send`) | `held`; rail has the UETR | resubmits the same UETR: rail answers 202 without processing again; its pacs.002 settles | 1 | 1 (one record, position debited once) |
+| sent, answer not recorded (`after_send`) | `held`; rail has the UETR | resubmits the same UETR: rail answers 202 without processing again; its pacs.002 settles. **Known risk:** if customers refuses the originator before that resubmission, the payment is voided although the rail has it: the bank pays and the customer is not charged (decision 68, #219) | 1 | 1 (one record, position debited once) |
 | submission timed out / 5xx | `unknown`, hold kept | poll resubmits until the rail answers | 1 | ≤1 |
 | rail refused the message (4xx, not 409) from `held` | `voided` | answer replayed | 1 (voided) | 0 |
+| refusal recorded, hold not released (`after_refusal`) | `held`, refused | releases the hold, `voided`; nothing sent or asked | 1 (voided) | 0 |
+| hold released after a refusal, not recorded | `held`, refused | `VoidHold` replays, then `voided`; nothing sent or asked | 1 (voided) | 0 |
 | pacs.002 recorded, ledger step not done | final rail status in `held`/`sent`/`unknown` | callback re-delivery, retry or recovery finishes with the same settle/void key | 1 | 1 |
 | ledger settled, not recorded | as above | `SettleHold` replays, then `settled` | 1 settle | 1 |
 | payment past `held`, key not completed | key in progress | retry or recovery completes it | 1 | 1 |
@@ -608,6 +613,64 @@ is outside Mizan. Every resubmission rebuilds the same message: the name is
 not changeable through any RPC and the IBAN belongs to the account, and the
 rail's duplicate fingerprint uses IBANs, not names, anyway.
 
+### Known gaps
+
+Both are reproduced by skipped tests in `saga_known_gaps_test.go`
+(`SAGA_KNOWN_GAPS=1` runs them, and they fail). Neither is fixed.
+
+- **A hold released because the payee changed.** `CreateHold` succeeds, then
+  the payee's screening changes, so the database refuses `created -> held` and
+  the saga releases the hold and rejects the payment. If the ledger's answer
+  to the release is lost, the payment stays `created` and approved. If the
+  payee is cleared again before the next attempt, `CreateHold` replays the
+  same, released, hold and the payment is sent without one: decision 67's
+  defect, one step earlier.
+- **Blocked payments can starve recovery.** A pass takes the 100 open payments
+  unchanged longest. An `unknown` payment whose originator is refused, or whose
+  resubmission the rail refuses, is looked at and not changed, so it stays at
+  the front. A hundred of them keep recovery from every other payment.
+
+### Migration 00007: the refusal before the release
+
+`payments.payments.refused_reason` (a reason code, set once, MP008): a held
+outbound payment was refused, and why. Written before `VoidHold` is called.
+A trigger enforces the order (MP015):
+
+- it is recorded only in `held`, and only while the rail has given no status;
+- a payment that has it takes no rail status and moves only to `voided`, with
+  the same reason;
+- `held -> voided` without it is refused, except on a recorded RJCT.
+
+It is a column and not a state: a state would change the public
+`PaymentState`, and until its hold is released the payment is held as far as
+the customer can tell. It is not the `reason` column, which by its constraint
+only a rejected or voided payment has. App: UPDATE of the column; reader and
+auditor SELECT. The API does not return it; `reject_reason` appears when the
+payment is `voided`, as before.
+
+**What it fixes.** The hold used to be released first and the void recorded
+second. If the ledger's answer was lost, or the process died, between the
+two, the payment stayed `held` and recovery decided again. When the refusal
+had gone away meanwhile (KYC renewed, a freeze lifted, a rail that now takes
+the message) it sent a payment whose hold was gone: the rail settled,
+`SettleHold` answered HOLD_NOT_OPEN, and the customer was never charged.
+
+**Two attempts at once.** The key's lease normally keeps one attempt per
+payment. If a slow one overlaps another, whoever records first decides: a
+rail status recorded first stops the refusal (the payment goes on from that
+status), and a refusal recorded first stops the status. An attempt that got a
+202 for a payment refused meanwhile logs the incident `sent_after_refusal`
+and finishes the void, and an ACSC then is `acsc_after_refusal` or, once
+voided, `acsc_after_void`: the money has left, the customer is not charged,
+and a person must act.
+
+**What it does not fix.** It stops a refused payment from being sent later. A
+payment that was already sent, by an attempt that died before recording it,
+can still be refused and voided: decision 68.
+
+A payment left `held` by the old code with its hold already released is not
+found by the migration (the hold is the ledger's to know).
+
 ### A suspension racing the send (issue #169, item 2)
 
 The originator read and the send are two steps. customers checks the
@@ -623,7 +686,12 @@ a payment that did not leave in that first attempt is refused (`voided`, or
 send can slip. One case looks stopped but is not: a crash right after the
 send (`after_send` in the failure table) leaves the payment `held` although
 the rail has it, and recovery's second read, refused after the freeze, voids
-it (`originator_<cause>`) while the money still leaves.
+it (`originator_<cause>`) while the money still leaves. In that case the hold
+is released, so when the rail settles **the bank has paid and the customer is
+never charged**. The rail's ACSC is then an incident (`acsc_after_refusal` or
+`acsc_after_void`), which shows the loss and does not prevent it. It is a
+known risk of its own: decision 68,
+[issue #219](https://github.com/HassanRazaMuhammadTufail/mizan/issues/219).
 
 **Accepted, not closed** (decision 66). Closing it needs a lease that
 customers honours until payments reports the send (customers refuses to
@@ -1135,7 +1203,7 @@ Down revokes it and drops the schema.
 
 | Role | payments | payees | idempotency_keys | payment_events, transitions | audit_log |
 |---|---|---|---|---|---|
-| app | SELECT; INSERT of the fields it supplies; UPDATE of state, ledger ids, rail status, reason | SELECT; INSERT; UPDATE of screening and `deleted_at` | SELECT; INSERT; UPDATE of state, response, payment id, `locked_at`; DELETE (expired only) | SELECT | SELECT; rows only through `audit()` |
+| app | SELECT; INSERT of the fields it supplies; UPDATE of state, ledger ids, rail status, reason, refused reason | SELECT; INSERT; UPDATE of screening and `deleted_at` | SELECT; INSERT; UPDATE of state, response, payment id, `locked_at`; DELETE (expired only) | SELECT | SELECT; rows only through `audit()` |
 | reader | masked columns only | masked columns only | no hash or response | SELECT | none |
 | auditor | as reader | as reader | as reader | SELECT | SELECT, `verify_audit()` |
 
@@ -1149,7 +1217,9 @@ MP002 idempotency key final or set-once; MP003 identity missing; MP004
 not yet expired; MP006 payee not usable; MP007 return not allowed; MP008
 set-once field; MP009, MP010, MP011 single, daily, monthly limit exceeded;
 MP012 approval not allowed, or an internal payment settled without one;
-MP014 fraud decision not allowed, or an approval without a fraud `allow`.
+MP014 fraud decision not allowed, or an approval without a fraud `allow`;
+MP015 a refused payment can only be voided, and a held one only once its
+refusal is recorded (or on RJCT).
 
 `payment_approvals` (00002): app SELECT and INSERT of the three limits only
 (customer, currency, amount, day and totals are set by the trigger); reader
@@ -1442,3 +1512,28 @@ and auditor SELECT (no personal data in it).
     `console/src/api/freeze.ts`, tested in `test/unit/freeze.test.ts` and the
     e2e test "a sanctions freeze lists ..."); staff ask the beneficiary bank
     for a return, booked as a pacs.004.
+67. **A refusal is recorded before the hold is released** (chosen by the owner
+    on 2026-12-22). `refused_reason` is written while the payment is still
+    `held`; then the hold is released; then `voided` is recorded. From the
+    first step on nobody is asked again and the database lets the payment
+    only be voided (00007, MP015). The other option was to check that the hold
+    is still open before every send: one more ledger call on every payment, a
+    check and a send that are still two steps, and the decision to refuse
+    still not on record. Tested in `refusal_integration_test.go` and by
+    the store test of 00007.
+68. **A payment refused after a crashed send is a known risk** (accepted by the
+    owner on 2026-12-22, tracked in
+    [issue #219](https://github.com/HassanRazaMuhammadTufail/mizan/issues/219)).
+    The process dies right after the send, so the payment is still `held`
+    although the rail has it. Customers refuses the originator before recovery
+    runs (a freeze, a suspension, KYC run out). Recovery records the refusal,
+    releases the hold and voids the payment. The rail settles it: the bank has
+    paid and the customer is never charged. The ACSC is logged as an incident,
+    `acsc_after_refusal` or `acsc_after_void`. That detects the loss and does
+    not prevent it; recovering the money is manual ("Recovery path" above).
+    It needs both the crash, in the moment between the rail's answer and
+    recording it, and a new refusal before the next attempt. Possible fix, not
+    built: record "about to send" before the submission, and when a payment
+    that may have been sent is refused, keep its hold and move it to `unknown`
+    instead of voiding it. `TestKnownRiskRefusedAfterACrashedSend` records
+    today's behaviour.

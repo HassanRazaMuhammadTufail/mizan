@@ -103,6 +103,16 @@ func (s *Service) applyStatus(ctx context.Context, id db.Identity, p store.Payme
 		return StatusStale, nil
 	}
 
+	if p.RefusedReason.Valid {
+		// Held and refused: it is being voided and its hold may be gone.
+		// The same answers as once it is voided.
+		if st == store.RailACSC {
+			s.incident(ctx, "acsc_after_refusal", p, string(st))
+			return StatusIncident, nil
+		}
+		return StatusStale, nil
+	}
+
 	// held, sent or unknown: the hold is in place.
 	if cur == store.RailACSC || cur == store.RailRJCT {
 		switch {

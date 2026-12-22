@@ -57,6 +57,7 @@ type Store interface {
 	Complete(ctx context.Context, id db.Identity, ref store.KeyRef, r store.Response) (store.IdempotencyKey, error)
 	GetPaymentByUETR(ctx context.Context, id db.Identity, uetr string) (store.Payment, error)
 	SetRailStatus(ctx context.Context, id db.Identity, u store.RailStatusUpdate) (store.Payment, error)
+	RecordRefusal(ctx context.Context, id db.Identity, paymentID uuid.UUID, reason string) (store.Payment, error)
 	GetPayee(ctx context.Context, id db.Identity, payeeID uuid.UUID) (store.Payee, error)
 	ListCustomerPayments(ctx context.Context, id db.Identity, customerID uuid.UUID, accountIDs []uuid.UUID,
 		after store.PageCursor, limit int32) ([]store.Payment, error)

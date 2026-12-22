@@ -87,6 +87,10 @@ var (
 	// is not a created internal or outbound payment, or an internal payment
 	// would settle without an approval.
 	ErrApprovalNotAllowed = errors.New("store: approval not allowed")
+	// ErrRefusalRule is raised by the database (MP015): a payment whose
+	// refusal is recorded can only be voided, and a held one is voided only
+	// after that (or on the rail's RJCT).
+	ErrRefusalRule = errors.New("store: a refused payment can only be voided, and only once its refusal is recorded")
 	// ErrInboundRule is raised by the database (MP013): an inbound payment
 	// credited without a clear screening, held without a potential match,
 	// or a pacs.004 owed for a payment that is not a rejected inbound one.
@@ -177,6 +181,8 @@ func mapErr(err error) error {
 		return ErrInboundRule
 	case "MP014":
 		return ErrFraudRule
+	case "MP015":
+		return ErrRefusalRule
 	}
 	return err
 }
@@ -499,8 +505,25 @@ const (
 	RailRJCT = sqlcgen.PaymentsRailStatusRJCT
 )
 
+// RecordRefusal records that a held outbound payment was refused, and why,
+// before its hold is released. From then on the database lets it only be
+// voided. ErrStaleState if it is no longer held, is refused already, or has
+// a rail status: read it again.
+func (s *Store) RecordRefusal(ctx context.Context, id db.Identity, paymentID uuid.UUID, reason string) (Payment, error) {
+	var out Payment
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.RecordRefusal(ctx, sqlcgen.RecordRefusalParams{ID: paymentID, RefusedReason: reason})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrStaleState
+		}
+		return err
+	})
+	return out, err
+}
+
 // SetRailStatus records a pacs.002 status on an outbound payment that is
-// in state, without changing state. Recording the status a payment already
+// in state and not refused (ErrStaleState otherwise), without changing
+// state. Recording the status a payment already
 // has is a no-op; replacing a final one (ACSC, RJCT) is ErrImmutable.
 func (s *Store) SetRailStatus(ctx context.Context, id db.Identity, p sqlcgen.SetRailStatusParams) (Payment, error) {
 	var out Payment
