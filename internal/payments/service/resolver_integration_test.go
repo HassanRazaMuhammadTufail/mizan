@@ -182,10 +182,10 @@ func TestInboundWithCustomersOverMTLS(t *testing.T) {
 		creditor := e.ibanOf(t, acct)
 		cust.stop()
 		ct := send(t, creditor, 90_00)
-		p := e.waitUETR(t, ct.UETR, store.StateCreated)
+		e.waitUETR(t, ct.UETR, store.StateCreated)
 		// Recovery while customers is still down changes nothing either.
 		e.recoverNow(t)
-		p = e.waitUETR(t, ct.UETR, store.StateCreated)
+		p := e.waitUETR(t, ct.UETR, store.StateCreated)
 		if p.ScreeningStatus.Valid || e.balance(t, acct) != 0 || e.postings(t, p.ID.String()) != 0 {
 			t.Fatalf("decided while customers was down: %+v", p)
 		}
