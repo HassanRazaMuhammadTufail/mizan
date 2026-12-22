@@ -17,6 +17,12 @@ const (
 	AttrSequence      = "mizan.event_sequence"
 	AttrOutcome       = "mizan.inbox.outcome"
 	AttrAttempts      = "mizan.inbox.attempts"
+	// The AML triage worker: the rule code, what became of the alert
+	// (drafted, refused, deferred, superseded, failed) and the refusal or
+	// deferral code. Never the alert's id, which contains the customer's.
+	AttrAlertRule     = "mizan.alert_rule"
+	AttrTriageOutcome = "mizan.triage.outcome"
+	AttrTriageCode    = "mizan.triage.code"
 )
 
 // AllowedAttributes are the only attribute keys a span may carry when it
@@ -38,9 +44,11 @@ var AllowedAttributes = map[attribute.Key]bool{
 	"network.peer.port":    true,
 	"network.transport":    true,
 	"network.type":         true,
-	// HTTP client (HTTPTransport): method, status and endpoint, never the URL.
+	// HTTP (HTTPTransport, HTTPHandler): method, status and endpoint, never the
+	// URL. http.route is one of the constants the service names, not the path.
 	"http.request.method":       true,
 	"http.response.status_code": true,
+	"http.route":                true,
 	// Kafka (outbox publisher, inbox consumer).
 	"messaging.system":                   true,
 	"messaging.operation.type":           true,
@@ -55,6 +63,16 @@ var AllowedAttributes = map[attribute.Key]bool{
 	AttrSequence:                         true,
 	AttrOutcome:                          true,
 	AttrAttempts:                         true,
+	// AML triage: rule and outcome codes; the model call's provider and
+	// configured model name and its token counts, never the prompt or answer.
+	AttrAlertRule:                true,
+	AttrTriageOutcome:            true,
+	AttrTriageCode:               true,
+	"gen_ai.operation.name":      true,
+	"gen_ai.provider.name":       true,
+	"gen_ai.request.model":       true,
+	"gen_ai.usage.input_tokens":  true,
+	"gen_ai.usage.output_tokens": true,
 	// Errors: the Go type, not the message.
 	"exception.type": true,
 }

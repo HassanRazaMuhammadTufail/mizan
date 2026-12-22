@@ -8,8 +8,12 @@ import (
 	"log/slog"
 	"time"
 
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
+
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/aml/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 // Actor is the identity the worker writes as. The database refuses any
@@ -57,6 +61,10 @@ type Options struct {
 	Now    func() time.Time                                 // [time.Now]
 	Sleep  func(ctx context.Context, d time.Duration) error // [a timer]
 	Logger *slog.Logger
+
+	// TracerProvider, if set, traces each alert (a trace of its own) and
+	// each model call under it. Nil is off.
+	TracerProvider trace.TracerProvider
 }
 
 // Worker drafts triage for alerts.
@@ -170,7 +178,9 @@ func (w *Worker) RunOnce(ctx context.Context) (Stats, error) {
 		if ctx.Err() != nil {
 			return st, ctx.Err()
 		}
-		outcome, err := w.triage(ctx, a)
+		actx, end := w.startAlert(ctx, a)
+		outcome, err := w.triage(actx, a)
+		end(outcome, err)
 		var stop errStop
 		switch {
 		case errors.As(err, &stop):
@@ -179,7 +189,7 @@ func (w *Worker) RunOnce(ctx context.Context) (Stats, error) {
 			return st, nil
 		case errors.Is(err, ErrTransient):
 			st.Deferred++
-			w.log.WarnContext(ctx, "triage: model unavailable; alert left for the next pass",
+			w.log.WarnContext(actx, "triage: model unavailable; alert left for the next pass",
 				"alert_id", a.ID, "version", a.Version)
 			continue
 		case err != nil:
@@ -247,6 +257,7 @@ func (w *Worker) triage(ctx context.Context, a store.Alert) (store.TriageOutcome
 
 func (w *Worker) refuse(ctx context.Context, d store.TriageDraft, code string) (store.TriageOutcome, error) {
 	d.Outcome, d.RefusalCode = store.TriageRefused, code
+	trace.SpanFromContext(ctx).SetAttributes(attribute.String(otel.AttrTriageCode, code))
 	return w.save(ctx, d)
 }
 
@@ -291,7 +302,7 @@ func (w *Worker) call(ctx context.Context, r Request) (Response, int, time.Durat
 		attempts++
 		cctx, cancel := context.WithTimeout(ctx, w.o.CallTimeout)
 		start := w.o.Now()
-		resp, err := w.o.Model.Complete(cctx, r)
+		resp, err := w.complete(cctx, r)
 		latency = w.o.Now().Sub(start)
 		timedOut := errors.Is(cctx.Err(), context.DeadlineExceeded)
 		cancel()

@@ -308,7 +308,7 @@ func runDay(ctx context.Context, args []string, lookup lookupFunc, readFile func
 	if cfg.Recon == nil {
 		logger.WarnContext(ctx, "reconciliation is off: RECON_DATABASE_URL is not set; the reconcile step will report not configured")
 	} else {
-		r, closeRecon, err := openReconciler(ctx, cfg.Recon, cfg.LedgerAddr, cfg.LedgerServer, logging.WithTrace(logging.New(os.Stderr, recon.Service, slog.LevelInfo)), tracing.DialOptions()...)
+		r, closeRecon, err := openReconciler(ctx, cfg.Recon, cfg.LedgerAddr, cfg.LedgerServer, logging.WithTrace(logging.New(os.Stderr, recon.Service, slog.LevelInfo)), tracing)
 		if err != nil {
 			return err
 		}

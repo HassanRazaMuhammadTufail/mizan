@@ -16,6 +16,7 @@ import (
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 // Config configures a Rail.
@@ -32,6 +33,10 @@ type Config struct {
 	// Now is the clock; default time.Now.
 	Now    func() time.Time
 	Logger *slog.Logger
+	// Tracing, if enabled, gives each participant request a server span and
+	// each callback a client span in the same trace (docs/design/tracing.md).
+	// Nil is off.
+	Tracing *otel.Provider
 
 	// HangMax bounds how long a timeout fault holds a submission open
 	// (default 30s). DeliveryTimeout bounds one callback (default 5s).
@@ -158,6 +163,9 @@ func New(cfg Config) (*Rail, error) {
 				return nil, err
 			}
 			c.Transport = &http.Transport{TLSClientConfig: tc.Clone()}
+		}
+		if cfg.Tracing.Enabled() {
+			c.Transport = cfg.Tracing.HTTPTransport(c.Transport)
 		}
 		r.clients[bic8(p.BIC)] = c
 	}
@@ -347,11 +355,15 @@ func fingerprint(ct iso20022.CreditTransfer) string {
 		ct.Debtor.IBAN, ct.Creditor.IBAN, bic8(ct.Debtor.AgentBIC), bic8(ct.Creditor.AgentBIC))
 }
 
-// submit takes a credit transfer from participant p.
-func (r *Rail) submit(p *Participant, ct iso20022.CreditTransfer, extra []Rule) result {
+// submit takes a credit transfer from participant p. The transfer is processed
+// after the answer, so ctx's cancellation is dropped, but its trace is kept:
+// the callbacks a submission leads to, however late, are children of that
+// submission's span (docs/design/tracing.md).
+func (r *Rail) submit(ctx context.Context, p *Participant, ct iso20022.CreditTransfer, extra []Rule) result {
 	if bic8(ct.Debtor.AgentBIC) != bic8(p.BIC) {
 		return result{code: http.StatusForbidden, msg: "debtor agent is not the caller"}
 	}
+	ctx = context.WithoutCancel(ctx)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.closed {
@@ -375,7 +387,7 @@ func (r *Rail) submit(p *Participant, ct iso20022.CreditTransfer, extra []Rule) 
 	case t.State.Final():
 		// Idempotent: same final status again, nothing settles.
 		snap := *t
-		r.spawnLocked(func() { r.sendStatus(snap, statusOf(snap), snap.Reason) })
+		r.spawnLocked(func() { r.sendStatus(ctx, snap, statusOf(snap), snap.Reason) })
 		return ok()
 	default: // dropped earlier: the sender is trying again
 		if err := transition(t.State, StateReceived); err != nil {
@@ -385,7 +397,7 @@ func (r *Rail) submit(p *Participant, ct iso20022.CreditTransfer, extra []Rule) 
 	}
 	pl := r.faults.decide(r.rng, bic8(p.BIC), t.UETR, extra)
 	t.inFlight = true
-	r.spawnLocked(func() { r.process(t, p, pl) })
+	r.spawnLocked(func() { r.process(ctx, t, p, pl) })
 	return result{code: http.StatusAccepted, msg: "accepted", hang: pl.timeout}
 }
 
@@ -397,7 +409,7 @@ func statusOf(t Txn) iso20022.TxStatus {
 }
 
 // process runs one transfer through the rail.
-func (r *Rail) process(t *Txn, sender *Participant, pl plan) {
+func (r *Rail) process(ctx context.Context, t *Txn, sender *Participant, pl plan) {
 	if !r.sleep(pl.delay) || pl.drop || pl.timeoutHold {
 		r.mu.Lock()
 		t.State, t.inFlight = StateDropped, false
@@ -421,7 +433,7 @@ func (r *Rail) process(t *Txn, sender *Participant, pl plan) {
 	r.mu.Unlock()
 
 	if snap.State == StateSettled && creditor != nil {
-		r.spawn(func() { r.sendInbound(creditor, snap) })
+		r.spawn(func() { r.sendInbound(ctx, creditor, snap) })
 	}
 	if pl.timeout {
 		return // the caller never hears; the outcome is only on the statement
@@ -429,12 +441,12 @@ func (r *Rail) process(t *Txn, sender *Participant, pl plan) {
 	if pl.late && !r.sleep(pl.lateDelay) {
 		return
 	}
-	r.sendStatus(snap, statusOf(snap), snap.Reason)
+	r.sendStatus(ctx, snap, statusOf(snap), snap.Reason)
 	if pl.duplicate {
-		r.sendStatus(snap, statusOf(snap), snap.Reason)
+		r.sendStatus(ctx, snap, statusOf(snap), snap.Reason)
 	}
 	if pl.outOfOrder && r.sleep(r.cfg.OutOfOrderGap) {
-		r.sendStatus(snap, iso20022.StatusPDNG, "")
+		r.sendStatus(ctx, snap, iso20022.StatusPDNG, "")
 	}
 }
 
@@ -471,7 +483,8 @@ func (r *Rail) book(iban, owner, ccy string, minor int64, t *Txn) {
 }
 
 // returnPayment books a pacs.004. Caller is the creditor's bank.
-func (r *Rail) returnPayment(p *Participant, pr iso20022.PaymentReturn) result {
+func (r *Rail) returnPayment(ctx context.Context, p *Participant, pr iso20022.PaymentReturn) result {
+	ctx = context.WithoutCancel(ctx)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	t := r.txns[pr.OriginalUETR]
@@ -501,7 +514,7 @@ func (r *Rail) returnPayment(p *Participant, pr iso20022.PaymentReturn) result {
 				r.log.Error("rebuild pacs.004", "error", err)
 				return
 			}
-			r.deliver(debtorBank, "pacs.004", body)
+			r.deliver(ctx, debtorBank, "pacs.004", body)
 		})
 	}
 	return ok()
@@ -626,7 +639,7 @@ func (r *Rail) assemble(st iso20022.Statement, opening int64, date time.Time) is
 }
 
 // sendStatus delivers a pacs.002 for t to the sending bank.
-func (r *Rail) sendStatus(t Txn, status iso20022.TxStatus, reason string) {
+func (r *Rail) sendStatus(ctx context.Context, t Txn, status iso20022.TxStatus, reason string) {
 	to := r.byBIC[bic8(t.DebtorBIC)]
 	if to == nil {
 		return
@@ -640,11 +653,11 @@ func (r *Rail) sendStatus(t Txn, status iso20022.TxStatus, reason string) {
 		r.log.Error("build pacs.002", "error", err)
 		return
 	}
-	r.deliver(to, "pacs.002", body)
+	r.deliver(ctx, to, "pacs.002", body)
 }
 
 // sendInbound delivers the pacs.008 of a settled transfer to the receiving bank.
-func (r *Rail) sendInbound(to *Participant, t Txn) {
+func (r *Rail) sendInbound(ctx context.Context, to *Participant, t Txn) {
 	ct := t.Transfer
 	ct.CreatedAt = r.stamp()
 	ct.MessageID = r.nextID("RAIL")
@@ -653,12 +666,13 @@ func (r *Rail) sendInbound(to *Participant, t Txn) {
 		r.log.Error("build inbound pacs.008", "error", err)
 		return
 	}
-	r.deliver(to, "pacs.008", body)
+	r.deliver(ctx, to, "pacs.008", body)
 }
 
 // deliver POSTs one message to a participant's callback, once. A failure is
-// logged and counted; the rail does not retry.
-func (r *Rail) deliver(to *Participant, kind string, body []byte) {
+// logged and counted; the rail does not retry. ctx carries the trace of the
+// request that led to it, sent as HTTP headers only, never in the message.
+func (r *Rail) deliver(ctx context.Context, to *Participant, kind string, body []byte) {
 	if to.CallbackURL == "" {
 		return
 	}
@@ -668,7 +682,7 @@ func (r *Rail) deliver(to *Participant, kind string, body []byte) {
 		r.delivery[kind+" "+outcome]++
 		r.mu.Unlock()
 	}()
-	ctx, cancel := context.WithTimeout(context.Background(), r.cfg.DeliveryTimeout)
+	ctx, cancel := context.WithTimeout(ctx, r.cfg.DeliveryTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to.CallbackURL, bytes.NewReader(body))
 	if err != nil {
@@ -680,14 +694,14 @@ func (r *Rail) deliver(to *Participant, kind string, body []byte) {
 	resp, err := r.clients[bic8(to.BIC)].Do(req)
 	if err != nil {
 		outcome = "failed"
-		r.log.Warn("callback failed", "message", kind, "participant", to.BIC, "error", err)
+		r.log.WarnContext(ctx, "callback failed", "message", kind, "participant", to.BIC, "error", err)
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
 	_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<16))
 	if resp.StatusCode >= 300 {
 		outcome = "failed"
-		r.log.Warn("callback refused", "message", kind, "participant", to.BIC, "status", resp.StatusCode)
+		r.log.WarnContext(ctx, "callback refused", "message", kind, "participant", to.BIC, "status", resp.StatusCode)
 	}
 }
 

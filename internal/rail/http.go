@@ -26,7 +26,7 @@ func (r *Rail) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/pacs008", r.handlePacs008)
 	mux.HandleFunc("POST /v1/pacs004", r.handlePacs004)
 	mux.HandleFunc("GET /v1/camt053", r.handleCamt053)
-	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+	return r.cfg.Tracing.HTTPHandler(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		name, err := tlsPeer(req.TLS)
 		if err != nil {
 			http.Error(w, "client certificate required", http.StatusUnauthorized)
@@ -44,7 +44,7 @@ func (r *Rail) Handler() http.Handler {
 			return
 		}
 		mux.ServeHTTP(w, req.WithContext(context.WithValue(req.Context(), ctxKey{}, p)))
-	})
+	}), "POST /v1/pacs008", "POST /v1/pacs004", "GET /v1/camt053")
 }
 
 func caller(req *http.Request) *Participant { return req.Context().Value(ctxKey{}).(*Participant) }
@@ -75,7 +75,7 @@ func (r *Rail) handlePacs008(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	res := r.submit(caller(req), ct, extra)
+	res := r.submit(req.Context(), caller(req), ct, extra)
 	if !res.hang {
 		reply(w, res)
 		return
@@ -99,7 +99,7 @@ func (r *Rail) handlePacs004(w http.ResponseWriter, req *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
-	reply(w, r.returnPayment(caller(req), pr))
+	reply(w, r.returnPayment(req.Context(), caller(req), pr))
 }
 
 func (r *Rail) handleCamt053(w http.ResponseWriter, req *http.Request) {

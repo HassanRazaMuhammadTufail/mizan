@@ -408,7 +408,9 @@ func run(ctx context.Context) error {
 		return err
 	}
 	if callback != nil {
-		callback.Handler = svc.RailCallbackHandler(pc.Rail.PeerName)
+		// The rail sends the submission's trace context back with the
+		// callback, so settling is in the payment's own trace.
+		callback.Handler = tracing.HTTPHandler(svc.RailCallbackHandler(pc.Rail.PeerName), "POST /")
 	}
 	go svc.RunRecovery(ctx, pc.RecoveryEvery)
 	opts.Reflection, opts.Logger = pc.Reflection, log

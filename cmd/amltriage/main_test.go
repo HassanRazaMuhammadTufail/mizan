@@ -102,3 +102,37 @@ func TestConfigRefuses(t *testing.T) {
 		t.Fatal("http base URL accepted")
 	}
 }
+
+// Tracing is off unless TRACING_ENDPOINT is set, and a bad endpoint stops the start.
+func TestConfigTracing(t *testing.T) {
+	load := func(endpoint string) (triageConfig, error) {
+		m := map[string]string{"TRIAGE_MODEL": "fake", "TRACING_INSECURE_FOR_TESTS": "true"}
+		if endpoint != "" {
+			m["TRACING_ENDPOINT"] = endpoint
+		}
+		return loadTriageConfig(env(m), files(nil))
+	}
+	c, err := load("")
+	if err != nil || c.Tracing.Endpoint != "" {
+		t.Fatalf("default: %+v, %v", c.Tracing, err)
+	}
+	if c, err = load("otel:4317"); err != nil || c.Tracing.Endpoint != "otel:4317" {
+		t.Errorf("set: %+v, %v", c.Tracing, err)
+	}
+	if _, err = load("http://otel"); err == nil || !strings.Contains(err.Error(), "TRACING_ENDPOINT") {
+		t.Errorf("bad endpoint: %v", err)
+	}
+}
+
+// The worker has no certificate for anything else, so TLS_* files are asked
+// for only when spans are exported over mutual TLS.
+func TestTracingOverTLSNeedsACertificate(t *testing.T) {
+	kv := map[string]string{"TRIAGE_MODEL": "fake", "TRACING_ENDPOINT": "otel:4317"}
+	if _, err := loadTriageConfig(env(kv), files(nil)); err == nil || !strings.Contains(err.Error(), "TLS_CERT_FILE") {
+		t.Fatalf("no certificate: %v", err)
+	}
+	kv["TLS_CERT_FILE"], kv["TLS_KEY_FILE"], kv["TLS_CA_FILE"] = "/c", "/k", "/a"
+	if c, err := loadTriageConfig(env(kv), files(nil)); err != nil || c.TLS.Cert != "/c" {
+		t.Fatalf("%+v %v", c.TLS, err)
+	}
+}

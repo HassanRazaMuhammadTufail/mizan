@@ -16,6 +16,7 @@ import (
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso8583"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 // Config configures a Network.
@@ -36,6 +37,9 @@ type Config struct {
 	BusinessDate time.Time
 	Now          func() time.Time
 	Logger       *slog.Logger
+	// Tracing, if enabled, gives each chargeback notice a client span. The ISO
+	// 8583 exchange is not traced (docs/design/tracing.md). Nil is off.
+	Tracing *otel.Provider
 
 	// Timeout bounds one exchange with the issuer (default 3s). It can be
 	// changed at run time through Settings.
@@ -221,7 +225,7 @@ func New(cfg Config) (*Network, error) {
 	n.dial = func(ctx context.Context) (net.Conn, error) {
 		return (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 5 * time.Second}, Config: tcfg}).DialContext(ctx, "tcp", cfg.IssuerAddr)
 	}
-	n.http = &http.Client{Timeout: 5 * time.Second, Transport: &http.Transport{TLSClientConfig: tcfg}}
+	n.http = &http.Client{Timeout: 5 * time.Second, Transport: cfg.Tracing.HTTPTransport(&http.Transport{TLSClientConfig: tcfg})}
 	return n, nil
 }
 

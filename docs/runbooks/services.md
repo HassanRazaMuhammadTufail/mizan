@@ -273,7 +273,8 @@ check: each check builds every image and starts the whole platform, about
 6-8 minutes a job on GitHub's runners (PR #194) against about 3.5 for
 `ci.yml`. The schedule and the Run button use main's copy of the workflow.
 Four jobs, one stack
-per runner, side by side: `make up` then `make smoke`; `make up` then
+per runner, side by side: `make up` then `make smoke` and `make kafka-check`
+(kafka.md); `make up` then
 `make demo-full`; `make up`, customers and payments stopped, `make edge-up`,
 `make edge-check` (edge.md); and `make console-e2e`, which brings up and
 removes its own stack. On a failure the job uploads an artifact
@@ -295,8 +296,10 @@ Not wired here, because the code is not on develop yet:
 - The product engine's outbox publisher: the engine runs in the product
   job and in eod's product step, neither has one, so nothing publishes
   `product.events.v1`.
-- #170, #172, #176 (tracing): an `obs` profile with the collector, and
-  `OTEL_EXPORTER_OTLP_ENDPOINT` on each service.
+
+Tracing is off in `make up`. To see traces in Jaeger, layer
+`deploy/obs/compose.obs.yaml` over the stack: [tracing.md](../design/tracing.md),
+"Trying it".
 
 ## Originator reads (issue #169)
 

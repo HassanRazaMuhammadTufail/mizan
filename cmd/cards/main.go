@@ -234,7 +234,7 @@ func run(ctx context.Context) error {
 	go eng.RunRecovery(ctx, cc.RecoveryEvery)
 
 	isoLn := processing.NewListener(eng, serverTLS, cc.ExchangeTimeout)
-	cb := &http.Server{Addr: cc.ChargebackAddr, Handler: eng.ChargebackHandler(), TLSConfig: serverTLS,
+	cb := &http.Server{Addr: cc.ChargebackAddr, Handler: tracing.HTTPHandler(eng.ChargebackHandler(), "POST /v1/chargebacks"), TLSConfig: serverTLS,
 		ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second, WriteTimeout: 30 * time.Second}
 
 	return lifecycle.Run(ctx, lifecycle.Options{

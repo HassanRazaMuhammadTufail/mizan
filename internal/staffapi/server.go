@@ -67,6 +67,7 @@ type ServerOptions struct {
 	// Credentials secure the transport; nil serves plaintext (tests only).
 	Credentials credentials.TransportCredentials
 	Guard       *Guard
+	Extra       []grpc.ServerOption // e.g. tracing
 }
 
 // NewGRPCServer registers s behind the guard. There is no gRPC health or
@@ -80,12 +81,12 @@ func NewGRPCServer(s staffv1.StaffServiceServer, o ServerOptions) *grpc.Server {
 	if o.Guard.Logger == nil {
 		o.Guard.Logger = slog.Default()
 	}
-	gs := grpc.NewServer(
+	gs := grpc.NewServer(append([]grpc.ServerOption{
 		grpc.Creds(creds),
 		grpc.MaxRecvMsgSize(maxRequestBytes),
 		grpc.ChainUnaryInterceptor(reasonInMessage, o.Guard.Unary()),
 		grpc.ChainStreamInterceptor(o.Guard.Stream()),
-	)
+	}, o.Extra...)...)
 	staffv1.RegisterStaffServiceServer(gs, s)
 	return gs
 }

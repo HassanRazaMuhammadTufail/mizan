@@ -6,6 +6,10 @@
 # client would), each with a client certificate from .certs/. Client key and
 # certificate are joined into PEM keystores under .certs/kafka-check/, which is
 # git-ignored and removed on exit. Exit 0 only if every expectation holds.
+#
+# It may run against a stack in use. It leaves one plain-text record on
+# payments.events.v1 each time, which is not an event envelope: a running AML
+# consumer records it as undecodable in its dead-letter table and goes on.
 set -uo pipefail
 
 CERTS="${CERTS_DIR:-.certs}"
@@ -76,11 +80,15 @@ produce() { # principal topic -> rc, output in $out
     --producer-property delivery.timeout.ms=15000 --producer-property request.timeout.ms=10000 \
     --producer-property max.block.ms=15000 ${4:+--producer-property enable.idempotence=false} > "$out" 2>&1
 }
-consume() { # principal topic group
+# Reads until it has MAX records (default 1) or 20 s pass with none. The topic
+# of a stack that has been used already holds events, so the one read that must
+# see this run's message reads them all: timing out after them is not an error
+# (the tool still exits 0).
+consume() { # principal topic group [max]
   docker run --rm -i --user "$(id -u):$(id -g)" --network "container:$ctr" \
     -v "$CERTS:/certs:ro" -e KAFKA_HEAP_OPTS="-Xmx128m" --entrypoint /opt/kafka/bin/kafka-console-consumer.sh "$image" \
     --bootstrap-server "$BOOT" --topic "$2" --group "$3" --from-beginning \
-    --max-messages 1 --timeout-ms 20000 \
+    --max-messages "${4:-1}" --timeout-ms 20000 \
     --consumer.config "/certs/kafka-check/$1.properties" > "$out" 2>&1
 }
 
@@ -109,7 +117,7 @@ for t in "$TOPIC_L" "$TOPIC_P" "$TOPIC_C"; do
 done
 
 echo "== consumers"
-consume aml "$TOPIC_P" aml.check;   verdict "aml consumes $TOPIC_P (group aml.check)" ok $? "$out" "$msg"
+consume aml "$TOPIC_P" aml.check 1000000; verdict "aml consumes $TOPIC_P (group aml.check)" ok $? "$out" "$msg"
 consume aml "$TOPIC_P" other.check; verdict "aml with group other.check is denied" fail $? "$out" "GroupAuthorizationException|Not authorized"
 consume payments "$TOPIC_P" payments.check
                                     verdict "payments consumes its own topic $TOPIC_P is denied" fail $? "$out" "TopicAuthorizationException|Not authorized"

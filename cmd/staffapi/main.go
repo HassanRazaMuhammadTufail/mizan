@@ -26,6 +26,8 @@
 //	BACKEND_TIMEOUT        per backend call, default 10s
 //	GRPC_INSECURE_FOR_TESTS  "true": plaintext both ways and the caller's service from
 //	                       x-mizan-service (tokens are still verified). Tests only.
+//	TRACING_ENDPOINT       OTLP/gRPC collector host:port; empty (default) = tracing off, see
+//	                       docs/design/tracing.md
 //	LOG_LEVEL              debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT       default 20s
 package main
@@ -52,6 +54,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/staffapi"
 )
 
@@ -78,6 +81,7 @@ type staffConfig struct {
 	BackendTimeout     time.Duration
 	LogLevel           slog.Level
 	ShutdownTimeout    time.Duration
+	Tracing            otel.Config // off unless TRACING_ENDPOINT is set (docs/design/tracing.md)
 }
 
 func loadConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (staffConfig, error) {
@@ -101,6 +105,9 @@ func loadConfig(lookup func(string) (string, bool), readFile func(string) ([]byt
 		problems = append(problems, errors.New("GRPC_INSECURE_FOR_TESTS (want true or false)"))
 	}
 	c.Insecure = insecure
+	if c.Tracing, err = otel.LoadConfig(l); err != nil {
+		problems = append(problems, err)
+	}
 	if !c.Insecure {
 		c.TLS = mtls.LoadFiles(l)
 	}
@@ -145,8 +152,9 @@ func main() {
 	}
 }
 
-// setup builds the gRPC server and the backend connections from cfg.
-func setup(cfg staffConfig, log *slog.Logger) (*grpc.Server, []*grpc.ClientConn, error) {
+// setup builds the gRPC server and the backend connections from cfg, both
+// traced by tracing.
+func setup(cfg staffConfig, log *slog.Logger, tracing *otel.Provider) (*grpc.Server, []*grpc.ClientConn, error) {
 	key, err := staffapi.ParseRSAPublicKey(cfg.Key)
 	if err != nil {
 		return nil, nil, fmt.Errorf("STAFF_TOKEN_KEY_FILE: %w", err)
@@ -159,7 +167,9 @@ func setup(cfg staffConfig, log *slog.Logger) (*grpc.Server, []*grpc.ClientConn,
 		Policy: staffapi.StaffPolicy(),
 		Logger: log,
 	}
-	opts := staffapi.ServerOptions{Guard: guard}
+	// The staff API is behind Kong: a caller outside the mesh cannot choose the
+	// trace id or force sampling; the server starts its own trace and links.
+	opts := staffapi.ServerOptions{Guard: guard, Extra: tracing.ServerOptions(otel.PublicEndpoint())}
 	backendFiles := cfg.TLS
 	if cfg.Insecure {
 		log.Warn("GRPC_INSECURE_FOR_TESTS=true: gRPC is PLAINTEXT both ways and the calling service is taken from " +
@@ -176,7 +186,7 @@ func setup(cfg staffConfig, log *slog.Logger) (*grpc.Server, []*grpc.ClientConn,
 	}
 	var conns []*grpc.ClientConn
 	dial := func(b backend) (*grpc.ClientConn, error) {
-		conn, err := staffapi.Dial(b.Addr, b.ServerName, backendFiles)
+		conn, err := staffapi.Dial(b.Addr, b.ServerName, backendFiles, tracing.DialOptions()...)
 		if err == nil {
 			conns = append(conns, conn)
 		}
@@ -221,9 +231,13 @@ func run(ctx context.Context, lookup func(string) (string, bool), readFile func(
 	if err != nil {
 		return err
 	}
-	log := logging.New(os.Stdout, serviceName, cfg.LogLevel)
+	tracing, err := otel.Setup(ctx, serviceName, cfg.Tracing, cfg.TLS)
+	if err != nil {
+		return err
+	}
+	log := logging.WithTrace(logging.New(os.Stdout, serviceName, cfg.LogLevel))
 	slog.SetDefault(log)
-	gs, conns, err := setup(cfg, log)
+	gs, conns, err := setup(cfg, log, tracing)
 	if err != nil {
 		return err
 	}
@@ -266,6 +280,7 @@ func run(ctx context.Context, lookup func(string) (string, bool), readFile func(
 				}
 				return nil
 			},
+			tracing.Shutdown,
 		},
 	})
 }

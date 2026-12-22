@@ -72,7 +72,8 @@ func (r *railEnv) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 func newOutboundEnv(t *testing.T) *env { return newOutboundEnvTraced(t, nil) }
 
 // newOutboundEnvTraced is newOutboundEnv with tracing as in newEnvTraced,
-// including the rail client's HTTP transport.
+// including the rail client's HTTP transport, the rail itself and the callback
+// endpoint (one Provider for both services: the spans are told apart by name).
 func newOutboundEnvTraced(t *testing.T, tp *otel.Provider) *env {
 	t.Helper()
 	if testing.Short() {
@@ -98,7 +99,7 @@ func newOutboundEnvTraced(t *testing.T, tp *otel.Provider) *env {
 			{BIC: mizanBIC, Name: "payments", CallbackURL: cb.URL},
 			{BIC: otherBIC, Name: "otherbank"},
 		},
-		Seed: 1, TLS: railFiles, HangMax: 5 * time.Second, OutOfOrderGap: 30 * time.Millisecond,
+		Seed: 1, TLS: railFiles, HangMax: 5 * time.Second, OutOfOrderGap: 30 * time.Millisecond, Tracing: tp,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -140,7 +141,7 @@ func newOutboundEnvTraced(t *testing.T, tp *otel.Provider) *env {
 		d.Accounts = flakyResolver{AccountResolver: customersDBResolver{db: e.cdb.Super}, down: &e.lookupDown}
 		d.Sanctions = testSanctions(t)
 	})
-	h := e.svc.RailCallbackHandler("simulators")
+	h := tp.HTTPHandler(e.svc.RailCallbackHandler("simulators"), "POST /")
 	r.handler.Store(&h)
 	e.rail = r
 	return e
