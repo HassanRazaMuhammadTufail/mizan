@@ -21,8 +21,8 @@ import (
 // mutual TLS: the staff API presents its own certificate (the name the
 // backend's policy sees) and accepts the backend only under serverName. A
 // zero Files dials plaintext, which cmd/staffapi allows only under
-// GRPC_INSECURE_FOR_TESTS.
-func Dial(addr, serverName string, files mtls.Files) (*grpc.ClientConn, error) {
+// GRPC_INSECURE_FOR_TESTS. opts are added to the connection's (tracing).
+func Dial(addr, serverName string, files mtls.Files, opts ...grpc.DialOption) (*grpc.ClientConn, error) {
 	var creds credentials.TransportCredentials
 	if files == (mtls.Files{}) {
 		creds = insecure.NewCredentials()
@@ -36,7 +36,8 @@ func Dial(addr, serverName string, files mtls.Files) (*grpc.ClientConn, error) {
 	if addr == "" {
 		return nil, errors.New("staffapi: backend address is empty")
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(creds), grpc.WithConnectParams(connectParams()))
+	conn, err := grpc.NewClient(addr, append([]grpc.DialOption{
+		grpc.WithTransportCredentials(creds), grpc.WithConnectParams(connectParams())}, opts...)...)
 	if err != nil {
 		return nil, fmt.Errorf("staffapi: dial %s: %w", serverName, err)
 	}

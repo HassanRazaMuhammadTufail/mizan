@@ -27,6 +27,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls/mtlstest"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/staffapi"
 )
 
@@ -242,11 +243,11 @@ func bufServe(t *testing.T, register func(*grpc.Server), opts ...grpc.ServerOpti
 	return lis
 }
 
-func bufDial(t *testing.T, lis *bufconn.Listener, creds credentials.TransportCredentials) *grpc.ClientConn {
+func bufDial(t *testing.T, lis *bufconn.Listener, creds credentials.TransportCredentials, opts ...grpc.DialOption) *grpc.ClientConn {
 	t.Helper()
-	conn, err := grpc.NewClient("passthrough:///bufnet",
+	conn, err := grpc.NewClient("passthrough:///bufnet", append([]grpc.DialOption{
 		grpc.WithContextDialer(func(ctx context.Context, _ string) (net.Conn, error) { return lis.DialContext(ctx) }),
-		grpc.WithTransportCredentials(creds))
+		grpc.WithTransportCredentials(creds)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,7 +257,11 @@ func bufDial(t *testing.T, lis *bufconn.Listener, creds credentials.TransportCre
 
 // newEnv runs the staff API over mutual TLS (as Kong would reach it) in
 // front of fake backends that record what they were sent.
-func newEnv(t *testing.T) *env {
+func newEnv(t *testing.T) *env { return newEnvTraced(t, nil) }
+
+// newEnvTraced is newEnv with the staff API traced by tp as cmd/staffapi does
+// it, and backends that continue the trace (a nil tp traces nothing).
+func newEnvTraced(t *testing.T, tp *otel.Provider) *env {
 	t.Helper()
 	rec := &recorder{}
 	backend := bufServe(t, func(s *grpc.Server) {
@@ -264,8 +269,8 @@ func newEnv(t *testing.T) *env {
 		paymentsv1.RegisterPaymentServiceServer(s, fakePayments{r: rec})
 		ledgerv1.RegisterLedgerServiceServer(s, fakeLedger{r: rec})
 		amlv1.RegisterAmlServiceServer(s, fakeAml{r: rec})
-	})
-	bc := bufDial(t, backend, insecure.NewCredentials())
+	}, tp.ServerOptions()...)
+	bc := bufDial(t, backend, insecure.NewCredentials(), tp.DialOptions()...)
 
 	ca := mtlstest.NewCA(t, "test-ca")
 	serverTLS, err := mtls.ServerConfig(ca.Issue("staffapi"))
@@ -283,7 +288,8 @@ func newEnv(t *testing.T) *env {
 		Ledger:    ledgerv1.NewLedgerServiceClient(bc),
 		Aml:       amlv1.NewAmlServiceClient(bc),
 	})
-	gs := staffapi.NewGRPCServer(srv, staffapi.ServerOptions{Credentials: credentials.NewTLS(serverTLS), Guard: guard})
+	gs := staffapi.NewGRPCServer(srv, staffapi.ServerOptions{Credentials: credentials.NewTLS(serverTLS), Guard: guard,
+		Extra: tp.ServerOptions(otel.PublicEndpoint())})
 	lis := bufconn.Listen(1 << 20)
 	go func() { _ = gs.Serve(lis) }()
 	t.Cleanup(gs.Stop)
@@ -294,7 +300,7 @@ func newEnv(t *testing.T) *env {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return staffv1.NewStaffServiceClient(bufDial(t, lis, credentials.NewTLS(cfg)))
+		return staffv1.NewStaffServiceClient(bufDial(t, lis, credentials.NewTLS(cfg), tp.DialOptions()...))
 	}
 	e.kong = e.dialT(ca.Issue("console"))
 	return e
