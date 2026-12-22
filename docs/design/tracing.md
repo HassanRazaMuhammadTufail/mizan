@@ -54,18 +54,15 @@ failed requests.
   anything. The `x-mizan-*` keys (service, actor, client id) are neither read
   nor written by tracing; they keep their meaning and Kong keeps stripping
   and setting them. Trace context is never identity.
-- **Edge**: a server that Kong exposes passes `otel.PublicEndpoint()`, so a
-  client outside the mesh cannot choose trace ids or force sampling: the
-  server starts a new trace and links to the incoming one. Payments and the
-  staff API do. Two consequences:
-  - Payments does it for every caller, inside the mesh too. So a staff call
-    or a reconciliation that asks payments something is two traces: the
-    caller's, which ends in its client span, and payments' own, linked to it.
-  - **Customers does not**, although Kong exposes it (the
-    `customers-onboarding` route), and Kong passes `traceparent` through. A
-    client there can pick a trace id and force sampling. It gives no access
-    and no data. Closing it is not done: either Kong strips the headers, or
-    the servers choose by the caller's certificate.
+- **Edge**: Kong removes `traceparent`, `tracestate` and `baggage` from every
+  API request (`deploy/kong/kong.yml`, the same step that removes
+  `x-mizan-*`; `make edge-check` sends them and checks), so a client outside
+  the mesh cannot choose trace ids or force sampling. Payments and the staff
+  API also pass `otel.PublicEndpoint()`: they start a new trace and link to
+  the incoming one. Payments does it for every caller, inside the mesh too,
+  so a staff call or a reconciliation that asks payments something is two
+  traces: the caller's, which ends in its client span, and payments' own,
+  linked to it. Customers relies on Kong alone.
 - **HTTP** (payments and the rail, recon and the rail, the card network's
   chargeback notice): the same two headers, over mutual TLS; see "The rail".
 - **The AML triage model** (DeepSeek) is outside the bank: no trace header is
@@ -345,8 +342,6 @@ the payments that name a Mizan customer on both sides.
 
 - The ISO 8583 exchange between the card network and cards ("Cards and the
   card network").
-- Customers joins the trace context of callers behind Kong ("Trace context on
-  the wire").
 - The rail's and the card network's loopback control APIs have no spans.
 - Metrics: otelgrpc's meter is set to a no-op; expvar stays the metrics
   surface for now.

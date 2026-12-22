@@ -130,8 +130,9 @@ services:
             config:
               access:
                 # Runs first (pre-function, before authentication). Removes every header a
-                # client could use to claim an identity or a correlation id, so nothing
-                # later in the chain, and nothing upstream, ever sees a client's value.
+                # client could use to claim an identity or a correlation id, or to choose a
+                # trace id and force sampling (W3C trace context), so nothing later in the
+                # chain, and nothing upstream, ever sees a client's value.
                 - &strip |
                   local headers, err = kong.request.get_headers(100)
                   if err then
@@ -140,7 +141,8 @@ services:
                   for name in pairs(headers) do
                     if name:find("^x%-mizan%-") or name:find("^x%-consumer%-")
                       or name:find("^x%-credential%-") or name:find("^x%-anonymous%-")
-                      or name:find("^x%-authenticated%-") or name == "x-correlation-id" then
+                      or name:find("^x%-authenticated%-") or name == "x-correlation-id"
+                      or name == "traceparent" or name == "tracestate" or name == "baggage" then
                       kong.service.request.clear_header(name)
                     end
                   end
