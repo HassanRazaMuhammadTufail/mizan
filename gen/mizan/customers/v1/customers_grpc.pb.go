@@ -52,6 +52,7 @@ const (
 	CustomerService_ListCustomerChanges_FullMethodName       = "/mizan.customers.v1.CustomerService/ListCustomerChanges"
 	CustomerService_ResolveCustomerActor_FullMethodName      = "/mizan.customers.v1.CustomerService/ResolveCustomerActor"
 	CustomerService_GetPaymentOriginator_FullMethodName      = "/mizan.customers.v1.CustomerService/GetPaymentOriginator"
+	CustomerService_ResolveAccount_FullMethodName            = "/mizan.customers.v1.CustomerService/ResolveAccount"
 )
 
 // CustomerServiceClient is the client API for CustomerService service.
@@ -161,6 +162,21 @@ type CustomerServiceClient interface {
 	// `customer_pending`, `customer_suspended`, `customer_frozen` (a confirmed
 	// sanctions match) or `customer_closed`.
 	GetPaymentOriginator(ctx context.Context, in *GetPaymentOriginatorRequest, opts ...grpc.CallOption) (*GetPaymentOriginatorResponse, error)
+	// ResolveAccount returns the customer account a Mizan IBAN belongs to, so
+	// that payments can credit a payment arriving from another bank. Payments
+	// only, and only for a job actor (`system:`): a customer actor is refused
+	// (RPC_NOT_ALLOWED), since whose account an IBAN is would tell one customer
+	// about another. The answer has ids, codes and the masked IBAN, never a
+	// name or the full IBAN.
+	//
+	// Every answer writes an audit row (ids and an outcome code only) in the
+	// same transaction as the read, an unknown IBAN included. The IBAN asked
+	// about is personal data: it is never logged, audited or put in an error.
+	//
+	// INVALID_REQUEST: not a valid IBAN (nothing is read). ACCOUNT_NOT_FOUND:
+	// no customer account has it. A customer who is suspended or closed is
+	// found: customer_status says so and the caller decides.
+	ResolveAccount(ctx context.Context, in *ResolveAccountRequest, opts ...grpc.CallOption) (*ResolveAccountResponse, error)
 }
 
 type customerServiceClient struct {
@@ -321,6 +337,16 @@ func (c *customerServiceClient) GetPaymentOriginator(ctx context.Context, in *Ge
 	return out, nil
 }
 
+func (c *customerServiceClient) ResolveAccount(ctx context.Context, in *ResolveAccountRequest, opts ...grpc.CallOption) (*ResolveAccountResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ResolveAccountResponse)
+	err := c.cc.Invoke(ctx, CustomerService_ResolveAccount_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CustomerServiceServer is the server API for CustomerService service.
 // All implementations must embed UnimplementedCustomerServiceServer
 // for forward compatibility.
@@ -428,6 +454,21 @@ type CustomerServiceServer interface {
 	// `customer_pending`, `customer_suspended`, `customer_frozen` (a confirmed
 	// sanctions match) or `customer_closed`.
 	GetPaymentOriginator(context.Context, *GetPaymentOriginatorRequest) (*GetPaymentOriginatorResponse, error)
+	// ResolveAccount returns the customer account a Mizan IBAN belongs to, so
+	// that payments can credit a payment arriving from another bank. Payments
+	// only, and only for a job actor (`system:`): a customer actor is refused
+	// (RPC_NOT_ALLOWED), since whose account an IBAN is would tell one customer
+	// about another. The answer has ids, codes and the masked IBAN, never a
+	// name or the full IBAN.
+	//
+	// Every answer writes an audit row (ids and an outcome code only) in the
+	// same transaction as the read, an unknown IBAN included. The IBAN asked
+	// about is personal data: it is never logged, audited or put in an error.
+	//
+	// INVALID_REQUEST: not a valid IBAN (nothing is read). ACCOUNT_NOT_FOUND:
+	// no customer account has it. A customer who is suspended or closed is
+	// found: customer_status says so and the caller decides.
+	ResolveAccount(context.Context, *ResolveAccountRequest) (*ResolveAccountResponse, error)
 	mustEmbedUnimplementedCustomerServiceServer()
 }
 
@@ -482,6 +523,9 @@ func (UnimplementedCustomerServiceServer) ResolveCustomerActor(context.Context, 
 }
 func (UnimplementedCustomerServiceServer) GetPaymentOriginator(context.Context, *GetPaymentOriginatorRequest) (*GetPaymentOriginatorResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetPaymentOriginator not implemented")
+}
+func (UnimplementedCustomerServiceServer) ResolveAccount(context.Context, *ResolveAccountRequest) (*ResolveAccountResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ResolveAccount not implemented")
 }
 func (UnimplementedCustomerServiceServer) mustEmbedUnimplementedCustomerServiceServer() {}
 func (UnimplementedCustomerServiceServer) testEmbeddedByValue()                         {}
@@ -774,6 +818,24 @@ func _CustomerService_GetPaymentOriginator_Handler(srv interface{}, ctx context.
 	return interceptor(ctx, in, info, handler)
 }
 
+func _CustomerService_ResolveAccount_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ResolveAccountRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CustomerServiceServer).ResolveAccount(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CustomerService_ResolveAccount_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CustomerServiceServer).ResolveAccount(ctx, req.(*ResolveAccountRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CustomerService_ServiceDesc is the grpc.ServiceDesc for CustomerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -840,6 +902,10 @@ var CustomerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetPaymentOriginator",
 			Handler:    _CustomerService_GetPaymentOriginator_Handler,
+		},
+		{
+			MethodName: "ResolveAccount",
+			Handler:    _CustomerService_ResolveAccount_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

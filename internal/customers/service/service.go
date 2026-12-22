@@ -49,6 +49,8 @@ type PiiStore interface {
 	PaymentOriginator(ctx context.Context, id db.Identity, r store.OriginatorRead) (store.Originator, error)
 	// AuditOriginatorRefusal records a refusal decided before any read.
 	AuditOriginatorRefusal(ctx context.Context, id db.Identity, r store.OriginatorRead, outcome string) error
+	// ResolveAccount finds the account with an IBAN and audits the read.
+	ResolveAccount(ctx context.Context, id db.Identity, iban string) (store.ResolvedAccount, error)
 }
 
 var _ PiiStore = (*store.Store)(nil)
@@ -92,6 +94,7 @@ type Service struct {
 	revealCap int
 
 	originatorMetrics *OriginatorMetrics
+	accountMetrics    *AccountResolutionMetrics
 }
 
 // Deps are what New needs.
@@ -127,6 +130,9 @@ type Deps struct {
 	// OriginatorMetrics counts GetPaymentOriginator outcomes. Default: a
 	// new, unpublished set (cmd/customers publishes it).
 	OriginatorMetrics *OriginatorMetrics
+	// AccountResolutionMetrics counts ResolveAccount outcomes. Default: a
+	// new, unpublished set (cmd/customers publishes it).
+	AccountResolutionMetrics *AccountResolutionMetrics
 }
 
 // New returns the customers service.
@@ -159,7 +165,10 @@ func New(d Deps) (*Service, error) {
 	if d.OriginatorMetrics == nil {
 		d.OriginatorMetrics = NewOriginatorMetrics()
 	}
-	return &Service{originatorMetrics: d.OriginatorMetrics, store: d.Store, kyc: d.Kyc, screen: d.Screening, changes: d.Changes, pii: d.Pii, revealCap: d.RevealDailyCap, changeTTL: d.ChangeTTL, lists: d.Lists, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
+	if d.AccountResolutionMetrics == nil {
+		d.AccountResolutionMetrics = NewAccountResolutionMetrics()
+	}
+	return &Service{originatorMetrics: d.OriginatorMetrics, accountMetrics: d.AccountResolutionMetrics, store: d.Store, kyc: d.Kyc, screen: d.Screening, changes: d.Changes, pii: d.Pii, revealCap: d.RevealDailyCap, changeTTL: d.ChangeTTL, lists: d.Lists, ledger: d.Ledger, verifier: d.Verifier, sysSvc: d.SystemService,
 		sealer: d.Sealer, hasher: d.Hasher, identity: d.Identity,
 		log: d.Logger, now: time.Now, newID: uuid.NewV7}, nil
 }

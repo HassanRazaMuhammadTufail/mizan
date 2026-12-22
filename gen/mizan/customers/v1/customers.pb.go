@@ -753,7 +753,8 @@ const (
 	// RESOURCE_EXHAUSTED. This person has used today's allowance of
 	// RevealCustomerPii calls. Nothing was revealed or recorded.
 	ErrorReason_ERROR_REASON_PII_REVEAL_LIMIT_REACHED ErrorReason = 24
-	// NOT_FOUND. The account is not one of this customer's.
+	// NOT_FOUND. The account is not one of this customer's; for
+	// ResolveAccount, no customer account has the IBAN.
 	ErrorReason_ERROR_REASON_ACCOUNT_NOT_FOUND ErrorReason = 25
 	// FAILED_PRECONDITION. The customer may not originate a payment now (KYC
 	// not verified, or not active). The ErrorInfo metadata `cause` says which.
@@ -3734,6 +3735,113 @@ func (x *GetPaymentOriginatorResponse) GetCustomerReference() string {
 	return ""
 }
 
+type ResolveAccountRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The creditor IBAN of the arriving payment, with or without spaces.
+	Iban          string `protobuf:"bytes,1,opt,name=iban,proto3" json:"iban,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ResolveAccountRequest) Reset() {
+	*x = ResolveAccountRequest{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveAccountRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveAccountRequest) ProtoMessage() {}
+
+func (x *ResolveAccountRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveAccountRequest.ProtoReflect.Descriptor instead.
+func (*ResolveAccountRequest) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{42}
+}
+
+func (x *ResolveAccountRequest) GetIban() string {
+	if x != nil {
+		return x.Iban
+	}
+	return ""
+}
+
+type ResolveAccountResponse struct {
+	state      protoimpl.MessageState `protogen:"open.v1"`
+	CustomerId string                 `protobuf:"bytes,1,opt,name=customer_id,json=customerId,proto3" json:"customer_id,omitempty"`
+	Account    *CustomerAccount       `protobuf:"bytes,2,opt,name=account,proto3" json:"account,omitempty"`
+	// The customer's status now. An account stays linked to a customer who is
+	// suspended or closed.
+	CustomerStatus CustomerStatus `protobuf:"varint,3,opt,name=customer_status,json=customerStatus,proto3,enum=mizan.customers.v1.CustomerStatus" json:"customer_status,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
+}
+
+func (x *ResolveAccountResponse) Reset() {
+	*x = ResolveAccountResponse{}
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[43]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ResolveAccountResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ResolveAccountResponse) ProtoMessage() {}
+
+func (x *ResolveAccountResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_mizan_customers_v1_customers_proto_msgTypes[43]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ResolveAccountResponse.ProtoReflect.Descriptor instead.
+func (*ResolveAccountResponse) Descriptor() ([]byte, []int) {
+	return file_mizan_customers_v1_customers_proto_rawDescGZIP(), []int{43}
+}
+
+func (x *ResolveAccountResponse) GetCustomerId() string {
+	if x != nil {
+		return x.CustomerId
+	}
+	return ""
+}
+
+func (x *ResolveAccountResponse) GetAccount() *CustomerAccount {
+	if x != nil {
+		return x.Account
+	}
+	return nil
+}
+
+func (x *ResolveAccountResponse) GetCustomerStatus() CustomerStatus {
+	if x != nil {
+		return x.CustomerStatus
+	}
+	return CustomerStatus_CUSTOMER_STATUS_UNSPECIFIED
+}
+
 var File_mizan_customers_v1_customers_proto protoreflect.FileDescriptor
 
 const file_mizan_customers_v1_customers_proto_rawDesc = "" +
@@ -3968,7 +4076,14 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\x1cGetPaymentOriginatorResponse\x12\x1b\n" +
 	"\tfull_name\x18\x01 \x01(\tR\bfullName\x12\x12\n" +
 	"\x04iban\x18\x02 \x01(\tR\x04iban\x12-\n" +
-	"\x12customer_reference\x18\x03 \x01(\tR\x11customerReference*\xa5\x01\n" +
+	"\x12customer_reference\x18\x03 \x01(\tR\x11customerReference\"+\n" +
+	"\x15ResolveAccountRequest\x12\x12\n" +
+	"\x04iban\x18\x01 \x01(\tR\x04iban\"\xc5\x01\n" +
+	"\x16ResolveAccountResponse\x12\x1f\n" +
+	"\vcustomer_id\x18\x01 \x01(\tR\n" +
+	"customerId\x12=\n" +
+	"\aaccount\x18\x02 \x01(\v2#.mizan.customers.v1.CustomerAccountR\aaccount\x12K\n" +
+	"\x0fcustomer_status\x18\x03 \x01(\x0e2\".mizan.customers.v1.CustomerStatusR\x0ecustomerStatus*\xa5\x01\n" +
 	"\x0eCustomerStatus\x12\x1f\n" +
 	"\x1bCUSTOMER_STATUS_UNSPECIFIED\x10\x00\x12\x1b\n" +
 	"\x17CUSTOMER_STATUS_PENDING\x10\x01\x12\x1a\n" +
@@ -4061,7 +4176,7 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"%ERROR_REASON_PII_REVEAL_LIMIT_REACHED\x10\x18\x12\"\n" +
 	"\x1eERROR_REASON_ACCOUNT_NOT_FOUND\x10\x19\x12'\n" +
 	"#ERROR_REASON_ORIGINATOR_NOT_ALLOWED\x10\x1a\x12\x1f\n" +
-	"\x1bERROR_REASON_CANNOT_ONBOARD\x10\x1b2\xde\r\n" +
+	"\x1bERROR_REASON_CANNOT_ONBOARD\x10\x1b2\xc7\x0e\n" +
 	"\x0fCustomerService\x12g\n" +
 	"\x0eCreateCustomer\x12).mizan.customers.v1.CreateCustomerRequest\x1a*.mizan.customers.v1.CreateCustomerResponse\x12^\n" +
 	"\vGetCustomer\x12&.mizan.customers.v1.GetCustomerRequest\x1a'.mizan.customers.v1.GetCustomerResponse\x12p\n" +
@@ -4077,7 +4192,8 @@ const file_mizan_customers_v1_customers_proto_rawDesc = "" +
 	"\x14RejectCustomerChange\x12/.mizan.customers.v1.RejectCustomerChangeRequest\x1a0.mizan.customers.v1.RejectCustomerChangeResponse\x12v\n" +
 	"\x13ListCustomerChanges\x12..mizan.customers.v1.ListCustomerChangesRequest\x1a/.mizan.customers.v1.ListCustomerChangesResponse\x12y\n" +
 	"\x14ResolveCustomerActor\x12/.mizan.customers.v1.ResolveCustomerActorRequest\x1a0.mizan.customers.v1.ResolveCustomerActorResponse\x12y\n" +
-	"\x14GetPaymentOriginator\x12/.mizan.customers.v1.GetPaymentOriginatorRequest\x1a0.mizan.customers.v1.GetPaymentOriginatorResponseBNZLgithub.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1;customersv1b\x06proto3"
+	"\x14GetPaymentOriginator\x12/.mizan.customers.v1.GetPaymentOriginatorRequest\x1a0.mizan.customers.v1.GetPaymentOriginatorResponse\x12g\n" +
+	"\x0eResolveAccount\x12).mizan.customers.v1.ResolveAccountRequest\x1a*.mizan.customers.v1.ResolveAccountResponseBNZLgithub.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1;customersv1b\x06proto3"
 
 var (
 	file_mizan_customers_v1_customers_proto_rawDescOnce sync.Once
@@ -4092,7 +4208,7 @@ func file_mizan_customers_v1_customers_proto_rawDescGZIP() []byte {
 }
 
 var file_mizan_customers_v1_customers_proto_enumTypes = make([]protoimpl.EnumInfo, 12)
-var file_mizan_customers_v1_customers_proto_msgTypes = make([]protoimpl.MessageInfo, 42)
+var file_mizan_customers_v1_customers_proto_msgTypes = make([]protoimpl.MessageInfo, 44)
 var file_mizan_customers_v1_customers_proto_goTypes = []any{
 	(CustomerStatus)(0),                       // 0: mizan.customers.v1.CustomerStatus
 	(KycState)(0),                             // 1: mizan.customers.v1.KycState
@@ -4148,27 +4264,29 @@ var file_mizan_customers_v1_customers_proto_goTypes = []any{
 	(*ListCustomerChangesResponse)(nil),       // 51: mizan.customers.v1.ListCustomerChangesResponse
 	(*GetPaymentOriginatorRequest)(nil),       // 52: mizan.customers.v1.GetPaymentOriginatorRequest
 	(*GetPaymentOriginatorResponse)(nil),      // 53: mizan.customers.v1.GetPaymentOriginatorResponse
-	(*timestamppb.Timestamp)(nil),             // 54: google.protobuf.Timestamp
-	(*date.Date)(nil),                         // 55: google.type.Date
+	(*ResolveAccountRequest)(nil),             // 54: mizan.customers.v1.ResolveAccountRequest
+	(*ResolveAccountResponse)(nil),            // 55: mizan.customers.v1.ResolveAccountResponse
+	(*timestamppb.Timestamp)(nil),             // 56: google.protobuf.Timestamp
+	(*date.Date)(nil),                         // 57: google.type.Date
 }
 var file_mizan_customers_v1_customers_proto_depIdxs = []int32{
 	0,  // 0: mizan.customers.v1.Customer.status:type_name -> mizan.customers.v1.CustomerStatus
 	3,  // 1: mizan.customers.v1.Customer.screening_status:type_name -> mizan.customers.v1.ScreeningStatus
 	1,  // 2: mizan.customers.v1.Customer.kyc_state:type_name -> mizan.customers.v1.KycState
-	54, // 3: mizan.customers.v1.Customer.created_at:type_name -> google.protobuf.Timestamp
-	54, // 4: mizan.customers.v1.Customer.updated_at:type_name -> google.protobuf.Timestamp
+	56, // 3: mizan.customers.v1.Customer.created_at:type_name -> google.protobuf.Timestamp
+	56, // 4: mizan.customers.v1.Customer.updated_at:type_name -> google.protobuf.Timestamp
 	4,  // 5: mizan.customers.v1.ScreeningCase.state:type_name -> mizan.customers.v1.ScreeningCaseState
 	5,  // 6: mizan.customers.v1.ScreeningCase.band:type_name -> mizan.customers.v1.ScreeningBand
-	54, // 7: mizan.customers.v1.ScreeningCase.opened_at:type_name -> google.protobuf.Timestamp
-	54, // 8: mizan.customers.v1.ScreeningCase.decided_at:type_name -> google.protobuf.Timestamp
-	54, // 9: mizan.customers.v1.ScreeningCase.approved_at:type_name -> google.protobuf.Timestamp
-	55, // 10: mizan.customers.v1.CustomerPii.date_of_birth:type_name -> google.type.Date
+	56, // 7: mizan.customers.v1.ScreeningCase.opened_at:type_name -> google.protobuf.Timestamp
+	56, // 8: mizan.customers.v1.ScreeningCase.decided_at:type_name -> google.protobuf.Timestamp
+	56, // 9: mizan.customers.v1.ScreeningCase.approved_at:type_name -> google.protobuf.Timestamp
+	57, // 10: mizan.customers.v1.CustomerPii.date_of_birth:type_name -> google.type.Date
 	2,  // 11: mizan.customers.v1.KycRecord.method:type_name -> mizan.customers.v1.KycMethod
 	1,  // 12: mizan.customers.v1.KycRecord.state:type_name -> mizan.customers.v1.KycState
-	55, // 13: mizan.customers.v1.KycRecord.document_expires_on:type_name -> google.type.Date
-	54, // 14: mizan.customers.v1.KycRecord.submitted_at:type_name -> google.protobuf.Timestamp
-	54, // 15: mizan.customers.v1.KycRecord.decided_at:type_name -> google.protobuf.Timestamp
-	54, // 16: mizan.customers.v1.KycRecord.expires_at:type_name -> google.protobuf.Timestamp
+	57, // 13: mizan.customers.v1.KycRecord.document_expires_on:type_name -> google.type.Date
+	56, // 14: mizan.customers.v1.KycRecord.submitted_at:type_name -> google.protobuf.Timestamp
+	56, // 15: mizan.customers.v1.KycRecord.decided_at:type_name -> google.protobuf.Timestamp
+	56, // 16: mizan.customers.v1.KycRecord.expires_at:type_name -> google.protobuf.Timestamp
 	9,  // 17: mizan.customers.v1.Limit.kind:type_name -> mizan.customers.v1.LimitKind
 	9,  // 18: mizan.customers.v1.LimitOverride.kind:type_name -> mizan.customers.v1.LimitKind
 	7,  // 19: mizan.customers.v1.CustomerChange.kind:type_name -> mizan.customers.v1.ChangeKind
@@ -4178,16 +4296,16 @@ var file_mizan_customers_v1_customers_proto_depIdxs = []int32{
 	20, // 23: mizan.customers.v1.CustomerChange.freeze_lift:type_name -> mizan.customers.v1.FreezeLift
 	21, // 24: mizan.customers.v1.CustomerChange.edd_clear:type_name -> mizan.customers.v1.EddClear
 	22, // 25: mizan.customers.v1.CustomerChange.contact_change:type_name -> mizan.customers.v1.ContactChange
-	54, // 26: mizan.customers.v1.CustomerChange.requested_at:type_name -> google.protobuf.Timestamp
-	54, // 27: mizan.customers.v1.CustomerChange.expires_at:type_name -> google.protobuf.Timestamp
-	54, // 28: mizan.customers.v1.CustomerChange.decided_at:type_name -> google.protobuf.Timestamp
-	55, // 29: mizan.customers.v1.CreateCustomerRequest.date_of_birth:type_name -> google.type.Date
+	56, // 26: mizan.customers.v1.CustomerChange.requested_at:type_name -> google.protobuf.Timestamp
+	56, // 27: mizan.customers.v1.CustomerChange.expires_at:type_name -> google.protobuf.Timestamp
+	56, // 28: mizan.customers.v1.CustomerChange.decided_at:type_name -> google.protobuf.Timestamp
+	57, // 29: mizan.customers.v1.CreateCustomerRequest.date_of_birth:type_name -> google.type.Date
 	12, // 30: mizan.customers.v1.CreateCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
 	12, // 31: mizan.customers.v1.GetCustomerResponse.customer:type_name -> mizan.customers.v1.Customer
 	10, // 32: mizan.customers.v1.RevealCustomerPiiRequest.purpose:type_name -> mizan.customers.v1.RevealPurpose
 	14, // 33: mizan.customers.v1.RevealCustomerPiiResponse.pii:type_name -> mizan.customers.v1.CustomerPii
 	2,  // 34: mizan.customers.v1.SubmitKycRequest.method:type_name -> mizan.customers.v1.KycMethod
-	55, // 35: mizan.customers.v1.SubmitKycRequest.document_expires_on:type_name -> google.type.Date
+	57, // 35: mizan.customers.v1.SubmitKycRequest.document_expires_on:type_name -> google.type.Date
 	15, // 36: mizan.customers.v1.SubmitKycResponse.record:type_name -> mizan.customers.v1.KycRecord
 	16, // 37: mizan.customers.v1.SubmitKycResponse.accounts:type_name -> mizan.customers.v1.CustomerAccount
 	1,  // 38: mizan.customers.v1.GetKycStatusResponse.state:type_name -> mizan.customers.v1.KycState
@@ -4210,41 +4328,45 @@ var file_mizan_customers_v1_customers_proto_depIdxs = []int32{
 	23, // 55: mizan.customers.v1.RejectCustomerChangeResponse.change:type_name -> mizan.customers.v1.CustomerChange
 	8,  // 56: mizan.customers.v1.ListCustomerChangesRequest.state:type_name -> mizan.customers.v1.ChangeState
 	23, // 57: mizan.customers.v1.ListCustomerChangesResponse.changes:type_name -> mizan.customers.v1.CustomerChange
-	24, // 58: mizan.customers.v1.CustomerService.CreateCustomer:input_type -> mizan.customers.v1.CreateCustomerRequest
-	26, // 59: mizan.customers.v1.CustomerService.GetCustomer:input_type -> mizan.customers.v1.GetCustomerRequest
-	28, // 60: mizan.customers.v1.CustomerService.RevealCustomerPii:input_type -> mizan.customers.v1.RevealCustomerPiiRequest
-	30, // 61: mizan.customers.v1.CustomerService.SubmitKyc:input_type -> mizan.customers.v1.SubmitKycRequest
-	32, // 62: mizan.customers.v1.CustomerService.GetKycStatus:input_type -> mizan.customers.v1.GetKycStatusRequest
-	34, // 63: mizan.customers.v1.CustomerService.GetCustomerLimits:input_type -> mizan.customers.v1.GetCustomerLimitsRequest
-	38, // 64: mizan.customers.v1.CustomerService.ListScreeningCases:input_type -> mizan.customers.v1.ListScreeningCasesRequest
-	40, // 65: mizan.customers.v1.CustomerService.ResolveScreeningMatch:input_type -> mizan.customers.v1.ResolveScreeningMatchRequest
-	42, // 66: mizan.customers.v1.CustomerService.ApproveScreeningDismissal:input_type -> mizan.customers.v1.ApproveScreeningDismissalRequest
-	44, // 67: mizan.customers.v1.CustomerService.RequestCustomerChange:input_type -> mizan.customers.v1.RequestCustomerChangeRequest
-	46, // 68: mizan.customers.v1.CustomerService.ApproveCustomerChange:input_type -> mizan.customers.v1.ApproveCustomerChangeRequest
-	48, // 69: mizan.customers.v1.CustomerService.RejectCustomerChange:input_type -> mizan.customers.v1.RejectCustomerChangeRequest
-	50, // 70: mizan.customers.v1.CustomerService.ListCustomerChanges:input_type -> mizan.customers.v1.ListCustomerChangesRequest
-	36, // 71: mizan.customers.v1.CustomerService.ResolveCustomerActor:input_type -> mizan.customers.v1.ResolveCustomerActorRequest
-	52, // 72: mizan.customers.v1.CustomerService.GetPaymentOriginator:input_type -> mizan.customers.v1.GetPaymentOriginatorRequest
-	25, // 73: mizan.customers.v1.CustomerService.CreateCustomer:output_type -> mizan.customers.v1.CreateCustomerResponse
-	27, // 74: mizan.customers.v1.CustomerService.GetCustomer:output_type -> mizan.customers.v1.GetCustomerResponse
-	29, // 75: mizan.customers.v1.CustomerService.RevealCustomerPii:output_type -> mizan.customers.v1.RevealCustomerPiiResponse
-	31, // 76: mizan.customers.v1.CustomerService.SubmitKyc:output_type -> mizan.customers.v1.SubmitKycResponse
-	33, // 77: mizan.customers.v1.CustomerService.GetKycStatus:output_type -> mizan.customers.v1.GetKycStatusResponse
-	35, // 78: mizan.customers.v1.CustomerService.GetCustomerLimits:output_type -> mizan.customers.v1.GetCustomerLimitsResponse
-	39, // 79: mizan.customers.v1.CustomerService.ListScreeningCases:output_type -> mizan.customers.v1.ListScreeningCasesResponse
-	41, // 80: mizan.customers.v1.CustomerService.ResolveScreeningMatch:output_type -> mizan.customers.v1.ResolveScreeningMatchResponse
-	43, // 81: mizan.customers.v1.CustomerService.ApproveScreeningDismissal:output_type -> mizan.customers.v1.ApproveScreeningDismissalResponse
-	45, // 82: mizan.customers.v1.CustomerService.RequestCustomerChange:output_type -> mizan.customers.v1.RequestCustomerChangeResponse
-	47, // 83: mizan.customers.v1.CustomerService.ApproveCustomerChange:output_type -> mizan.customers.v1.ApproveCustomerChangeResponse
-	49, // 84: mizan.customers.v1.CustomerService.RejectCustomerChange:output_type -> mizan.customers.v1.RejectCustomerChangeResponse
-	51, // 85: mizan.customers.v1.CustomerService.ListCustomerChanges:output_type -> mizan.customers.v1.ListCustomerChangesResponse
-	37, // 86: mizan.customers.v1.CustomerService.ResolveCustomerActor:output_type -> mizan.customers.v1.ResolveCustomerActorResponse
-	53, // 87: mizan.customers.v1.CustomerService.GetPaymentOriginator:output_type -> mizan.customers.v1.GetPaymentOriginatorResponse
-	73, // [73:88] is the sub-list for method output_type
-	58, // [58:73] is the sub-list for method input_type
-	58, // [58:58] is the sub-list for extension type_name
-	58, // [58:58] is the sub-list for extension extendee
-	0,  // [0:58] is the sub-list for field type_name
+	16, // 58: mizan.customers.v1.ResolveAccountResponse.account:type_name -> mizan.customers.v1.CustomerAccount
+	0,  // 59: mizan.customers.v1.ResolveAccountResponse.customer_status:type_name -> mizan.customers.v1.CustomerStatus
+	24, // 60: mizan.customers.v1.CustomerService.CreateCustomer:input_type -> mizan.customers.v1.CreateCustomerRequest
+	26, // 61: mizan.customers.v1.CustomerService.GetCustomer:input_type -> mizan.customers.v1.GetCustomerRequest
+	28, // 62: mizan.customers.v1.CustomerService.RevealCustomerPii:input_type -> mizan.customers.v1.RevealCustomerPiiRequest
+	30, // 63: mizan.customers.v1.CustomerService.SubmitKyc:input_type -> mizan.customers.v1.SubmitKycRequest
+	32, // 64: mizan.customers.v1.CustomerService.GetKycStatus:input_type -> mizan.customers.v1.GetKycStatusRequest
+	34, // 65: mizan.customers.v1.CustomerService.GetCustomerLimits:input_type -> mizan.customers.v1.GetCustomerLimitsRequest
+	38, // 66: mizan.customers.v1.CustomerService.ListScreeningCases:input_type -> mizan.customers.v1.ListScreeningCasesRequest
+	40, // 67: mizan.customers.v1.CustomerService.ResolveScreeningMatch:input_type -> mizan.customers.v1.ResolveScreeningMatchRequest
+	42, // 68: mizan.customers.v1.CustomerService.ApproveScreeningDismissal:input_type -> mizan.customers.v1.ApproveScreeningDismissalRequest
+	44, // 69: mizan.customers.v1.CustomerService.RequestCustomerChange:input_type -> mizan.customers.v1.RequestCustomerChangeRequest
+	46, // 70: mizan.customers.v1.CustomerService.ApproveCustomerChange:input_type -> mizan.customers.v1.ApproveCustomerChangeRequest
+	48, // 71: mizan.customers.v1.CustomerService.RejectCustomerChange:input_type -> mizan.customers.v1.RejectCustomerChangeRequest
+	50, // 72: mizan.customers.v1.CustomerService.ListCustomerChanges:input_type -> mizan.customers.v1.ListCustomerChangesRequest
+	36, // 73: mizan.customers.v1.CustomerService.ResolveCustomerActor:input_type -> mizan.customers.v1.ResolveCustomerActorRequest
+	52, // 74: mizan.customers.v1.CustomerService.GetPaymentOriginator:input_type -> mizan.customers.v1.GetPaymentOriginatorRequest
+	54, // 75: mizan.customers.v1.CustomerService.ResolveAccount:input_type -> mizan.customers.v1.ResolveAccountRequest
+	25, // 76: mizan.customers.v1.CustomerService.CreateCustomer:output_type -> mizan.customers.v1.CreateCustomerResponse
+	27, // 77: mizan.customers.v1.CustomerService.GetCustomer:output_type -> mizan.customers.v1.GetCustomerResponse
+	29, // 78: mizan.customers.v1.CustomerService.RevealCustomerPii:output_type -> mizan.customers.v1.RevealCustomerPiiResponse
+	31, // 79: mizan.customers.v1.CustomerService.SubmitKyc:output_type -> mizan.customers.v1.SubmitKycResponse
+	33, // 80: mizan.customers.v1.CustomerService.GetKycStatus:output_type -> mizan.customers.v1.GetKycStatusResponse
+	35, // 81: mizan.customers.v1.CustomerService.GetCustomerLimits:output_type -> mizan.customers.v1.GetCustomerLimitsResponse
+	39, // 82: mizan.customers.v1.CustomerService.ListScreeningCases:output_type -> mizan.customers.v1.ListScreeningCasesResponse
+	41, // 83: mizan.customers.v1.CustomerService.ResolveScreeningMatch:output_type -> mizan.customers.v1.ResolveScreeningMatchResponse
+	43, // 84: mizan.customers.v1.CustomerService.ApproveScreeningDismissal:output_type -> mizan.customers.v1.ApproveScreeningDismissalResponse
+	45, // 85: mizan.customers.v1.CustomerService.RequestCustomerChange:output_type -> mizan.customers.v1.RequestCustomerChangeResponse
+	47, // 86: mizan.customers.v1.CustomerService.ApproveCustomerChange:output_type -> mizan.customers.v1.ApproveCustomerChangeResponse
+	49, // 87: mizan.customers.v1.CustomerService.RejectCustomerChange:output_type -> mizan.customers.v1.RejectCustomerChangeResponse
+	51, // 88: mizan.customers.v1.CustomerService.ListCustomerChanges:output_type -> mizan.customers.v1.ListCustomerChangesResponse
+	37, // 89: mizan.customers.v1.CustomerService.ResolveCustomerActor:output_type -> mizan.customers.v1.ResolveCustomerActorResponse
+	53, // 90: mizan.customers.v1.CustomerService.GetPaymentOriginator:output_type -> mizan.customers.v1.GetPaymentOriginatorResponse
+	55, // 91: mizan.customers.v1.CustomerService.ResolveAccount:output_type -> mizan.customers.v1.ResolveAccountResponse
+	76, // [76:92] is the sub-list for method output_type
+	60, // [60:76] is the sub-list for method input_type
+	60, // [60:60] is the sub-list for extension type_name
+	60, // [60:60] is the sub-list for extension extendee
+	0,  // [0:60] is the sub-list for field type_name
 }
 
 func init() { file_mizan_customers_v1_customers_proto_init() }
@@ -4272,7 +4394,7 @@ func file_mizan_customers_v1_customers_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_mizan_customers_v1_customers_proto_rawDesc), len(file_mizan_customers_v1_customers_proto_rawDesc)),
 			NumEnums:      12,
-			NumMessages:   42,
+			NumMessages:   44,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

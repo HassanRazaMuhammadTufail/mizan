@@ -369,6 +369,65 @@ GROUP BY 1 ORDER BY 1;"
 payments mean something other than the payment flow is reading. The
 `service` and `actor` columns of those rows name the caller.
 
+## Account lookups by IBAN
+
+Payments asks customers `ResolveAccount` whose account an IBAN is, once per
+attempt to decide an inbound payment, with no cap (customers.md, "Account by
+IBAN", decision 57). Whoever holds the payments certificate could try IBANs
+one by one; this is how that is noticed. As for originator reads, nothing
+evaluates the rule automatically yet.
+
+```bash
+curl -s http://127.0.0.1:8181/debug/vars | grep -o '"customers_account_resolutions": {[^}]*}'
+```
+
+`resolved` counts IBANs that were a customer's, `not_found` those that were
+nobody's. Both count from the process start.
+
+**Alert rule.** Sample every 5 minutes; page compliance and the on-call
+engineer when, over the last 60 minutes, either
+
+    increase(customers_account_resolutions.not_found) > 50
+    increase(customers_account_resolutions.resolved)  > ACCOUNT_LOOKUPS_PER_HOUR_MAX
+
+with `ACCOUNT_LOOKUPS_PER_HOUR_MAX` = 3 × the busiest hour of inbound
+payments seen in the last 30 days, and at least 100 (the local stack: 100).
+Someone walking account numbers gets mostly `not_found`; the rail sends one
+only when a payer mistyped an IBAN or the account does not exist. An inbound
+payment normally costs one lookup; one that recovery has to retry costs one
+per attempt.
+
+**Investigating.** One `pii.account_resolved` audit row per answer, ids and
+outcome only (an unknown IBAN has subject `unresolved`; which IBAN it was is
+not recorded in customers):
+
+```bash
+docker compose --profile core exec -T postgres psql -U postgres -d customers -X -c "
+SET ROLE mizan_customers_auditor;
+SELECT date_trunc('hour', at) AS hour,
+       count(*) FILTER (WHERE details->>'outcome' = 'resolved') AS resolved,
+       count(*) FILTER (WHERE details->>'outcome' <> 'resolved') AS not_found,
+       count(DISTINCT subject) FILTER (WHERE subject <> 'unresolved') AS customers_named
+FROM customers.audit_log
+WHERE action = 'pii.account_resolved' AND at > now() - interval '24 hours'
+GROUP BY 1 ORDER BY 1;"
+```
+
+Compare with the inbound payments payments recorded in the same hours:
+
+```bash
+docker compose --profile core exec -T postgres psql -U postgres -d payments -X -c "
+SET ROLE mizan_payments_auditor;
+SELECT date_trunc('hour', created_at) AS hour, state, count(*)
+FROM payments.payments
+WHERE kind = 'inbound' AND created_at > now() - interval '24 hours'
+GROUP BY 1, 2 ORDER BY 1, 2;"
+```
+
+Many more lookups than inbound payments means the certificate is used outside
+the payments service: revoke it (docs/design/mtls.md) and treat the customer
+ids named in the audit rows as disclosed.
+
 ## When something fails
 
 - A service exits at start: `docker compose logs <service>`. A failed

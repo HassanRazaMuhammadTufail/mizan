@@ -53,7 +53,9 @@ service but customers connects to this database); column grants (the
 `reader` and `auditor` roles cannot select any PII column, the IBAN, or the
 envelope and index); masked API responses; an audited, purpose-stated
 RPC for the full record; and an audited, payments-only RPC for the name and
-IBAN a payment message must carry (GetPaymentOriginator, below). Disk encryption is the platform's job and is not
+IBAN a payment message must carry (GetPaymentOriginator, below).
+ResolveAccount goes the other way: payments hands in an IBAN and gets ids and
+the masked IBAN back ("Account by IBAN", below). Disk encryption is the platform's job and is not
 claimed here.
 
 The blind index is unique per `(key version, MAC)`: one number gives one MAC
@@ -130,6 +132,7 @@ intent, idempotency key on writes, identity from the certificate and
 | ListCustomerChanges | yes (P2.7) | console |
 | ResolveCustomerActor (the caller's own customer actor to its customer id) | yes (#123) | payments, onboarding, prove |
 | GetPaymentOriginator (one payment's originator: name, full IBAN, customer reference; audited) | yes (#128) | payments |
+| ResolveAccount (the account, customer and status behind a Mizan IBAN; audited) | yes (P3.6) | payments, no customer actor |
 
 Every RPC is built. The three screening RPCs are the console's alone, not even `prove`'s: they are staff decisions, and a decision needs a person (`x-mizan-actor: user:<id>`), which a job's `system:` actor is refused. The policy table is in
 `internal/customers/service/authz.go`; a test fails if an RPC has no row.
@@ -899,6 +902,42 @@ name. Nothing stored about the customer changes; every resubmission gets the
 same shortened name, since the rule is deterministic. Arabic script and
 transliteration of names remain open.
 
+### Account by IBAN (P3.6)
+
+A payment arriving from another bank names only an IBAN. `ResolveAccount(iban)`
+tells payments whose it is, so the money can be credited (payments.md,
+"Inbound payments and returns"):
+
+- **Returns** `customer_id`, `account` (ledger account id, masked IBAN,
+  currency, product code) and `customer_status`. No name, no full IBAN. A
+  suspended or closed customer is found, with that status: whether to credit
+  them is payments' decision (a closed one is returned, AC04).
+- **Caller policy** `{payments}` only, pinned over mutual TLS by
+  `TestResolveAccountOnlyPayments`. A customer actor is refused
+  (`RPC_NOT_ALLOWED`) even when payments relays it: whose account an IBAN is
+  says something about another customer. Payments' job actors
+  (`system:rail`, `system:payments-recovery`) are the only callers.
+- **Refusals**: not a valid IBAN `INVALID_REQUEST`, before anything is read;
+  no customer account has it `ACCOUNT_NOT_FOUND`.
+- **Audit**: one transaction reads the account and writes
+  `pii.account_resolved` (subject the customer id, or `unresolved` when no
+  account has the IBAN; details `purpose: account_resolution`, `outcome`
+  `resolved` or `account_not_found`, and the `ledger_account_id` if found).
+  Calls refused by validation, policy or the actor rule have no row.
+- **The IBAN asked about** is in no log line, audit row, error or span, not
+  even masked. So an audit row for an unknown IBAN says that someone asked and
+  when, not for what; payments' own record of the inbound payment has it
+  (app-only column). `TestResolveAccount`, `TestNoPersonalDataInLogs`,
+  `TestNoPersonalDataInCustomersSpans`.
+- **Trying IBANs one by one is detected, not prevented.** Account numbers come
+  from a sequence, so whoever holds the payments certificate could walk them
+  and learn which exist and which customer id each belongs to. As for
+  originator reads (decision 56) there is no cap: customers counts each answer
+  in the expvar `customers_account_resolutions` (`resolved`, `not_found`), and
+  the runbook (docs/runbooks/services.md, "Account lookups by IBAN") has the
+  alert rule and the audit query. Nothing evaluates the rule automatically
+  until a metrics pipeline exists.
+
 ### Added decisions for review
 
 41. **The customer actor's subject is bound at creation** (`identity_subject`),
@@ -992,3 +1031,8 @@ transliteration of names remain open.
     failures are not counted), and the runbook holds the alert rule and the
     audit-log query ("Originator reads"). The audit row stays the record of
     each read. Tested in `TestOriginatorReadMetrics`.
+57. **ResolveAccount is counted and alerted on, not capped** (P3.6). The same
+    trade as decision 56: a cap would leave real inbound money waiting on a
+    busy day. Another bank can also learn whether an IBAN exists by paying it
+    and seeing the money returned (AC01); that is how the scheme works, costs
+    a payment per try, and each try is on record in payments and at the rail.
