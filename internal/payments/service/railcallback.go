@@ -128,6 +128,13 @@ func (s *Service) applyStatus(ctx context.Context, id db.Identity, p store.Payme
 		return StatusStale, nil
 	}
 	if cur == st {
+		// ACCP or PDNG again. A payment that became unknown since the first
+		// one is known to be at the rail after all.
+		if p.State == store.StateHeld || p.State == store.StateUnknown {
+			if _, err := s.move(ctx, id, p, store.StateSent); err != nil {
+				return "", err
+			}
+		}
 		return StatusDuplicate, nil
 	}
 	u := store.RailStatusUpdate{ID: p.ID, State: p.State,
