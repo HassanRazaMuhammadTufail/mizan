@@ -53,6 +53,16 @@ SET refused_reason = @refused_reason::text
 WHERE id = @id AND state = 'held' AND refused_reason IS NULL AND rail_status IS NULL
 RETURNING *;
 
+-- name: RecordHoldRefusal :one
+-- Records, before the hold is released, that a created outbound payment
+-- whose hold was placed is refused, with that hold (00008): the database
+-- refused created -> held because the payee changed. No row if it is no
+-- longer created or is refused already: whoever came first decides.
+UPDATE payments.payments
+SET refused_reason = @refused_reason::text, ledger_hold_id = @ledger_hold_id::uuid
+WHERE id = @id AND kind = 'outbound' AND state = 'created' AND refused_reason IS NULL
+RETURNING *;
+
 -- name: ListOpenPayments :many
 -- Saga recovery: payments not final or settled, untouched since before.
 -- An inbound payment held in suspense waits for compliance, not recovery.

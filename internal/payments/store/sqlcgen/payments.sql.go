@@ -566,6 +566,67 @@ func (q *Queries) ListPaymentsForReconciliation(ctx context.Context, arg ListPay
 	return items, nil
 }
 
+const recordHoldRefusal = `-- name: RecordHoldRefusal :one
+UPDATE payments.payments
+SET refused_reason = $1::text, ledger_hold_id = $2::uuid
+WHERE id = $3 AND kind = 'outbound' AND state = 'created' AND refused_reason IS NULL
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason
+`
+
+type RecordHoldRefusalParams struct {
+	RefusedReason string
+	LedgerHoldID  uuid.UUID
+	ID            uuid.UUID
+}
+
+// Records, before the hold is released, that a created outbound payment
+// whose hold was placed is refused, with that hold (00008): the database
+// refused created -> held because the payee changed. No row if it is no
+// longer created or is refused already: whoever came first decides.
+func (q *Queries) RecordHoldRefusal(ctx context.Context, arg RecordHoldRefusalParams) (PaymentsPayment, error) {
+	row := q.db.QueryRow(ctx, recordHoldRefusal, arg.RefusedReason, arg.LedgerHoldID, arg.ID)
+	var i PaymentsPayment
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.State,
+		&i.AmountMinor,
+		&i.Currency,
+		&i.CustomerID,
+		&i.DebtorAccountID,
+		&i.CreditorAccountID,
+		&i.PayeeID,
+		&i.CounterpartyIban,
+		&i.CounterpartyName,
+		&i.CounterpartyAgentBic,
+		&i.CounterpartyIbanMasked,
+		&i.CounterpartyNameMasked,
+		&i.RemittanceInfo,
+		&i.Uetr,
+		&i.EndToEndID,
+		&i.OriginalPaymentID,
+		&i.ReturnReasonCode,
+		&i.LedgerHoldID,
+		&i.LedgerTxnID,
+		&i.LedgerVoidID,
+		&i.RailStatus,
+		&i.RailReasonCode,
+		&i.Reason,
+		&i.CreatedService,
+		&i.CreatedActor,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.CreditorIban,
+		&i.CreditorIbanMasked,
+		&i.ScreeningStatus,
+		&i.ScreeningListVersion,
+		&i.LedgerSuspenseTxnID,
+		&i.CreditorCustomerID,
+		&i.RefusedReason,
+	)
+	return i, err
+}
+
 const recordInboundDecision = `-- name: RecordInboundDecision :one
 UPDATE payments.payments
 SET customer_id = $1, creditor_account_id = $2,

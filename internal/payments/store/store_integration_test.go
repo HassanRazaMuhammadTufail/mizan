@@ -403,6 +403,49 @@ func TestPaymentsSchema(t *testing.T) {
 		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET refused_reason = 'rail_refused' WHERE id = $1`, p.ID), "MP015")
 	})
 
+	t.Run("a created payment refused after its hold: recorded with the hold, then only rejected (00008)", func(t *testing.T) {
+		p := newOutbound(t, "hold-refused-1")
+		hold := uuid.New()
+		// Only together with the hold, and a hold on a created payment only
+		// with its refusal.
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET refused_reason = 'payee_not_screened' WHERE id = $1`, p.ID), "MP015")
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET ledger_hold_id = $2 WHERE id = $1`, p.ID, hold), "23514")
+		q, err := st.RecordHoldRefusal(ctx, svc, p.ID, hold, "payee_not_screened")
+		if err != nil || q.State != store.StateCreated || q.RefusedReason.String != "payee_not_screened" || q.LedgerHoldID.Bytes != hold {
+			t.Fatalf("%+v, %v", q, err)
+		}
+		_, err = st.RecordHoldRefusal(ctx, svc, p.ID, uuid.New(), "payee_not_screened")
+		wantErr(t, err, store.ErrStaleState)
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET refused_reason = 'other' WHERE id = $1`, p.ID), "MP008")
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET ledger_hold_id = $2 WHERE id = $1`, p.ID, uuid.New()), "MP008")
+		// Never held, so never sent, even with the payee clear.
+		_, err = move(q, store.StateCreated, store.StateHeld, nil)
+		wantErr(t, err, store.ErrRefusalRule)
+		_, err = move(q, store.StateCreated, store.StateRejected, func(tr *store.Transition) { tr.Reason = txt("another_reason") })
+		wantErr(t, err, store.ErrRefusalRule)
+		if q, err = move(q, store.StateCreated, store.StateRejected, func(tr *store.Transition) { tr.Reason = txt("payee_not_screened") }); err != nil {
+			t.Fatal(err)
+		}
+		if q.LedgerHoldID.Bytes != hold || q.RefusedReason.String != "payee_not_screened" {
+			t.Fatalf("rejected %+v: the hold it released is kept", q)
+		}
+		// Only a created or held payment is refused.
+		_, err = st.RecordHoldRefusal(ctx, svc, q.ID, uuid.New(), "payee_not_screened")
+		wantErr(t, err, store.ErrStaleState)
+		h, err := move(newOutbound(t, "hold-refused-2"), store.StateCreated, store.StateHeld,
+			func(tr *store.Transition) { tr.LedgerHoldID = id(uuid.New()) })
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = st.RecordHoldRefusal(ctx, svc, h.ID, h.LedgerHoldID.Bytes, "payee_not_screened")
+		wantErr(t, err, store.ErrStaleState)
+		// An unrefused created payment is rejected as before, with no hold.
+		if _, err = move(newOutbound(t, "hold-refused-3"), store.StateCreated, store.StateRejected,
+			func(tr *store.Transition) { tr.Reason = txt("payee_not_screened") }); err != nil {
+			t.Fatal(err)
+		}
+	})
+
 	t.Run("transition table", func(t *testing.T) {
 		rows, err := d.App.Query(ctx, `SELECT kind || ':' || from_state || '>' || to_state FROM payments.payment_transitions`)
 		if err != nil {
