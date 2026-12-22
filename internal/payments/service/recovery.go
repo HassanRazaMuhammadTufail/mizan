@@ -19,6 +19,8 @@ const recoveryBatch = 100
 // RecoverStale finishes payments whose attempt stopped (a crash, a
 // dependency that did not answer, a client that gave up) and that nobody
 // has touched for longer than the lease. It returns how many it moved on.
+// It looks at up to recoveryBatch of them, those that waited longest first;
+// one it looked at and left as it was waits again from then (decision 70).
 //
 //   - internal created, outbound created or held: it takes the key over, as
 //     the service that claimed it (the database scopes keys by service),
@@ -41,56 +43,65 @@ func (s *Service) RecoverStale(ctx context.Context) (int, error) {
 	}
 	done := 0
 	for _, p := range open {
-		switch {
-		case p.Kind == store.KindOutbound && (p.State == store.StateSent || p.State == store.StateUnknown):
-			if s.rail == nil {
-				continue
-			}
-			moved, err := s.poll(ctx, sys, p)
-			if err != nil {
-				s.log.WarnContext(ctx, "recovery: outbound payment not resolved", "payment_id", p.ID.String(), "error", safeError(err))
-			}
-			if moved {
-				done++
-			}
-			continue
-		case (p.Kind == store.KindInbound || p.Kind == store.KindReturn) && p.State == store.StateCreated:
-			// Stored rail messages need no key: the UETR, or the one live
-			// return per payment, is their idempotency.
-			if s.recoverInbound(ctx, sys, p) {
-				done++
-			}
-			continue
-		case p.Kind == store.KindInternal && p.State == store.StateCreated:
-		case p.Kind == store.KindOutbound && (p.State == store.StateCreated || p.State == store.StateHeld):
-			if s.rail == nil {
-				continue
-			}
-		default:
-			continue
+		if s.recoverPayment(ctx, sys, p) {
+			done++
 		}
-		id, ref, ok := s.reclaimFor(ctx, sys, p.ID)
-		if !ok {
-			continue
+		// Looked at: behind the others next time if it is as it was
+		// (decision 70), so payments that cannot move now do not keep
+		// recovery from the rest.
+		if err := s.store.MarkRecoveryAttempt(ctx, sys, p); err != nil {
+			s.log.WarnContext(ctx, "recovery: attempt not recorded", "payment_id", p.ID.String(), "error", safeError(err))
 		}
-		if p.Kind == store.KindInternal {
-			// Recovery has no request, so no step-up answer: a payment it
-			// decides is decided as if none was sent (it can only refuse more).
-			_, err = s.settle(ctx, id, ref, p, nil)
-		} else {
-			_, err = s.runOutbound(ctx, id, ref, p, nil)
-		}
-		if err != nil && !isRefusal(err) {
-			s.log.WarnContext(ctx, "recovery: payment not finished", "payment_id", p.ID.String(), "kind", string(p.Kind),
-				"error", safeError(err))
-			continue
-		}
-		s.log.InfoContext(ctx, "recovery: payment finished", "payment_id", p.ID.String(), "kind", string(p.Kind))
-		done++
 	}
 	done += s.recoverInboundReturns(ctx, sys)
 	n, err := s.completeStaleOutboundKeys(ctx, sys)
 	return done + n, err
+}
+
+// recoverPayment is recovery's step for one open payment. It reports whether
+// the payment moved on.
+func (s *Service) recoverPayment(ctx context.Context, sys db.Identity, p store.Payment) bool {
+	switch {
+	case p.Kind == store.KindOutbound && (p.State == store.StateSent || p.State == store.StateUnknown):
+		if s.rail == nil {
+			return false
+		}
+		moved, err := s.poll(ctx, sys, p)
+		if err != nil {
+			s.log.WarnContext(ctx, "recovery: outbound payment not resolved", "payment_id", p.ID.String(), "error", safeError(err))
+		}
+		return moved
+	case (p.Kind == store.KindInbound || p.Kind == store.KindReturn) && p.State == store.StateCreated:
+		// Stored rail messages need no key: the UETR, or the one live
+		// return per payment, is their idempotency.
+		return s.recoverInbound(ctx, sys, p)
+	case p.Kind == store.KindInternal && p.State == store.StateCreated:
+	case p.Kind == store.KindOutbound && (p.State == store.StateCreated || p.State == store.StateHeld):
+		if s.rail == nil {
+			return false
+		}
+	default:
+		return false
+	}
+	id, ref, ok := s.reclaimFor(ctx, sys, p.ID)
+	if !ok {
+		return false
+	}
+	var err error
+	if p.Kind == store.KindInternal {
+		// Recovery has no request, so no step-up answer: a payment it
+		// decides is decided as if none was sent (it can only refuse more).
+		_, err = s.settle(ctx, id, ref, p, nil)
+	} else {
+		_, err = s.runOutbound(ctx, id, ref, p, nil)
+	}
+	if err != nil && !isRefusal(err) {
+		s.log.WarnContext(ctx, "recovery: payment not finished", "payment_id", p.ID.String(), "kind", string(p.Kind),
+			"error", safeError(err))
+		return false
+	}
+	s.log.InfoContext(ctx, "recovery: payment finished", "payment_id", p.ID.String(), "kind", string(p.Kind))
+	return true
 }
 
 // reclaimFor takes over the key a payment was created with, as the service

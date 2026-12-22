@@ -538,8 +538,9 @@ func (s *Store) SetRailStatus(ctx context.Context, id db.Identity, p sqlcgen.Set
 }
 
 // ListOpenPayments returns up to limit payments in created, held, sent or
-// unknown that have not changed since before, oldest first: the saga
-// recovery's work list.
+// unknown that have not changed since before, those that waited longest
+// first (a payment recovery looked at and left as it was counts from that
+// look): the saga recovery's work list.
 func (s *Store) ListOpenPayments(ctx context.Context, id db.Identity, before time.Time, limit int32) ([]Payment, error) {
 	var out []Payment
 	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
@@ -549,6 +550,17 @@ func (s *Store) ListOpenPayments(ctx context.Context, id db.Identity, before tim
 		return err
 	})
 	return out, err
+}
+
+// MarkRecoveryAttempt records that recovery looked at p and left it as it
+// was, which puts it behind the other open payments in recovery's queue
+// (00009). It does nothing if the payment changed since p was read, or is no
+// longer open: a change already moved it back.
+func (s *Store) MarkRecoveryAttempt(ctx context.Context, id db.Identity, p Payment) error {
+	return s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) error {
+		_, err := q.MarkRecoveryAttempt(ctx, sqlcgen.MarkRecoveryAttemptParams{ID: p.ID, UpdatedAt: p.UpdatedAt})
+		return err
+	})
 }
 
 // KeyForPayment returns the idempotency key a payment was created with,

@@ -403,6 +403,109 @@ func TestPaymentsSchema(t *testing.T) {
 		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET refused_reason = 'rail_refused' WHERE id = $1`, p.ID), "MP015")
 	})
 
+	t.Run("recovery's queue: a payment looked at goes to the back, and nothing else changes (00009)", func(t *testing.T) {
+		a, b := newOutbound(t, "queue-1"), newOutbound(t, "queue-2")
+		order := func() (ia, ib int) {
+			t.Helper()
+			open, err := st.ListOpenPayments(ctx, svc, time.Now().Add(time.Hour), 10000)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ia, ib = -1, -1
+			for i, p := range open {
+				switch p.ID {
+				case a.ID:
+					ia = i
+				case b.ID:
+					ib = i
+				}
+			}
+			if ia < 0 || ib < 0 {
+				t.Fatalf("not listed: %d, %d", ia, ib)
+			}
+			return ia, ib
+		}
+		if ia, ib := order(); ia > ib {
+			t.Fatalf("the older payment is listed after the newer: %d, %d", ia, ib)
+		}
+		events := func() int {
+			t.Helper()
+			evs, err := st.PaymentEvents(ctx, svc, a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return len(evs)
+		}
+		before := events()
+		if err := st.MarkRecoveryAttempt(ctx, svc, a); err != nil {
+			t.Fatal(err)
+		}
+		got, err := st.GetPayment(ctx, svc, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !got.UpdatedAt.Time.Equal(a.UpdatedAt.Time) || !got.RecoveryAttemptedAt.Valid || events() != before {
+			t.Fatalf("updated_at %v (was %v), attempted %v, %d events (was %d): want the change time kept and no event",
+				got.UpdatedAt.Time, a.UpdatedAt.Time, got.RecoveryAttemptedAt, events(), before)
+		}
+		if ia, ib := order(); ia < ib {
+			t.Fatalf("the payment looked at is still listed before the other: %d, %d", ia, ib)
+		}
+		// Changed since recovery read it: no record (the change moved it).
+		if _, err := move(b, store.StateCreated, store.StateRejected, func(tr *store.Transition) { tr.Reason = txt("test") }); err != nil {
+			t.Fatal(err)
+		}
+		if err := st.MarkRecoveryAttempt(ctx, svc, b); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := st.GetPayment(ctx, svc, b.ID); err != nil || got.RecoveryAttemptedAt.Valid {
+			t.Fatalf("a rejected payment got a recovery attempt: %v, %v", got.RecoveryAttemptedAt, err)
+		}
+		// The record changes nothing else, and only on an open payment.
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET recovery_attempted_at = now(), reason = 'x' WHERE id = $1`, a.ID), "MP016")
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET recovery_attempted_at = NULL WHERE id = $1`, a.ID), "MP016")
+		wantCode(t, exec(ctx, d.App, `UPDATE payments.payments SET recovery_attempted_at = now(), state = 'rejected', reason = 'x' WHERE id = $1`, a.ID), "MP016")
+		// The database sets the time.
+		if err := exec(ctx, d.App, `UPDATE payments.payments SET recovery_attempted_at = '2000-01-01' WHERE id = $1`, a.ID); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := st.GetPayment(ctx, svc, a.ID); err != nil || got.RecoveryAttemptedAt.Time.Year() == 2000 {
+			t.Fatalf("attempted %v, %v: want the database's time", got.RecoveryAttemptedAt, err)
+		}
+		// The work list can be read from the index, in its order (on a table
+		// this small the planner picks a bitmap scan and a sort unless told not
+		// to).
+		var plan strings.Builder
+		tx, err := d.Super.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = tx.Rollback(ctx) }()
+		if _, err := tx.Exec(ctx, `SET LOCAL enable_seqscan = off; SET LOCAL enable_bitmapscan = off`); err != nil {
+			t.Fatal(err)
+		}
+		rows, err := tx.Query(ctx, `EXPLAIN SELECT * FROM payments.payments
+			WHERE state IN ('created', 'held', 'sent', 'unknown') AND updated_at < now()
+			  AND NOT (kind = 'inbound' AND state = 'held')
+			ORDER BY greatest(updated_at, recovery_attempted_at), id LIMIT 100`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				t.Fatal(err)
+			}
+			plan.WriteString(line + "\n")
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		if p := plan.String(); !strings.Contains(p, "Index Scan using payments_recovery_queue") || strings.Contains(p, "Sort") {
+			t.Fatalf("the work list does not come from payments_recovery_queue in order:\n%s", p)
+		}
+	})
+
 	t.Run("transition table", func(t *testing.T) {
 		rows, err := d.App.Query(ctx, `SELECT kind || ':' || from_state || '>' || to_state FROM payments.payment_transitions`)
 		if err != nil {
