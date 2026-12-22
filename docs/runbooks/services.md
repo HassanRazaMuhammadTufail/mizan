@@ -105,6 +105,15 @@ for the whole platform, of which Keycloak and Kafka are three quarters.
 - **aml** consumes `payments.events.v1` (ACL: read that topic, groups `aml.`
   only), turns `payment.settled` into movements and alerts, and serves its
   alert RPCs to the console and the staff API only.
+  Compose leaves `AML_RULES_FILE` unset, so the rules run on their default
+  thresholds. To use others: write a settings file
+  ([aml.md](../design/aml.md), "Rule settings"), score it with
+  `go run ./cmd/amleval --report --rules <file>`, mount it read-only where
+  uid 65532 can read it, set `AML_RULES_FILE` to its path and restart aml.
+  Check the `aml rules in force` log line: it names the file and every value
+  that differs from the defaults. A wrong file stops the start and the error
+  names the field. Read "Changing a threshold" there first: a change is not
+  retroactive, and one ongoing pattern may get a second alert.
 - **Kafka** mounts its `/tmp` tmpfs `exec`: the broker loads its
   compression codecs' native libraries from there, and with Docker's
   default `noexec` every snappy-compressed produce (franz-go's default, so

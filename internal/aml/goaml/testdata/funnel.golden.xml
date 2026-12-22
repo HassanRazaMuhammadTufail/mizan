@@ -13,19 +13,19 @@
     <transmode_code>O</transmode_code>
     <amount_local>125000.01</amount_local>
     <t_from>
-      <funds_code>L</funds_code>
-      <account>
+      <from_funds_code>L</from_funds_code>
+      <from_account>
         <institution_name>Fictional Gulf Bank</institution_name>
         <account>****0021</account>
         <currency_code>AED</currency_code>
         <account_name>Hamda Zuhayr</account_name>
         <iban>AE38****0021</iban>
-      </account>
-      <country>AE</country>
+      </from_account>
+      <from_country>AE</from_country>
     </t_from>
     <t_to_my_client>
-      <funds_code>L</funds_code>
-      <account>
+      <to_funds_code>L</to_funds_code>
+      <to_account>
         <institution_name>Mizan Bank (fictional)</institution_name>
         <swift>MIZNAEAA</swift>
         <account>****0012</account>
@@ -33,13 +33,15 @@
         <account_name>Tariq Belmont</account_name>
         <iban>AE81****0012</iban>
         <client_number>C-0000000012</client_number>
-      </account>
-      <person>
-        <first_name>Tariq</first_name>
-        <last_name>Belmont</last_name>
-        <nationality1>AE</nationality1>
-      </person>
-      <country>AE</country>
+        <signatory>
+          <t_person>
+            <first_name>Tariq</first_name>
+            <last_name>Belmont</last_name>
+            <nationality1>AE</nationality1>
+          </t_person>
+        </signatory>
+      </to_account>
+      <to_country>AE</to_country>
     </t_to_my_client>
   </transaction>
   <transaction>
@@ -48,8 +50,8 @@
     <transmode_code>O</transmode_code>
     <amount_local>124000.00</amount_local>
     <t_from_my_client>
-      <funds_code>L</funds_code>
-      <account>
+      <from_funds_code>L</from_funds_code>
+      <from_account>
         <institution_name>Mizan Bank (fictional)</institution_name>
         <swift>MIZNAEAA</swift>
         <account>****0012</account>
@@ -57,24 +59,26 @@
         <account_name>Tariq Belmont</account_name>
         <iban>AE81****0012</iban>
         <client_number>C-0000000012</client_number>
-      </account>
-      <person>
-        <first_name>Tariq</first_name>
-        <last_name>Belmont</last_name>
-        <nationality1>AE</nationality1>
-      </person>
-      <country>AE</country>
+        <signatory>
+          <t_person>
+            <first_name>Tariq</first_name>
+            <last_name>Belmont</last_name>
+            <nationality1>AE</nationality1>
+          </t_person>
+        </signatory>
+      </from_account>
+      <from_country>AE</from_country>
     </t_from_my_client>
     <t_to>
-      <funds_code>L</funds_code>
-      <account>
+      <to_funds_code>L</to_funds_code>
+      <to_account>
         <institution_name>Fictional Gulf Bank</institution_name>
         <account>****0022</account>
         <currency_code>AED</currency_code>
         <account_name>Yusra Kenzi</account_name>
         <iban>AE11****0022</iban>
-      </account>
-      <country>AE</country>
+      </to_account>
+      <to_country>AE</to_country>
     </t_to>
   </transaction>
   <report_indicators>

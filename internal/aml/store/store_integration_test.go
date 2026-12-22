@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -66,6 +67,19 @@ func TestAlertLifecycle(t *testing.T) {
 		t.Fatal("version 2 extends; an older version changes nothing")
 	}
 	id := "structuring:c1:a"
+	// New evidence under a lower version (an engine restarted with stricter
+	// thresholds) is added to what is stored, once.
+	low := newAlert("merge", 5)
+	low.EvidenceIds = []string{"p1:in", "p2:in"}
+	upsert(t, st, low)
+	low.Version, low.EvidenceIds, low.CustomerIds = 1, []string{"p3:in", "p2:in"}, []string{"c0", "c1"}
+	if !upsert(t, st, low) || upsert(t, st, low) {
+		t.Fatal("new evidence under a lower version should be applied once")
+	}
+	if m, _, err := st.GetAlert(ctx, analyst, low.ID); err != nil || m.Version != 6 ||
+		!slices.Equal(m.EvidenceIds, []string{"p1:in", "p2:in", "p3:in"}) || !slices.Equal(m.CustomerIds, []string{"c0", "c1"}) {
+		t.Fatalf("merged: %+v %v", m, err)
+	}
 
 	if _, err := st.CloseAlert(ctx, analyst, "structuring:c1:none", "false_positive"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("closing an unknown alert: %v", err)
@@ -135,7 +149,7 @@ func TestAlertLifecycle(t *testing.T) {
 		}
 		key = store.PageKey{CreatedAt: page[1].CreatedAt, ID: page[1].ID}
 	}
-	if len(seen) != 4 {
+	if len(seen) != 5 {
 		t.Fatalf("paged %v", seen)
 	}
 	open, err := st.ListAlerts(ctx, analyst, store.Filter{Statuses: []store.AlertStatus{store.StatusEscalated}}, store.PageKey{}, 10)

@@ -1,10 +1,14 @@
 package main
 
 import (
+	"bytes"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/aml/rules"
 )
 
 func env(kv map[string]string) func(string) (string, bool) {
@@ -106,5 +110,56 @@ func TestConfigTracing(t *testing.T) {
 	if _, err = loadAmlConfig(env(with(map[string]string{"TRACING_ENDPOINT": "http://otel"})), noFiles); err == nil ||
 		!strings.Contains(err.Error(), "TRACING_ENDPOINT") {
 		t.Errorf("bad endpoint: %v", err)
+	}
+}
+
+// TestRulesFile: unset means the defaults; a file overrides what it names,
+// and the start-up line says which settings are in force.
+func TestRulesFile(t *testing.T) {
+	line := func(c amlConfig) string {
+		var b bytes.Buffer
+		logRules(slog.New(slog.NewJSONHandler(&b, nil)), c)
+		return b.String()
+	}
+	c, err := loadAmlConfig(env(base), noFiles)
+	if err != nil || c.Rules != rules.DefaultConfig() {
+		t.Fatalf("unset: %+v, %v", c.Rules, err)
+	}
+	if got := line(c); !strings.Contains(got, `"source":"defaults"`) || !strings.Contains(got, c.Rules.Fingerprint()) {
+		t.Errorf("log line: %s", got)
+	}
+	file := func(s string) func(string) ([]byte, error) {
+		return func(name string) ([]byte, error) {
+			if name != "/etc/aml/rules.json" {
+				return nil, errors.New("no such file")
+			}
+			return []byte(s), nil
+		}
+	}
+	set := env(with(map[string]string{"AML_RULES_FILE": "/etc/aml/rules.json"}))
+	c, err = loadAmlConfig(set, file(`{"structuring": {"min_count": 4}}`))
+	want := rules.DefaultConfig()
+	want.Structuring.MinCount = 4
+	if err != nil || c.Rules != want {
+		t.Fatalf("set: %+v, %v", c.Rules, err)
+	}
+	if got := line(c); !strings.Contains(got, "structuring.min_count=4 (default 5)") || !strings.Contains(got, "/etc/aml/rules.json") ||
+		!strings.Contains(got, want.Fingerprint()) {
+		t.Errorf("log line: %s", got)
+	}
+	for _, tc := range []struct{ file, names string }{
+		{`{"structuring": {"min_cuont": 4}}`, "structuring.min_cuont"},
+		{`{"structuring": {"window": "7"}}`, "structuring.window"},
+		{`{"structuring": {"min_count": 1}}`, "structuring.min_count"},
+		{`{} {}`, "after the object"},
+		{``, "empty"},
+	} {
+		if _, err := loadAmlConfig(set, file(tc.file)); err == nil || !strings.Contains(err.Error(), "AML_RULES_FILE") ||
+			!strings.Contains(err.Error(), tc.names) {
+			t.Errorf("%q: err = %v, want AML_RULES_FILE and %s", tc.file, err, tc.names)
+		}
+	}
+	if _, err := loadAmlConfig(set, noFiles); err == nil || !strings.Contains(err.Error(), "AML_RULES_FILE") {
+		t.Errorf("a missing file: %v", err)
 	}
 }

@@ -156,8 +156,8 @@ func (et *EngineTx) SetState(ctx context.Context, ids []string, state sqlcgen.Am
 	return nil
 }
 
-// UpsertAlert raises an alert or applies a newer version of it, and
-// reports whether anything changed.
+// UpsertAlert raises an alert or extends the stored one, never dropping
+// evidence it has, and reports whether anything changed.
 func (et *EngineTx) UpsertAlert(ctx context.Context, a NewAlert) (bool, error) {
 	n, err := et.q.UpsertAlert(ctx, a)
 	return n > 0, MapErr(err)

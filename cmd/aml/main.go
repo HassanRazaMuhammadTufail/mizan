@@ -25,6 +25,9 @@
 //	ENGINE_SLACK         how far behind the slowest partition to evaluate, default 5s
 //	ENGINE_QUIET         a partition the group has caught up on stops holding the engine
 //	                     back after this long with no new movement, default 2s
+//	AML_RULES_FILE       a JSON settings file that overrides the rule thresholds it
+//	                     names (rules.LoadConfig, docs/design/aml.md); unset: the
+//	                     defaults. A file that is wrong in any way stops the start
 //	GOAML_RENTITY_ID     the reporting entity id the FIU assigned, written into exported
 //	                     STRs; unset or 0: ExportStr refuses (REPORTING_NOT_CONFIGURED)
 //	GOAML_RENTITY_BRANCH optional branch written with it
@@ -35,6 +38,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -88,6 +92,9 @@ type amlConfig struct {
 	Interval, Slack, Quiet time.Duration
 
 	Entity goaml.Entity
+
+	RulesFile string       // "": the defaults
+	Rules     rules.Config // the thresholds in force
 }
 
 func loadAmlConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (amlConfig, error) {
@@ -149,6 +156,15 @@ func loadAmlConfig(lookup func(string) (string, bool), readFile func(string) ([]
 	}
 	c.Entity = goaml.Entity{RentityID: rid, RentityBranch: l.Optional("GOAML_RENTITY_BRANCH", "")}
 
+	c.Rules = rules.DefaultConfig()
+	if c.RulesFile = l.Optional("AML_RULES_FILE", ""); c.RulesFile != "" {
+		if b, err := readFile(c.RulesFile); err != nil {
+			problems = append(problems, errors.New("AML_RULES_FILE (unreadable)"))
+		} else if c.Rules, err = rules.LoadConfig(bytes.NewReader(b)); err != nil {
+			problems = append(problems, fmt.Errorf("AML_RULES_FILE: %w", err))
+		}
+	}
+
 	tc, terr := otel.LoadConfig(l)
 	if terr != nil {
 		problems = append(problems, terr)
@@ -188,6 +204,8 @@ func run(ctx context.Context) error {
 	log := logging.WithTrace(logging.New(os.Stdout, cfg.Name, ac.LogLevel))
 	slog.SetDefault(log)
 
+	logRules(log, ac)
+
 	opts, identity, err := transport(ac, log)
 	if err != nil {
 		return err
@@ -218,7 +236,7 @@ func run(ctx context.Context) error {
 		pool.Close()
 		return err
 	}
-	eng, err := engine.New(engine.Options{Store: st, Rules: rules.DefaultConfig(),
+	eng, err := engine.New(engine.Options{Store: st, Rules: ac.Rules,
 		Identity: db.Identity{Service: cfg.Name, Actor: engineActor}, Batch: ac.Batch, Interval: ac.Interval,
 		Slack: ac.Slack, Quiet: ac.Quiet, Lag: lag, Logger: log})
 	if err != nil {
@@ -279,6 +297,17 @@ func run(ctx context.Context) error {
 			tracing.Shutdown,
 		},
 	})
+}
+
+// logRules says which thresholds this process raises alerts under. Alerts do
+// not record it, so this line is what ties an alert to its settings
+// (docs/design/aml.md, "Rule settings").
+func logRules(log *slog.Logger, ac amlConfig) {
+	source := ac.RulesFile
+	if source == "" {
+		source = "defaults"
+	}
+	log.Info("aml rules in force", "source", source, "fingerprint", ac.Rules.Fingerprint(), "changed", ac.Rules.Changes())
 }
 
 // kafkaTransport is how the consumer reaches the broker: mutual TLS 1.3
