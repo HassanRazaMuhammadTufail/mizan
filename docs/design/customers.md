@@ -187,6 +187,15 @@ expiry date, Asia/Dubai) has passed become expired and an active customer is
 suspended, one transaction per record, with audit rows. Safe from several
 workers (row lock) and to repeat.
 
+The reads that gate money movement do not wait for the job. `GetKycStatus`
+answers a verified record whose `expires_at` has passed as
+`KYC_STATE_EXPIRED` (in `state` and in `latest`), and `GetPaymentOriginator`
+refuses it (`kyc_not_verified`); both use `store.KycLapsed`, so they agree to
+the second. The stored record stays `verified`, and the customer `active`,
+until the job's next pass (`MAINTENANCE_INTERVAL`, 30 s by default); in that
+window a renewal is refused, because the stored record is still the open one
+(`kyc_one_open_per_customer`).
+
 ### Verification, step by step, and what a crash leaves
 
 1. `InsertKyc`: pending record plus `kyc.submitted` audit row, one
