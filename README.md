@@ -111,7 +111,7 @@ required check: `develop` has no branch protection.
 
 **Phases 2 to 9: built since phase 1, and what is still open.** No phase has passed
 its gate yet. Phase 1's gate is P1.13 (issue #15): this README, then `develop`
-merged into `main` (the earlier pull request for that, #107, was closed unmerged).
+merged into `main` (done on 2026-12-22 by #205, tagged `v1.0`).
 The gate documents for phases 2 to 8 are in [docs/gates](docs/gates/README.md),
 re-checked against `develop` at `23d48ae`; each one says **NOT PASSED** and lists
 what stands in the way. Phase 2 meets every criterion the repository can show and
@@ -124,7 +124,7 @@ waits on the owner's review.
 | 2 | PII protection: masked reads, no personal data in logs, every full read audited and capped per person per day; customer events carry ids only | **Built** (#160, #167) |
 | 3 | Payments service: internal transfers, the outbound saga to the rail (hold, send, settle or void; an unknown outcome keeps the hold), returns, payees | **Built** ([`internal/payments`](internal/payments), [design](docs/design/payments.md)); runs in `make up`. Gate scenarios `p3-3`, `p3-6`, `p3-7`, `p3-8` pass |
 | 3 | Inbound payments | **Partial**: payments records an inbound pacs.008 but does not credit it, because customers has no IBAN lookup yet; `make smoke` and `make demo-full` fund accounts with a direct ledger posting instead, and say so |
-| 3 | Fraud rules: new-payee cap, velocity, step-up; decided before any hold, fail closed | **Partial** (#147, #173): the rules are built and wired into payments. Step-up has no real second factor; it is a mock that is off by default ([design](docs/design/fraud-rules.md)) |
+| 3 | Fraud rules: new-payee cap, velocity, step-up; decided before any hold, fail closed | **Built** (#147, #173), wired into payments. Known limit: step-up has no real second factor; it is a mock, as planned, and off by default ([design](docs/design/fraud-rules.md)) |
 | 3 | Outbound pacs.008 names the customer as debtor (FATF R.16); names over 140 characters are truncated in the message only | **Built** (#162, #178) |
 | 3 | Rail simulator (ISO 20022) and ISO 20022 messages | **Built** ([`cmd/rail`](cmd/rail), [`internal/iso20022`](internal/iso20022)); the rail runs in `make up`. The golden files validate against the official XSDs locally (#180), but the XSDs are not in the repo, so in CI the test skips (#92) |
 | 3 | Reconciliation against the rail's camt.053, payments and the ledger | **Built** ([`internal/recon`](internal/recon), [design](docs/design/reconciliation.md); #142, #166, #177); end of day reconciles the closed day in compose (#189) |

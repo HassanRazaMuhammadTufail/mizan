@@ -52,7 +52,7 @@ reconciliation breaks found.
 | Payments in flight across midnight | NOT BUILT | Listed in ADR-008. No test runs a payment across a day close (for example an outbound payment held on one day and settled by the rail after the close). The nearest is ledger-level: `internal/ledger/worker` `TestDayClose`, subtest "closes while postings are in flight: each lands in exactly one day", which races postings against the close, with no payments saga |
 | Seal signed at day close in the harness | PARTIAL | The harness's embedded ledger signs seals with an in-memory HMAC signer in place of OpenBao transit (`internal/prove/gate_p8.go`); the scenario checks each date is closed once and sealed |
 | README says what is true | MET on develop (PRs #115, #203) | The README's phase 8 row matches the code on `23d48ae`: eod runs the product engine, closes the day and reconciles it in compose; `make smoke` checks the accrual |
-| "Both pages" say what is true (the plan's gate) | NOT CHECKED | The plan does not say which pages, and none is in this repository |
+| "Both pages" say what is true (the plan's gate) | MET (2026-12-22), outside this repository | The two explainer pages, "Mizan platform overview" and "Mizan in plain words", were rewritten for v1.0 and state what is built, simulated and open. They are kept by the owner, not in this repository, so a reviewer cannot check them from here |
 
 ## Reproduce
 

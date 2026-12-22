@@ -294,8 +294,7 @@ larger run needs a higher cap and is a separate decision.
 
 ## Not done here
 
-- Compose service, image and Kafka-free wiring for `cmd/amltriage`.
-- Console display of the draft (phase 6).
+- A live accuracy figure: only the 10-call run above has been made.
 
 The evaluation suite and prompt-injection tests (P5.5) are in
 [aml-triage-eval.md](aml-triage-eval.md).

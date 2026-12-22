@@ -25,7 +25,8 @@ model.
 
 **Phase gate.** A phase is done when its demo runs, its proof harness
 scenarios pass, a negative control fails as it should, and the README and
-both pages say what is now true. Then you review the phase before the next
+both pages ("Mizan platform overview" and "Mizan in plain words", kept
+outside this repository) say what is now true. Then you review the phase before the next
 one starts.
 
 **Parallel work.** Tasks marked ∥ in the same phase touch different files

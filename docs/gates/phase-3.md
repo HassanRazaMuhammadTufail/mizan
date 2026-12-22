@@ -6,8 +6,8 @@ originator check, the mTLS matrix and the reconciler are merged and tested,
 the four phase 3 harness scenarios pass, end of day reconciles the closed
 day in compose, and the README status is merged (PR #115). What keeps the
 gate open: the ISO 20022 golden files are checked against the official XSDs
-only on a local machine, because CI has no schemas (#92); the only second
-factor for step-up is a mock; the shipped payments binary stores inbound
+only on a local machine, because CI has no schemas (#92); the shipped
+payments binary stores inbound
 payments but cannot credit them, because customers has no IBAN lookup;
 there is no model-based saga test; and there is no harness scenario for the
 daily-limit race or for KYC expiring while a payment waits.
@@ -59,7 +59,7 @@ finding planted breaks.
 | Inbound payments and returns (P3.6) | PARTIAL on develop (PR #134) | Built in the service and tested with an account resolver the test supplies. `cmd/payments` has none, because customers offers no IBAN lookup yet ([payments.md](../design/payments.md), "Needed from customers"): the shipped binary stores an inbound pacs.008 and logs that crediting is not configured (`internal/payments/service/inbound.go`), so on `make up` no inbound payment is credited, and `make smoke` and `make demo-full` fund accounts with a direct `payment_in` posting instead and say so. Tests: `TestInboundPayments`: "credited through the rail; delivered again, credited once", "unknown IBAN: returned to the rail with pacs.004 AC01, nothing posted", "sanctions match: returned with RR04, nothing posted", "potential match: held in suspense, customer not credited"; `TestReturnsOfOutboundPayments`: "settled outbound returned: customer credited back once" |
 | Payees and screening (P3.7) | MET on develop (PR #134) | `TestPayees`: "add a clear payee: masked, screened, idempotent, paid", "cooling-off: a new payee cannot be paid yet", "potential match: saved pending review, cannot be paid", "another customer's payees are invisible; staff read". The local `compose.yaml` sets `PAYEE_COOLING_OFF` to `0s` so that `make smoke` can pay a new payee; the service default is 1 h. Compose loads no sanctions list into payments (`SCREENING_UN_LIST` unset), so on `make up` `AddPayee` answers `SCREENING_NOT_CONFIGURED`; the smoke and the demo write the payee through the payments store with a clear screening, and the demo says so |
 | Fraud rules: 24h new-payee cap, velocity (P3.8) | MET on develop (PRs #147, #173) | `internal/fraud`: `TestRuleBoundaries`, `TestSyntheticScenarios`, `TestErrorsAreNotDecisions`. Wired into payments before any hold: `TestFraudRulesOnTransfers` ("velocity: the eighth payment in an hour is held for review, nothing posted, replayed", "fail closed: ..."), `TestFraudRulesOnOutboundPayments` ("new-payee 24h cap: past 10,000 AED to new payees is blocked, nothing held or sent") |
-| Fraud rules: step-up (P3.8) | PARTIAL | The rules decide when step-up is needed, and payments enforces it. The only second factor is `fraud.MockStepUp`, off by default and enabled with `FRAUD_MOCK_STEP_UP=true` for local runs (`cmd/payments/main.go`). `TestFraudRulesOnTransfers`: "step-up: required, then passed once with the mocked code, replayed, never reused". No real step-up channel exists |
+| Fraud rules: step-up (P3.8) | MET on develop as planned, mocked (PRs #147, #173) | The plan asks for a "mocked step-up", and the owner confirmed on 2026-12-22 that it stays one: a known limit, not an open item. The rules decide when step-up is needed, and payments enforces it. The only second factor is `fraud.MockStepUp`, off by default and enabled with `FRAUD_MOCK_STEP_UP=true` for local runs (`cmd/payments/main.go`). `TestFraudRulesOnTransfers`: "step-up: required, then passed once with the mocked code, replayed, never reused". No real step-up channel exists |
 | Reconciliation against camt.053, breaks listed (P3.9) | MET on develop (PRs #142, #166) as a package and `cmd/recon` | `internal/recon` `TestIntegrationReconciliation`: "clean day has no breaks", "each break found exactly once", "re-runs give the same report and write nothing", "staff explain and resolve, audited"; `TestIntegrationParticipantWideStatement` |
 | Reconciliation run daily (wired into eod, compose and the ledger policy) | MET on develop (PRs #153, #177, #183, #189) | Issue #141 closed. PR #153: the ledger's `recon_suspense` account (`migrations/ledger/00005_recon_suspense.sql`), the `recon` ledger policy, and eod's reconcile step; `TestIntegrationEODReconcilesToSuspense` (`cmd/eod`). PR #177: `ListPaymentsForReconciliation`, allowed only for `recon` (`TestReconciliationFeedOnlyRecon` in the mTLS matrix); `cmd/recon` and eod's reconcile step read payments through it and refuse `PAYMENTS_DATABASE_URL` (`TestReconConfigRefusesPaymentsDatabase`). PR #183: `recon` is a compose job and `make smoke` runs it. PR #189: compose configures eod's reconcile step, reading the rail's participant-wide camt.053; `smoke verify` fails if that step reports NOT BUILT. "Daily" means each time eod runs; nothing schedules eod in the local stack. `make smoke` runs eod and recon for its business day, and it passed on GitHub's Linux runners on `23d48ae`'s tree (`stack.yml`, PR #194; nightly once stack.yml is on `main`) |
 | mTLS across payments, customers and ledger (P3.10) | MET on develop (PR #152) | `internal/mtlsmatrix`: `TestMatrix`, `TestTransportRefusals`, `TestDeniedCallWritesNothing`, `TestPolicyCoversEveryRPC`, `TestStaffAPIRows` |
@@ -67,8 +67,8 @@ finding planted breaks.
 | Harness scenarios (P3.11): p3-3 retries, p3-6 crash after hold, p3-7 rail timeout, p3-8 rail duplicate | MET on develop (PR #140) | CI's `make prove` on `23d48ae`'s tree (PR #194): p3-3 23/23, p3-7 19/19, p3-8 16/16, p3-6 17/17 checks, all PASS; controls caught for p3-3, p3-6 and p3-7. p3-8 has no negative control. Local run: [output](README.md#make-prove-on-develop-at-23d48ae) |
 | Model-based saga test | NOT BUILT | No such test exists. The saga is covered by the example-based tests above and by the crash subtests |
 | Daily-limit race and KYC expiring while a payment waits (ADR-008) | NOT BUILT | No harness scenario. Limits are tested in "limits apply to outbound payments, and count them" |
-| README says what is true | MET on develop (PR #115) | The README's phase 3 rows match the code on `23d48ae`, including inbound payments and step-up as Partial and the XSD check as local only (#92) |
-| "Both pages" say what is true (the plan's gate) | NOT CHECKED | The plan does not say which pages, and none is in this repository |
+| README says what is true | MET on develop (PR #115) | The README's phase 3 rows match the code on `23d48ae`, including inbound payments as Partial, step-up as a mock and the XSD check as local only (#92) |
+| "Both pages" say what is true (the plan's gate) | MET (2026-12-22), outside this repository | The two explainer pages, "Mizan platform overview" and "Mizan in plain words", were rewritten for v1.0 and state what is built, simulated and open. They are kept by the owner, not in this repository, so a reviewer cannot check them from here |
 
 ## Reproduce
 
@@ -91,7 +91,9 @@ make up && make smoke
   fail, duplicate, drop) are rules set by the harness.
 - The ID check and sanctions lists behind payees and inbound screening are the
   phase 2 synthetic ones.
-- Step-up is a fixed code (`fraud.MockStepUp`).
+- Step-up is a fixed code (`fraud.MockStepUp`), as the plan asks. A real
+  second factor (a one-time code or device binding) is a known limit that the
+  owner accepted on 2026-12-22; nothing here protects a real customer.
 - In `make prove` the harness saves payees through the payments store, as the
   api service would (docs/design/proof-harness.md).
 
