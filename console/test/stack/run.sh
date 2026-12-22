@@ -10,10 +10,8 @@
 #      `make up` stack can keep running).
 #   2. make smoke on that network. The first customer it creates is the one
 #      main-path.spec.ts looks up; the structuring alert it causes (payments
-#      over Kafka to the AML service) is the one str.spec.ts works.
-#      Then the operator's step no service may do: compliance1 goes into the
-#      AML database's compliance officer register, as its owner role
-#      (docs/design/aml.md, "Who may approve").
+#      over Kafka to the AML service) is the one str.spec.ts works. Its
+#      officer and reporting entity id are the demo data make up sets.
 #   3. The Playwright specs (console/test/stack) in the pinned Playwright
 #      image, on the compose network. It forwards 127.0.0.1:8443 to Kong and
 #      127.0.0.1:8543 to Keycloak inside its container, so the browser uses
@@ -67,12 +65,6 @@ read -r alert alert_customer < <(sed -n 's/^alert \([^ ]*\) rule=structuring .* 
 rm -f "$smoke_log"
 [ -n "$customer" ] || { echo "console-e2e: no customer id in make smoke's output"; exit 1; }
 [ -n "${alert:-}" ] && [ -n "${alert_customer:-}" ] || { echo "console-e2e: no structuring alert in make smoke's output"; exit 1; }
-
-# compliance1's fixed id in deploy/keycloak/mizan-staff-realm.json.
-docker compose --profile core exec -T postgres psql -U postgres -d aml -qX -v ON_ERROR_STOP=1 \
-  -c "SET ROLE mizan_aml_owner" \
-  -c "INSERT INTO aml.compliance_officers (actor) VALUES ('user:0198b000-0000-7000-8000-000000000002')"
-echo "console-e2e: compliance1 is in the compliance officer register"
 
 # SHA-256 of each certificate's SubjectPublicKeyInfo, base64, comma separated.
 spki() { openssl x509 -in "$1" -pubkey -noout | openssl pkey -pubin -outform der | openssl dgst -sha256 -binary | openssl base64 -A; }

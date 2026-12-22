@@ -709,6 +709,10 @@ services:
       KAFKA_SERVER_NAME: kafka
       KAFKA_TOPICS: payments.events.v1
       KAFKA_GROUP: aml.alerts
+      # DEMO DATA: a made-up reporting entity id, so an approved STR can be
+      # exported here. A real one is assigned by the FIU; without one the
+      # service refuses to export. Exported files are filed nowhere.
+      GOAML_RENTITY_ID: ${GOAML_RENTITY_ID:-1001}
     secrets:
       - aml_database_url
     ports:

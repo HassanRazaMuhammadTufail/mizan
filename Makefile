@@ -63,7 +63,7 @@ export LEDGER_DAY_CLOSE_MANUAL LEDGER_DAY_CLOSE_EVERY
 
 .PHONY: ready help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up up-core down \
-        kafka-up kafka-init kafka-ui kafka-check triage-live triage-fake edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
+        demo-officer kafka-up kafka-init kafka-ui kafka-check triage-live triage-fake edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
         eod-login aml-login cards-login recon-login ledger-dsn service-dsns service-env payments-env ledger-ready services-ready cards-up \
         jobs-build statements product-run eod-run recon-run smoke demo demo-full
 
@@ -205,10 +205,22 @@ up: secrets certs ## Start the whole platform: core, cards, Kafka + AML, edge; b
 	@$(MAKE) --no-print-directory kafka-up
 	docker compose --profile events up -d --build aml
 	@$(MAKE) --no-print-directory ready NAME=aml PORT=$${AML_HTTP_PORT:-8186}
+	@$(MAKE) --no-print-directory demo-officer
 	docker compose --profile ai up -d --build aml-triage
 	@$(MAKE) --no-print-directory ready NAME=aml-triage PORT=$${AML_TRIAGE_HTTP_PORT:-8189}
 	@$(MAKE) --no-print-directory edge-up
 	@$(MAKE) --no-print-directory jobs-build
+
+# DEMO DATA: puts the realm's demo user compliance1 (its fixed id in
+# deploy/keycloak/mizan-staff-realm.json) in the register of who may approve a
+# suspicious transaction report, as the register's owner role. In a bank an
+# operator does this by hand (docs/design/aml.md, "Who may approve"). Running
+# it again changes nothing, so an officer who was revoked stays revoked.
+demo-officer: ## Demo data: let the demo user compliance1 approve STRs (make up runs it)
+	@docker compose --profile core exec -T postgres psql -U postgres -d aml -qX -v ON_ERROR_STOP=1 \
+	  -c "SET ROLE mizan_aml_owner" \
+	  -c "INSERT INTO aml.compliance_officers (actor) VALUES ('user:0198b000-0000-7000-8000-000000000002') ON CONFLICT (actor) DO NOTHING"
+	@echo "demo data: compliance1 is in the compliance officer register"
 
 up-core: secrets certs ## Start only the core: Postgres, OpenBao, ledger, customers, payments, the rail (no Kafka, cards, edge)
 	docker compose --profile core up -d --wait postgres openbao

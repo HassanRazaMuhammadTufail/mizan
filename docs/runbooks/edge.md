@@ -445,12 +445,10 @@ to export (`str.spec.ts`). It needs only Docker and leaves nothing running:
    the one `main-path.spec.ts` looks up. The structuring alert smoke causes
    (transfers, payments' outbox, Kafka, the AML rules) is the one
    `str.spec.ts` works; run.sh takes its id from smoke's output.
-3. Two settings `make up` alone does not have, without which nobody can
-   approve or export a report: `compliance1` is inserted into
-   `aml.compliance_officers` as `mizan_aml_owner` (the operator's step in
-   `docs/design/aml.md`, "Who may approve"), and the overlay gives the AML
-   service a made-up reporting entity id (`GOAML_RENTITY_ID=1001`).
-4. The specs in the pinned Playwright image on the compose network. Inside
+   Approving and exporting rest on the demo data `make up` sets:
+   `compliance1` in the officer register and a made-up reporting entity id
+   (`docs/design/aml.md`, "Who may approve").
+3. The specs in the pinned Playwright image on the compose network. Inside
    that container 127.0.0.1:8443 is forwarded to `kong:8443` and
    127.0.0.1:8543 to `keycloak:8443`, so the browser sees the same URLs as
    on a laptop and the console image's `config.json` and CSP are used
@@ -458,7 +456,7 @@ to export (`str.spec.ts`). It needs only Docker and leaves nothing running:
    keys (`--ignore-certificate-errors-spki-list`), not every certificate.
    Only the four users' password and TOTP files from `.secrets/` are
    mounted.
-5. `down -v` for the project, pass or fail (`KEEP=1` keeps the stack).
+4. `down -v` for the project, pass or fail (`KEEP=1` keeps the stack).
 
 People sign in through Keycloak's form: password, then a TOTP code computed
 from the seed. Keycloak refuses a code used twice, so someone who signs in
