@@ -104,6 +104,8 @@ func gateScenarios() []gateScenario {
 		{"p3-7-rail-timeout", 3, "outbound payment: rail timeout, unknown with the hold kept, recovery settles once", scenarioRailTimeout},
 		{"p3-8-rail-duplicate", 3, "outbound payment: the rail confirms twice, applied once", scenarioRailDuplicate},
 		{"p3-6-crash-after-hold", 3, "a crash between the ledger hold and recording it: one hold", scenarioCrashAfterHold},
+		{"p3-daily-limit-race", 3, "concurrent payments that each fit the daily limit but not together: the limit holds, refusals move nothing, a failed payment gives its share back", scenarioDailyLimitRace},
+		{"p3-kyc-expiry", 3, "KYC expires while a payment waits: one not sent is voided, one the rail has finishes, one unknown keeps its hold", scenarioKycExpiry},
 		// Phases 4, 7 and 8 (gate_p4.go, gate_p7.go, gate_p8*.go). The
 		// two phase 8 scenarios run last, p8-4 after p8-midnight: they move the
 		// ledger's business date for good.

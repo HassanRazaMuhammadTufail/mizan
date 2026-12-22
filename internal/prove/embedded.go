@@ -128,6 +128,9 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 	ctr, err := tcpostgres.Run(ctx, ledgertest.Image,
 		tcpostgres.WithUsername("prove"),
 		tcpostgres.WithPassword(pw),
+		// Every pool of every service stays open to the end of the run, and
+		// each may grow to the machine's CPU count: 100 was not enough.
+		testcontainers.WithCmdArgs("-c", "max_connections=200"),
 		// WithWaitStrategy replaces BasicWaitStrategies, so wait for both: the
 		// second "ready" line (the first comes from the temporary init server,
 		// which would answer 57P03) and the port.

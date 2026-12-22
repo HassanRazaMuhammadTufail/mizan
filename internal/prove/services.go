@@ -95,6 +95,9 @@ type Services struct {
 	// holdCrash makes the payments service's next ledger hold "crash" after
 	// the ledger made it.
 	holdCrash *crashingLedger
+	// payDeps are what the payments service was built from, for a scenario
+	// that needs it with one part changed (paymentsVariant).
+	payDeps paymentssvc.Deps
 
 	settlement, funding uuid.UUID // rail position and funding source in the ledger
 	seq                 atomic.Int64
@@ -139,6 +142,8 @@ type crashingLedger struct {
 	paymentssvc.Ledger
 	armed   atomic.Bool
 	crashed atomic.Int64
+	// postArmed does the same to one PostTransfer (gate_p3_races.go).
+	postArmed atomic.Bool
 }
 
 func (c *crashingLedger) CreateHold(ctx context.Context, actor string, h payledger.Hold) (uuid.UUID, error) {
@@ -335,11 +340,12 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 		return nil, err
 	}
 	s.holdCrash = &crashingLedger{Ledger: payledger.New(ledgerv1.NewLedgerServiceClient(payLedgerConn))}
-	psvc, err := paymentssvc.New(paymentssvc.Deps{
+	s.payDeps = paymentssvc.Deps{
 		Store: pst, Ledger: s.holdCrash, Customers: customersclient.New(customersv1.NewCustomerServiceClient(payCustConn)),
 		Identity: paymentssvc.CertIdentity{CustomerTokens: s.idp.Verifier(customerIssuer)}, Logger: log, Lease: gateLease, CallTimeout: 30 * time.Second,
 		Rail: rc, RailConfig: paymentssvc.RailConfig{BIC: mizanBIC, SettlementAccountID: s.settlement},
-	})
+	}
+	psvc, err := paymentssvc.New(s.payDeps)
 	if err != nil {
 		return nil, err
 	}
