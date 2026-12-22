@@ -1,13 +1,13 @@
 # Phase 2 gate: Customers
 
-**Gate verdict: NOT PASSED, with every criterion in this document met.**
+**Gate verdict: PASSED on 2026-12-22.** Every criterion below is met.
 Every build task is merged, customer events with no personal data are
 merged (PR #167), the README status for phase 2 is merged (PR #115), and
 all four phase 2 harness scenarios pass, each with its negative control
 caught. Customers now verifies the customer token itself (PR #202). The
-verdict stays NOT PASSED only because the plan ends each gate with the
-owner's review of the phase, which has not happened. Issue #24 (P2.9) is
-open.
+plan ends each gate with the owner's review of the phase; the owner accepted
+it on 2026-12-22. Passing does not remove what is simulated or the known
+gaps, both listed below.
 
 Last verified: 2026-12-22, against `develop` at `23d48ae`. Code and test
 names were read on that commit. `make prove` on it: [output](README.md#make-prove-on-develop-at-23d48ae).
@@ -89,7 +89,7 @@ make up && make smoke
 
 ## Known gaps and open decisions
 
-- Issue #24 (P2.9) is open. Issue #23 (P2.8) is closed.
+- Issues #23 (P2.8) and #24 (P2.9) are closed.
 - #169 (closed): the low-severity hardening from the review of #160 and #162
   is merged (PRs #171, #192, #193). Its residual risk, bulk originator reads,
   is detected, not prevented: customers counts originator reads at

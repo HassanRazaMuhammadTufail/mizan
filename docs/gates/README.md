@@ -12,7 +12,7 @@ here.
 
 | Phase | Document | Gate verdict | What stands in the way |
 |---|---|---|---|
-| 2. Customers | [phase-2.md](phase-2.md) | NOT PASSED (every criterion in the repository is met) | Only the owner's phase review. Issue #24 is open |
+| 2. Customers | [phase-2.md](phase-2.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
 | 3. Payments and rail | [phase-3.md](phase-3.md) | NOT PASSED | XSD check runs locally only, not in CI (#92); inbound payments are not credited by the shipped binary (no IBAN lookup); no model-based saga test; no scenario for the daily-limit race or KYC expiring mid-payment |
 | 4. Outbox and Kafka | [phase-4.md](phase-4.md) | NOT PASSED | Tracing: the staff API, recon, the rail and the triage worker are untraced, and the trace viewer is an opt-in overlay |
 | 5. AML and the AI agent | [phase-5.md](phase-5.md) | NOT PASSED | Live model measured on 10 alerts only (#190): no accuracy figure; no single run goes alert, draft, approval, export; no rule precision/recall table; thresholds not per environment; goAML export not checked against the FIU's schema |
