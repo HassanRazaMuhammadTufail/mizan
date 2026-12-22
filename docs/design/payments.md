@@ -671,11 +671,19 @@ job does not have to have run.
 | internal, not decided | `rejected`, `kyc_not_verified` |
 | new | refused, `KYC_NOT_VERIFIED` |
 
-Two limits. `GetKycStatus` answers with the stored state, not the date, so
-between the expiry and the job's next run (`MAINTENANCE_INTERVAL`) a new
-internal transfer still goes through (read in the code, not tested). And a
-payment held by a crash right after its send is voided although the rail has
-it, and the customer is not charged (decision 68, #219).
+`GetKycStatus`, which decides new internal transfers and outbound payments,
+also looks at the date: a verified record past its `expires_at` is answered
+`KYC_STATE_EXPIRED` before the job stores it, by the same rule as the
+originator read (`store.KycLapsed`). So between the expiry and the job's next
+run (`MAINTENANCE_INTERVAL`) a new payment is refused `KYC_NOT_VERIFIED` too;
+the customer is still `active` until the job suspends them, and the KYC check
+comes first. Tested in `TestInternalTransfers` ("KYC past its expiry before
+the expiry job runs") and in customers' `TestOnboardingAndKyc`. Until that run
+the customer cannot submit a renewal either: the stored record is still the
+open verified one (`kyc_one_open_per_customer`).
+
+One limit: a payment held by a crash right after its send is voided although
+the rail has it, and the customer is not charged (decision 68, #219).
 
 ### Known gaps
 

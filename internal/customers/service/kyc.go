@@ -319,6 +319,10 @@ func (s *Service) GetKycStatus(ctx context.Context, req *customersv1.GetKycStatu
 	rec, err := s.kyc.LatestKyc(ctx, id, cid)
 	switch {
 	case err == nil:
+		// A verified record past its expiry is answered as expired, before the
+		// expiry job stores it: payments refuses money movement on this
+		// answer, as the originator read does on the same date.
+		rec.State = rec.EffectiveState(s.now())
 		resp.State, resp.Latest = kycState(rec.State), toKycRecord(rec)
 	case !errors.Is(err, store.ErrNotFound):
 		return nil, s.storeError("latest kyc", err)

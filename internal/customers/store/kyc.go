@@ -28,6 +28,24 @@ type KycRecord struct {
 	RequestHash       []byte
 }
 
+// KycLapsed reports whether a KYC record in state, with expiresAt (zero if
+// none), no longer counts as verified at now: verified, and its expiry
+// reached. The expiry job stores the state "expired" only on its next pass
+// (MAINTENANCE_INTERVAL); every check that gates money movement asks this
+// instead of the stored state alone (GetKycStatus, GetPaymentOriginator).
+func KycLapsed(state string, expiresAt, now time.Time) bool {
+	return state == string(sqlcgen.CustomersKycStateVerified) && !expiresAt.IsZero() && !expiresAt.After(now)
+}
+
+// EffectiveState is the record's state at now: expired once a verified
+// record has reached its expiry, whether or not the expiry job has stored it.
+func (k KycRecord) EffectiveState(now time.Time) string {
+	if KycLapsed(k.State, k.ExpiresAt, now) {
+		return string(sqlcgen.CustomersKycStateExpired)
+	}
+	return k.State
+}
+
 func kycFromRow(r sqlcgen.LockKycRecordRow) KycRecord {
 	k := KycRecord{ID: r.ID, CustomerID: r.CustomerID, Method: string(r.Method), State: string(r.State),
 		DecidedBy: r.DecidedBy.String, RejectionReason: r.RejectionReason.String, RequestHash: r.SubmitRequestHash}

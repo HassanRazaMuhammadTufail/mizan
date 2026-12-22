@@ -453,6 +453,19 @@ func (e *env) suspend(t *testing.T, cid uuid.UUID) {
 	}
 }
 
+// lapseKyc moves the expiry of the customer's verified KYC record into the
+// past, as time passing would, without running the expiry job: the record
+// stays verified and the customer active. Test setup only: the superuser
+// with the triggers off.
+func (e *env) lapseKyc(t *testing.T, cid uuid.UUID) {
+	t.Helper()
+	if _, err := e.cdb.Super.Exec(context.Background(), `BEGIN; SET LOCAL session_replication_role = replica;
+		UPDATE customers.kyc_records SET expires_at = now() - interval '1 minute' WHERE customer_id = '`+cid.String()+`' AND state = 'verified';
+		COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func paymentID(err error) string { return paymentserr.Info(err).GetMetadata()["payment_id"] }
 
 // switchedCustomers counts actor resolutions and can make them fail as if
@@ -662,6 +675,19 @@ func TestInternalTransfers(t *testing.T) {
 		wantReason(t, err, codes.FailedPrecondition, paymentsv1.ErrorReason_ERROR_REASON_CUSTOMER_SUSPENDED)
 		if e.postings(t, paymentID(err)) != 0 || e.balance(t, erinAcct) != 1000_00 {
 			t.Fatal("a suspended customer's money moved")
+		}
+	})
+
+	t.Run("KYC past its expiry before the expiry job runs: refused, nothing posted", func(t *testing.T) {
+		// The record is still verified and the customer active: only its
+		// expires_at has passed. The expiry job (MAINTENANCE_INTERVAL) has not
+		// run yet, so nothing but the date says the KYC lapsed.
+		fay, fayAcct := e.customer(t, true, 1000_00)
+		e.lapseKyc(t, fay)
+		_, err := e.client.CreateInternalTransfer(asCustomer(fay), transferReq("fay-1", fay, fayAcct, bobAcct, 100))
+		wantReason(t, err, codes.FailedPrecondition, paymentsv1.ErrorReason_ERROR_REASON_KYC_NOT_VERIFIED)
+		if e.postings(t, paymentID(err)) != 0 || e.balance(t, fayAcct) != 1000_00 {
+			t.Fatal("money moved on a KYC past its expiry")
 		}
 	})
 

@@ -141,7 +141,11 @@ func readOriginator(ctx context.Context, q *sqlcgen.Queries, r OriginatorRead) (
 	if err != nil {
 		return Originator{}, err
 	}
-	if k.State != sqlcgen.CustomersKycStateVerified || (k.ExpiresAt.Valid && !k.ExpiresAt.Time.After(r.Now)) {
+	var expires time.Time
+	if k.ExpiresAt.Valid {
+		expires = k.ExpiresAt.Time
+	}
+	if k.State != sqlcgen.CustomersKycStateVerified || KycLapsed(string(k.State), expires, r.Now) {
 		return Originator{Outcome: OriginatorKycNotVerified}, nil
 	}
 	name, truncated := iso20022.TruncateName(c.FullName)

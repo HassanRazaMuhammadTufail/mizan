@@ -407,6 +407,42 @@ func TestOnboardingAndKyc(t *testing.T) {
 		}
 	})
 
+	t.Run("past its expiry before the expiry worker runs: answered as expired, as the originator read does", func(t *testing.T) {
+		cid := e.newCustomer(t)
+		r, err := e.submit("kyc-lapse", cid, inYears(1))
+		if err != nil || r.GetRecord().GetState() != customersv1.KycState_KYC_STATE_VERIFIED {
+			t.Fatalf("%v %v", r, err)
+		}
+		expires := r.GetRecord().GetExpiresAt().AsTime()
+		status := func() *customersv1.GetKycStatusResponse {
+			t.Helper()
+			s, err := e.client.GetKycStatus(e.as(Payments, "system:payments"), &customersv1.GetKycStatusRequest{CustomerId: cid.String()})
+			if err != nil {
+				t.Fatal(err)
+			}
+			return s
+		}
+		// Just before: verified.
+		before := expires.Add(-time.Second)
+		e.clock.Store(&before)
+		if s := status(); s.GetState() != customersv1.KycState_KYC_STATE_VERIFIED {
+			t.Fatalf("a second before its expiry: %v", s.GetState())
+		}
+		// At its expiry, nothing stored has changed yet (no worker pass).
+		e.clock.Store(&expires)
+		defer e.clock.Store(nil)
+		s := status()
+		if s.GetState() != customersv1.KycState_KYC_STATE_EXPIRED || s.GetLatest().GetState() != customersv1.KycState_KYC_STATE_EXPIRED ||
+			s.GetCustomerStatus() != customersv1.CustomerStatus_CUSTOMER_STATUS_ACTIVE {
+			t.Fatalf("at its expiry: %v, record %v, customer %v; want expired, expired, still active (the worker suspends)",
+				s.GetState(), s.GetLatest().GetState(), s.GetCustomerStatus())
+		}
+		var stored string
+		if err := e.d.Super.QueryRow(ctx, `SELECT state::text FROM customers.kyc_records WHERE customer_id = $1`, cid).Scan(&stored); err != nil || stored != "verified" {
+			t.Fatalf("stored %q, %v: the read must not change the record", stored, err)
+		}
+	})
+
 	t.Run("expiry worker: verified past its document date becomes expired, customer suspended", func(t *testing.T) {
 		cid := e.newCustomer(t)
 		if _, err := e.submit("kyc-exp", cid, inYears(1)); err != nil {
