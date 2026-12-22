@@ -18,7 +18,7 @@ here.
 | 5. AML and the AI agent | [phase-5.md](phase-5.md) | NOT PASSED | Live model measured on 10 alerts only (#190): no accuracy figure; no single run goes alert, draft, approval, export; no rule precision/recall table; thresholds not per environment; goAML export not checked against the FIU's schema |
 | 6. Console and Kong | [phase-6.md](phase-6.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
 | 7. Cards | [phase-7.md](phase-7.md) | NOT PASSED | Card events reach Kafka on `make up` (#195), but nothing consumes `cards.events.v1` and AML does not read it |
-| 8. End of day | [phase-8.md](phase-8.md) | NOT PASSED | Every criterion is met (PR #216); the owner's review is open |
+| 8. End of day | [phase-8.md](phase-8.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
 
 ## Status words
 

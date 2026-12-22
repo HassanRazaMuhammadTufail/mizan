@@ -109,12 +109,12 @@ they are not the compose stack. `make up` runs every service in compose and
 restart loses them. The `prove` CI job runs on every pull request but is not a
 required check: `develop` has no branch protection.
 
-**Phases 2 to 9: built since phase 1, and what is still open.** Phases 2, 4 and 6
-passed their gates on 2026-12-22; no other phase has yet. Phase 1's gate is P1.13 (issue #15):
+**Phases 2 to 9: built since phase 1, and what is still open.** Phases 2, 4, 6
+and 8 passed their gates on 2026-12-22; no other phase has yet. Phase 1's gate is P1.13 (issue #15):
 this README, then `develop` merged into `main` (done on 2026-12-22 by #205,
 tagged `v1.0`).
 The gate documents for phases 2 to 8 are in [docs/gates](docs/gates/README.md),
-re-checked against `develop` at `23d48ae`; phases 2, 4 and 6 are **PASSED**,
+re-checked against `develop` at `23d48ae`; phases 2, 4, 6 and 8 are **PASSED**,
 and each of the others says **NOT PASSED** and lists what stands in the way.
 
 | Phase | Item | State |

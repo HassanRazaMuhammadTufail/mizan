@@ -1,6 +1,6 @@
 # Phase 8 gate: End of day
 
-**Gate verdict: NOT PASSED.** The orchestrator, the statements generator, the
+**Gate verdict: PASSED on 2026-12-22.** The orchestrator, the statements generator, the
 reconciler, its wiring into `cmd/eod` and breaks to suspense are merged, the
 crash-and-rerun scenario passes in `make prove`, and the README status is
 merged (PR #115). Since PR #203 end of day in compose closes the business
@@ -9,8 +9,9 @@ ledger has no cut-off of its own (`DAY_CLOSE_MANUAL`), and `make smoke` sets
 up and funds one Wakala contract and checks the 0.89 AED profit accrual end
 of day posts for the day. Since PR #216 the harness also runs outbound
 payments in flight across a day close, and signs its seals through a real
-OpenBao. Every criterion below is met; what keeps the gate open is the
-owner's review (issue #63, P8.4).
+OpenBao. Every criterion below is met. The plan ends each gate with the
+owner's review of the phase; the owner accepted it on 2026-12-22. Passing
+does not remove what is simulated or the known gaps, both listed below.
 
 Phase 8 scenarios last verified: 2026-12-22, on PR #216, merged into
 `develop` as `0ac9d9d`. `make prove` with seed 20261220 passed all 16
@@ -107,4 +108,3 @@ run last because they move the ledger's business date back).
   and is listed in the run report.
 - Suspense postings are approved through `recon suspense`, not the console.
 - Statements are written as files. Signing statements is not done ([statements.md](../design/statements.md)); delivery to customers is not built.
-- Issue #63 (P8.4) stays open for the owner's review.
