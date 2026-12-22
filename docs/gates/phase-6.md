@@ -1,14 +1,15 @@
 # Phase 6 gate: Console and Kong
 
-**Gate verdict: NOT PASSED, with every criterion in this document met.** Kong,
+**Gate verdict: PASSED on 2026-12-22.** Every criterion below is met. Kong,
 Keycloak, the staff API, the console with its AML screens and the agent's
 draft, the routing of Kong's staff traffic through the staff API, browser
 tests against the real stack and the `p6-staff-roles` harness scenario are
 merged, and `make up` starts the edge with the staff API and the console.
 The last open criterion, a compliance officer approving a report on the real
-stack, is met by `make console-e2e` (PR #210). The verdict stays NOT PASSED
-only because the plan ends each gate with the owner's review of the phase,
-which has not happened. Issue #54 (P6.6) is open.
+stack, is met by `make console-e2e` (PR #210). The
+plan ends each gate with the owner's review of the phase; the owner accepted
+it on 2026-12-22. Passing does not remove what is simulated or the known
+gaps, both listed below.
 
 Last verified: 2026-12-22, against `develop` at `23d48ae`. Code, test names,
 `deploy/kong/kong.yml` and the runbook were read on that commit. `make prove`
@@ -104,7 +105,6 @@ payments services (see the runbook).
 
 ## Known gaps and open decisions
 
-- The owner's review of the phase is the only open item.
 - `make console-e2e` does not reject or withdraw a report, close an alert or
   open the screening queue. The AML service's own refusal of a drafter who
   approves is covered by its integration tests and `make prove`, not in the
@@ -120,4 +120,3 @@ payments services (see the runbook).
   `23d48ae`'s tree).
 - Kong pins Keycloak's public key and does not fetch a JWKS (OSS Kong has no
   OIDC plugin).
-- Issue #54 (P6.6) is still open.

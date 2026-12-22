@@ -1,15 +1,16 @@
 # Phase 4 gate: Outbox and Kafka
 
-**Gate verdict: NOT PASSED, with every criterion in this document met.** The
+**Gate verdict: PASSED on 2026-12-22.** Every criterion below is met. The
 broker, the outbox publisher, the consumer helper and the outbox wiring in
 ledger (with product's contract events), cards, customers and payments are
 merged and tested, and the publisher-kill scenario passes in `make prove`.
 Compose runs the four publishers, and AML raises its alert in `make smoke`
 from the events payments' own publisher sends. Tracing, the last open
 criterion, now covers the staff API, recon, the rail and the triage worker
-(PR #211), and was read in the trace viewer on the full stack. The verdict
-stays NOT PASSED only because the plan ends each gate with the owner's review
-of the phase, which has not happened. Issue #41 (P4.6) is open.
+(PR #211), and was read in the trace viewer on the full stack. The
+plan ends each gate with the owner's review of the phase; the owner accepted
+it on 2026-12-22. Passing does not remove what is simulated or the known
+gaps, both listed below.
 
 Last verified: 2026-12-22, against `develop` at `23d48ae`. Code, test names
 and `compose.yaml` were read on that commit. `make prove` on it: [output](README.md#make-prove-on-develop-at-23d48ae).
@@ -57,7 +58,7 @@ ADR-008 phase 4 evidence: publisher killed, broker down: missing events = 0.
 | Poison messages (ADR-008) | MET on develop, package level | `TestPoisonIsDeadLetteredAndTheStreamContinues`. Not a harness scenario |
 | Wire every service's outbox (P4.3) | MET on develop (PRs #161, #167, #182) | Issue #38 closed. Events are written in the business transaction and each binary can run a publisher (`cmd/{ledger,cards,customers,payments}/publisher.go`, on when `OUTBOX_DATABASE_URL` and `KAFKA_BROKERS` are both set; `TestConfigPublisher`, `TestPublisherOffKeepsEvents`). Product's contract events go through the ledger's outbox (`internal/product/contractevents`; `internal/product` `TestContractEventsKeepInStep`). Tests: ledger `internal/ledger/store` `TestOutbox`; cards `internal/cards/processing` `TestCardProcessing`; customers `internal/customers/store` `TestEmitCommitsAndRollsBackWithTheChange`, `internal/customers/service` `TestCustomerEvents`; payments `internal/payments/store` `TestOutbox` (`payment.settled` to `payments.events.v1`, no IBAN or name in the payload). Since PR #195 compose sets both for the ledger, customers, payments and cards (`compose.yaml`, each with its own `*_outbox_database_url` secret and `KAFKA_BROKERS: kafka:9092`); see the row on real services below |
 | OpenTelemetry tracing across gRPC and Kafka (P4.5) | MET on develop (PRs #149, #170, #172, #176, #179, #211) | Platform package: `internal/platform/otel` `TestGRPCSpansParentChildOverMTLS`, `TestNoPersonalDataInSpans`; `internal/platform/inbox` `TestTraceFollowsEventThroughKafka`. Every service and job is wired ([tracing.md](../design/tracing.md)); PR #211 added the last four: `internal/staffapi` `TestStaffCallIsOneTraceWithoutPersonalData`, `internal/recon` `TestReconciliationIsOneTrace`, `internal/rail` `TestRailSubmissionAndCallbacksAreOneTrace`, `internal/aml/triage` `TestOneTracePerAlertAndNoneSentToTheProvider`, and `internal/payments/service` `TestOutboundPaymentIsOneTrace`. Run by hand on the full stack with the opt-in overlay (`deploy/obs/compose.obs.yaml`, Jaeger) on 2026-12-22, with `make smoke` and `make demo-full`: an outbound payment is one trace through payments, customers, the ledger, the rail, its callback, settlement, the outbox and AML's consumer; staff API, recon, end-of-day and triage traces are there; a search of 556 spans for IBANs, account parameters and narratives found none. No automated test reads the viewer |
-| Harness scenario: publisher killed under load, every event arrives, applied once and in order (P4.6) | MET on develop (PR #157) | `p4-6-publisher-kill` in `make prove`. CI's run on `23d48ae`'s tree (PR #194) reported 19/19 checks, invariants I1, I2, I5, I6, I8, control caught (a consumer without dedupe applies every record). Its producer is a test aggregate. Issue #41 is open |
+| Harness scenario: publisher killed under load, every event arrives, applied once and in order (P4.6) | MET on develop (PR #157) | `p4-6-publisher-kill` in `make prove`. CI's run on `23d48ae`'s tree (PR #194) reported 19/19 checks, invariants I1, I2, I5, I6, I8, control caught (a consumer without dedupe applies every record). Its producer is a test aggregate. Issue #41 is closed |
 | Events from real services reach Kafka | MET on develop (PRs #161, #167, #182, #195); on the stack, checked for payments only | In tests: the ledger, cards, customers and payments tests above each publish their events to a Kafka started for the test, and `internal/payments/service` `TestPaymentsToAMLEndToEnd` sends five transfers through the payments gRPC API, the outbox, Kafka and the real AML consumer and engine, raising one structuring alert, one trace id per payment, a redelivery adding nothing. In the local stack, since PR #195: compose runs all four publishers, and `make smoke` publishes nothing for payments (`deploy/smoke/run.go`, step 7): five transfers and an outbound payment go through payments' outbox and publisher to `payments.events.v1`, AML raises one structuring alert with them as evidence, and the triage worker drafts on it. That passed on GitHub's Linux runners on `23d48ae`'s tree (`stack.yml`, PR #194). Only payments' events are checked on the stack: the ledger's, customers' and cards' publishers run, but nothing in the smoke checks their topics, and nothing consumes `cards.events.v1` (phase 7). `make kafka-ui` (PR #195) shows topics and messages read-only |
 | README says what is true | MET on this branch (PR #115 and this change) | PR #115 put the status table on `develop`, but on `23d48ae` its phase 4 row still said compose turns no publisher on and the smoke publishes `payment.settled` itself. This change corrects that row |
 | "Both pages" say what is true (the plan's gate) | MET (2026-12-22), outside this repository | The two explainer pages, "Mizan platform overview" and "Mizan in plain words", were rewritten for v1.0 and state what is built, simulated and open. They are kept by the owner, not in this repository, so a reviewer cannot check them from here |
@@ -88,7 +89,6 @@ make kafka-ui           # read-only view of the topics, after make up
 
 ## Known gaps and open decisions
 
-- The owner's review of the phase is the only open item.
 - Payments starts a new, linked trace for every caller, internal ones too, so
   a staff call that reaches payments shows as two traces. The ISO 8583 card
   exchange is not traced ([tracing.md](../design/tracing.md)). Trace ids sent
@@ -98,4 +98,3 @@ make kafka-ui           # read-only view of the topics, after make up
   there.
 - Tracing to a viewer is opt-in (`deploy/obs/compose.obs.yaml`, Jaeger, in memory, plaintext OTLP inside the compose network); no collector, and `make up` does not start it.
 - Single broker, no replication, laptop only (the runbook says so).
-- Issue #41 (P4.6) is open.
