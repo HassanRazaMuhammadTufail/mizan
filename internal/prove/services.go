@@ -50,9 +50,10 @@ import (
 // gate scenarios: the services' own, their callers', and the simulators'
 // (rail and card network). eod, product and statements call the ledger in
 // the phase 8 scenario; cards is the issuer name cardnet requires (phase 7);
-// aml and staffapi are the phase 5 and 6 services.
+// aml and staffapi are the phase 5 and 6 services; recon reconciles in the
+// phase 8 midnight scenario.
 var serviceCertNames = []string{"customers", "onboarding", "console", "api", "simulators", "eod", "product", "statements", "cards",
-	"aml", "staffapi"}
+	"aml", "staffapi", "recon"}
 
 // Rail participants in the phase 3 scenarios.
 const (
@@ -114,6 +115,14 @@ type Services struct {
 	// aml is the AML service the phase 5 scenarios share: the first sets it
 	// up, the second drafts and files reports from its alerts.
 	aml *amlEnv
+	// p8 is what the phase 8 scenarios share (gate_p8_env.go).
+	p8 *p8Env
+	// railURL is the rail's participant API; railGate can hold its status
+	// reports back, and midnight is the business date the midnight scenario
+	// runs on (gate_p8_midnight.go).
+	railURL  string
+	railGate callbackGate
+	midnight time.Time
 
 	// idp is the throwaway customer identity provider whose key, issuer and
 	// audience customers and payments pin. Every harness client of theirs
@@ -261,18 +270,26 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 			http.Error(w, "not ready", http.StatusServiceUnavailable)
 			return
 		}
+		s.railGate.wait(r)
 		(*h).ServeHTTP(w, r)
 	}))
 	cb.TLS = cbTLS
 	cb.Config.ErrorLog = nil
 	cb.StartTLS()
 	e.closers = append(e.closers, cb.Close)
+	// The rail's business date only moves forward, so it starts on the day
+	// before the midnight scenario's.
+	if s.midnight, err = midnightDay(time.Now()); err != nil {
+		return nil, err
+	}
 	rl, err := rail.New(rail.Config{
 		Participants: []rail.Participant{
-			{BIC: mizanBIC, Name: "payments", CallbackURL: cb.URL},
+			{BIC: mizanBIC, Name: "payments", CallbackURL: cb.URL, StatementReaders: []string{"recon"}},
 			{BIC: otherBIC, Name: "otherbank"},
 		},
 		Seed: 1, TLS: e.certs["simulators"], HangMax: 3 * time.Second, Logger: log,
+		// Long enough for railGate to hold a status report over a day close.
+		BusinessDate: s.midnight.AddDate(0, 0, -1), DeliveryTimeout: 2 * time.Minute,
 	})
 	if err != nil {
 		return nil, err
@@ -287,6 +304,7 @@ func (e *Embedded) StartServices(ctx context.Context) (_ *Services, err error) {
 	rs.TLS = railTLS
 	rs.StartTLS()
 	e.closers = append(e.closers, rs.Close)
+	s.railURL = rs.URL
 	rcTLS, err := mtls.ClientConfig(e.certs["payments"], "simulators")
 	if err != nil {
 		return nil, err
