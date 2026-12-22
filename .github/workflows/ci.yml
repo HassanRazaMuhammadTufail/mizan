@@ -63,6 +63,8 @@ jobs:
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
+      # xmllint checks the ISO 20022 golden files against the official schemas.
+      - run: command -v xmllint || { sudo apt-get update -q && sudo apt-get install -y -q libxml2-utils; }
       - run: make test-shard SHARD=${{ matrix.shard }} SHARDS=3
 
   # One status for all the shards, whatever their number.
