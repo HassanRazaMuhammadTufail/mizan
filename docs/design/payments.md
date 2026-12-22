@@ -545,6 +545,48 @@ suspended: `voided`, `originator_customer_suspended`, hold voided, nothing at
 the rail, the refusal audited). The no-PII log check now includes every
 customer's name.
 
+#### Model-based saga test
+
+`TestSagaModel` plays random sequences against the real payments service over
+gRPC, the real ledger and customers services and their databases, with a
+scripted rail, and after every step compares them with a small model
+(`saga_model_test.go`). The model is written from the tables of this note, not
+from the code or the migrations.
+
+- **Steps**: outbound payments and internal transfers (one or four copies at
+  once), retries, a key reused for another request, pacs.002 (ACSC, RJCT,
+  PDNG, ACCP; repeated, late, contradicting, or never delivered), pacs.004,
+  the clock passing every lease, recovery passes, and an ACSC racing a
+  recovery pass.
+- **Faults**, for one step: the ledger down, refusing writes, or committing
+  and losing the answer; customers down or refusing the originator; the rail
+  refusing, dropping, or timing out with or without having taken the payment;
+  a crash at four points of the saga.
+- **After every step**: state, rail status, recorded refusal, key, approval,
+  return, holds, settlements, releases and postings of every payment; posted,
+  held and available balance of both customers; the recorded history, only
+  through allowed transitions; at most one charge; no open hold on a finished
+  payment; one settlement for a settled one; one UETR and amount at the rail,
+  and never a released hold for a payment the rail has.
+- **At rest**: faults stop, the rail answers, recovery runs. Every payment and
+  key is final, the rail and Mizan agree on each payment, and the ledger nets
+  to zero.
+
+A failure prints the seed and a shortened sequence. The normal run is 20
+sequences of 40 steps; `SAGA_MODEL_SEED`, `SAGA_MODEL_SEQUENCES`,
+`SAGA_MODEL_STEPS` and `SAGA_MODEL_FIRST` change it. Two permanent controls
+must be caught: a saga that repeats its ledger requests under new ids, and one
+that releases a hold without having recorded the refusal.
+
+The model plays the known risk of decision 68 (#219) and does not hide it: a
+payment refused after a crashed send is marked, must end `voided`, is excused
+only from the two checks it breaks (no released hold for a payment the rail
+has, and agreement with the rail at rest), and is counted in the test's output
+as `KNOWN RISK #219`.
+
+Left out: the fraud rules (switched off), inbound payments, KYC and payee
+changes, the rail simulator and the HTTP callback, and other currencies.
+
 ### Configuration (cmd/payments)
 
 Optional: without `RAIL_URL` outbound answers `RAIL_NOT_CONFIGURED`, so
@@ -612,6 +654,28 @@ rail simulator keeps what it receives in memory, as a real rail would; that
 is outside Mizan. Every resubmission rebuilds the same message: the name is
 not changeable through any RPC and the IBAN belongs to the account, and the
 rail's duplicate fingerprint uses IBANs, not names, anyway.
+
+### KYC expiring while a payment waits
+
+What happens today, as the harness scenario p3-kyc-expiry asserts it. KYC runs
+out at its record's `expires_at`; the customers service's expiry job then
+suspends the customer. The originator read looks at the date itself, so the
+job does not have to have run.
+
+| Payment when KYC runs out | What happens |
+|---|---|
+| outbound, held, not sent | not sent: `voided` (`originator_kyc_not_verified`, or `originator_customer_suspended` after the job), hold released (decision 52) |
+| outbound, `sent` | finishes on the rail's answer: the rail has it |
+| outbound, `unknown` | stays `unknown` with its hold; every recovery pass is refused the originator and logs an incident (decision 54). A late pacs.002 still finishes it, and once KYC is renewed recovery asks the rail again |
+| internal, approved | finishes: it is never decided again |
+| internal, not decided | `rejected`, `kyc_not_verified` |
+| new | refused, `KYC_NOT_VERIFIED` |
+
+Two limits. `GetKycStatus` answers with the stored state, not the date, so
+between the expiry and the job's next run (`MAINTENANCE_INTERVAL`) a new
+internal transfer still goes through (read in the code, not tested). And a
+payment held by a crash right after its send is voided although the rail has
+it, and the customer is not charged (decision 68, #219).
 
 ### Known gaps
 
@@ -1519,8 +1583,8 @@ and auditor SELECT (no personal data in it).
     only be voided (00007, MP015). The other option was to check that the hold
     is still open before every send: one more ledger call on every payment, a
     check and a send that are still two steps, and the decision to refuse
-    still not on record. Tested in `refusal_integration_test.go` and by
-    the store test of 00007.
+    still not on record. Tested in `refusal_integration_test.go`, by the
+    store test of 00007 and by the saga model.
 68. **A payment refused after a crashed send is a known risk** (accepted by the
     owner on 2026-12-22, tracked in
     [issue #219](https://github.com/HassanRazaMuhammadTufail/mizan/issues/219)).

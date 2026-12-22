@@ -34,7 +34,7 @@ run next to the embedded ledger:
 - The payments service has a 2-second lease, so a retry after a crash, or a
   recovery pass (`RecoverStale`, the recovery job's entry point), can take a
   payment over quickly. Its ledger client can lose the answer to one
-  `CreateHold` after the ledger has made the hold.
+  `CreateHold` or `PostTransfer` after the ledger has done it.
 
 The harness reaches the services only through gRPC, the rail's records, and
 plain SELECTs as each database's auditor role. Payees have no RPC yet (P3.7),
@@ -66,6 +66,8 @@ within each scenario.
 | p3-7-rail-timeout | The rail times out (it settles silently), so the payment is UNKNOWN. The hold is kept, and nothing is released or posted. After the lease, recovery resubmits and the ACSC settles the payment once: one hold, one settlement, no void, the debtor charged once, one rail record, and Mizan's position moved once. A client retry is answered as a replay. | The same payment is sent again under a fresh key. The settled-once check must fail. |
 | p3-8-rail-duplicate | The rail sends pacs.002 twice. The ACSC is applied once, and the payment is settled once. | None. |
 | p3-6-crash-after-hold | The ledger makes the hold, but the payments service never sees the answer and fails UNAVAILABLE. A retry with the same key after the lease finishes the payment with one hold, and it settles once. | The same crash is repeated, then retried under a fresh key. The one-hold check must fail. |
+| p3-daily-limit-race | A payer whose daily limit staff lowered to AED 1,000 (maker-checker) sends 24 payments at once, half internal and half outbound, 90 to 160 each. The accepted total is within the limit, for each Dubai business date if the run crosses midnight. The balance moved by exactly that total. Every other payment is refused LIMIT_EXCEEDED `daily_outflow`, is rejected, and has no hold, no posting and nothing at the rail. Nothing was refused that still fitted. Then the share comes back: 800 waiting for the rail blocks 300 more, and once the rail's RJCT arrives 300 is accepted; so does a payment refused for lack of funds. The velocity fraud rule is off here, since it would stop the burst first. The new day's limit is not tested. | The same race against a payments service that reads the day's total and then approves, without the database's lock. The race's checks must fail. |
+| p3-kyc-expiry | A customer's KYC runs out while a payment waits. The harness sets the record's expiry time as the superuser and runs the customers service's expiry job. Outbound, held and not sent, before and after the job: voided, the hold released, nothing at the rail, and a retry gets that answer. Sent: the rail's late ACSC settles it. Unknown, and settled at the rail: three recovery passes are refused the originator, and it keeps its hold, neither voided nor settled; when KYC is renewed recovery settles it once. Internal, posted but not recorded: finished with one posting. Internal, not decided: refused. This is today's behaviour, described in [payments.md](payments.md). | A payments service that remembers the originator instead of asking again before the send. The not-sent check must fail. |
 
 A scenario fails if any of its checks fails, if its control is not caught, or
 if it errors. Any scenario failure makes the run fail. A NOT BUILT scenario is
