@@ -617,7 +617,7 @@ services:
   # The cluster ID is fixed so the data volume and the config always agree.
   kafka:
     profiles: [events]
-    image: apache/kafka:4.1.1@sha256:0bc1bb2478f45b6cea78864df86acdc11e8df2c5172477819a4d12942cbe5d40
+    image: apache/kafka:4.3.1@sha256:77e3df9054047a88b520d0cc46e16696d3b22022e1d580aeccd2632df6532837
     entrypoint: ["/bin/sh", "/usr/local/bin/kafka-entrypoint.sh"]
     mem_limit: 1g
     cap_drop: [ALL]
