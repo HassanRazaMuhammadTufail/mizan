@@ -50,6 +50,10 @@
 //	RAIL_SETTLEMENT_ACCOUNT_ID    the ledger id of settlement:aani:AED (run, suspense)
 //	SUSPENSE_ACCOUNT_ID           the ledger id of the suspense account (suspense)
 //	SUSPENSE_CURRENCY             the currency of both accounts, default AED (suspense)
+//	TRACING_ENDPOINT              OTLP/gRPC collector host:port; empty (default) = tracing
+//	                              off (run, and suspense approve, clear and sync: the
+//	                              commands that call other services), see
+//	                              docs/design/tracing.md
 //
 // suspense approve, clear and sync also need the LEDGER_* and TLS_* settings
 // (the "recon" certificate, allowed Post and Reverse with recon_suspense).
@@ -63,7 +67,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"os/signal"
 	"strings"
@@ -71,16 +74,13 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
 
-	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
-	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/recon"
 )
 
@@ -96,6 +96,7 @@ type runConfig struct {
 	Accounts                     []string
 	StatementCurrency            string
 	SettlementAccountID          string
+	Tracing                      otel.Config // off unless TRACING_ENDPOINT is set (docs/design/tracing.md)
 }
 
 func loadConfig(lookup lookupFunc, readFile func(string) ([]byte, error), forRun bool) (runConfig, error) {
@@ -116,6 +117,11 @@ func loadConfig(lookup lookupFunc, readFile func(string) ([]byte, error), forRun
 	accts := l.Optional("RAIL_STATEMENT_ACCOUNTS", "")
 	c.StatementCurrency = l.Optional("RAIL_STATEMENT_CURRENCY", "AED")
 	var errs []error
+	tc, err := otel.LoadConfig(l)
+	if err != nil {
+		errs = append(errs, err)
+	}
+	c.Tracing = tc
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
 	}
@@ -257,7 +263,14 @@ func show(ctx context.Context, args []string, lookup lookupFunc, readFile func(s
 	return enc.Encode(out)
 }
 
-func runDate(ctx context.Context, args []string, lookup lookupFunc, readFile func(string) ([]byte, error), stdout io.Writer) error {
+// flush sends the last spans before a one-shot command exits.
+func flush(ctx context.Context, tracing *otel.Provider) {
+	sctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_ = tracing.Shutdown(sctx)
+}
+
+func runDate(ctx context.Context, args []string, lookup lookupFunc, readFile func(string) ([]byte, error), stdout io.Writer) (err error) {
 	d, err := parseDate("run", args)
 	if err != nil {
 		return err
@@ -266,41 +279,32 @@ func runDate(ctx context.Context, args []string, lookup lookupFunc, readFile fun
 	if err != nil {
 		return err
 	}
+	tracing, err := otel.Setup(ctx, recon.Service, cfg.Tracing, cfg.LedgerTLS)
+	if err != nil {
+		return err
+	}
+	defer flush(ctx, tracing) // runs after the root span has ended
+	ctx, end := otel.StartJob(ctx, tracing, "recon.run")
+	defer func() { end(err) }()
 	reconPool, err := db.Open(ctx, db.Config{DSN: cfg.ReconURL, MaxConns: 2})
 	if err != nil {
 		return err
 	}
 	defer reconPool.Close()
-	ltc, err := mtls.ClientConfig(cfg.LedgerTLS, cfg.LedgerServer)
+	conns, err := recon.Dial(recon.Endpoints{LedgerAddr: cfg.LedgerAddr, LedgerServer: cfg.LedgerServer,
+		PaymentsAddr: cfg.PaymentsAddr, PaymentsServer: cfg.PaymentsServer, TLS: cfg.LedgerTLS,
+		RailServer: cfg.RailServer, RailTLS: cfg.RailTLS}, tracing)
 	if err != nil {
 		return err
 	}
-	conn, err := grpc.NewClient(cfg.LedgerAddr, grpc.WithTransportCredentials(credentials.NewTLS(ltc)))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = conn.Close() }()
-	ptc, err := mtls.ClientConfig(cfg.LedgerTLS, cfg.PaymentsServer)
-	if err != nil {
-		return err
-	}
-	payConn, err := grpc.NewClient(cfg.PaymentsAddr, grpc.WithTransportCredentials(credentials.NewTLS(ptc)))
-	if err != nil {
-		return err
-	}
-	defer func() { _ = payConn.Close() }()
-	rtc, err := mtls.ClientConfig(cfg.RailTLS, cfg.RailServer)
-	if err != nil {
-		return err
-	}
-	rc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: rtc}}
+	defer conns.Close()
 	r := &recon.Reconciler{
-		Rail:                recon.RailStatements{BaseURL: cfg.RailURL, Client: rc, Accounts: cfg.Accounts, Currency: cfg.StatementCurrency},
-		Ledger:              recon.GRPCLedger{Client: ledgerv1.NewLedgerServiceClient(conn), SettlementAccountID: cfg.SettlementAccountID},
-		Payments:            recon.GRPCPayments{Client: paymentsv1.NewPaymentServiceClient(payConn)},
+		Rail:                recon.RailStatements{BaseURL: cfg.RailURL, Client: conns.Rail, Accounts: cfg.Accounts, Currency: cfg.StatementCurrency},
+		Ledger:              recon.GRPCLedger{Client: conns.Ledger, SettlementAccountID: cfg.SettlementAccountID},
+		Payments:            recon.GRPCPayments{Client: conns.Payments},
 		Store:               recon.PGStore{Pool: reconPool},
 		SettlementAccountID: cfg.SettlementAccountID,
-		Logger:              logging.New(os.Stderr, recon.Service, slog.LevelInfo),
+		Logger:              logging.WithTrace(logging.New(os.Stderr, recon.Service, slog.LevelInfo)),
 	}
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 	defer cancel()

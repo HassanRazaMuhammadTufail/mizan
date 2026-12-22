@@ -126,3 +126,38 @@ func TestSuspenseConfig(t *testing.T) {
 		t.Fatal("ran without configuration")
 	}
 }
+
+// Tracing is off unless TRACING_ENDPOINT is set, and a bad endpoint stops the start.
+func TestConfigTracing(t *testing.T) {
+	load := func(endpoint string) (runConfig, error) {
+		m := full()
+		if endpoint != "" {
+			m["TRACING_ENDPOINT"] = endpoint
+		}
+		return loadConfig(env(m), noFile, true)
+	}
+	c, err := load("")
+	if err != nil || c.Tracing.Endpoint != "" {
+		t.Fatalf("default: %+v, %v", c.Tracing, err)
+	}
+	if c, err = load("otel:4317"); err != nil || c.Tracing.Endpoint != "otel:4317" {
+		t.Errorf("set: %+v, %v", c.Tracing, err)
+	}
+	if _, err = load("http://otel"); err == nil || !strings.Contains(err.Error(), "TRACING_ENDPOINT") {
+		t.Errorf("bad endpoint: %v", err)
+	}
+}
+
+// The suspense commands that call the ledger are traced too.
+func TestSuspenseConfigTracing(t *testing.T) {
+	kv := map[string]string{"RECON_DATABASE_URL": "postgres://r", "RAIL_SETTLEMENT_ACCOUNT_ID": "0b5f8f1e-6f0e-4b8e-9f4a-2c1d3e4f5a6b",
+		"SUSPENSE_ACCOUNT_ID": "1b5f8f1e-6f0e-4b8e-9f4a-2c1d3e4f5a6b", "LEDGER_ADDR": "ledger:9090",
+		"TLS_CERT_FILE": "/c", "TLS_KEY_FILE": "/k", "TLS_CA_FILE": "/a", "TRACING_ENDPOINT": "otel:4317"}
+	if c, err := loadSuspenseConfig(env(kv), noFile, true); err != nil || c.Tracing.Endpoint != "otel:4317" {
+		t.Errorf("set: %+v, %v", c.Tracing, err)
+	}
+	kv["TRACING_ENDPOINT"] = "http://otel"
+	if _, err := loadSuspenseConfig(env(kv), noFile, true); err == nil || !strings.Contains(err.Error(), "TRACING_ENDPOINT") {
+		t.Errorf("bad endpoint: %v", err)
+	}
+}
