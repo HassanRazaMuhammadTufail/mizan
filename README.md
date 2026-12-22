@@ -109,12 +109,12 @@ they are not the compose stack. `make up` runs every service in compose and
 restart loses them. The `prove` CI job runs on every pull request but is not a
 required check: `develop` has no branch protection.
 
-**Phases 2 to 9: built since phase 1, and what is still open.** Phases 2, 4 and 6
-passed their gates on 2026-12-22; no other phase has yet. Phase 1's gate is P1.13 (issue #15):
+**Phases 2 to 9: built since phase 1, and what is still open.** Phases 2, 4, 6
+and 8 passed their gates on 2026-12-22; no other phase has yet. Phase 1's gate is P1.13 (issue #15):
 this README, then `develop` merged into `main` (done on 2026-12-22 by #205,
 tagged `v1.0`).
 The gate documents for phases 2 to 8 are in [docs/gates](docs/gates/README.md),
-re-checked against `develop` at `23d48ae`; phases 2, 4 and 6 are **PASSED**,
+re-checked against `develop` at `23d48ae`; phases 2, 4, 6 and 8 are **PASSED**,
 and each of the others says **NOT PASSED** and lists what stands in the way.
 
 | Phase | Item | State |
@@ -139,7 +139,7 @@ and each of the others says **NOT PASSED** and lists what stands in the way.
 | 6 | Staff API: re-verifies the staff token, a per-RPC role table, audited; Kong's staff traffic goes through it | **Built** ([`internal/staffapi`](internal/staffapi); #137, #174, #175); runs in `make up`. Gate scenario `p6-staff-roles` passes |
 | 6 | Operations console: login, maker-checker, AML alert and STR screens, the triage agent's draft in the case view | **Built** ([`console`](console); #148, #151, #188); runs in `make up`. Browser tests run in CI against a mock server; `make console-e2e` runs maker-checker and a suspicious transaction report, from alert to approval and export, against the real stack (#185, #210), in `.github/workflows/stack.yml` (#194). The compliance officer and reporting entity id in `make up` are demo data (#212) |
 | 7 | Cards: ISO 8583-style messages, card network simulator, token vault, authorisations as ledger holds, captures, reversals, refunds, chargebacks | **Built** ([`internal/cards`](internal/cards), [`cmd/cardnet`](cmd/cardnet), [PCI scope note](docs/design/pci-scope.md)); the cards service and cardnet run in `make up`. Gate scenarios `p7-5-card-journey` and `p7-5-no-pan` pass. No card issuance API yet. No PCI DSS claim is made |
-| 8 | End-of-day orchestrator and monthly statements | **Partial**: built (#112, #125, #158) and runs as a job (`make eod-run`). In compose it runs the product engine for the open day, closes the day itself (the local ledger has no cut-off of its own) and reconciles it (#189); `make smoke` checks a Wakala accrual it posts. Gate scenario `p8-4-eod-crash-rerun` passes |
+| 8 | End-of-day orchestrator and monthly statements | **Partial**: built (#112, #125, #158) and runs as a job (`make eod-run`). In compose it runs the product engine for the open day, closes the day itself (the local ledger has no cut-off of its own) and reconciles it (#189); `make smoke` checks a Wakala accrual it posts. Gate scenarios `p8-4-eod-crash-rerun` and `p8-midnight` (payments in flight across the day close, #216) pass |
 | 8 | Reconciliation breaks to suspense, by maker-checker | **Built** (#146; `cmd/recon suspense`) |
 | 9 | Product engine: Wakala savings with daily profit accrual, Murabaha financing, day-count and rounding rules | **Built** (#99, #111, #131) as a one-shot job (`make product-run`) and as end of day's product step, which compose runs; the default book has no contracts, and `make smoke` sets up one Wakala contract and checks one day's accrual. `make demo-full` (#184) walks the whole platform; the phase 9 gate has not been reviewed |
 

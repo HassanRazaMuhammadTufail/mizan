@@ -1,17 +1,23 @@
 # Phase 8 gate: End of day
 
-**Gate verdict: NOT PASSED.** The orchestrator, the statements generator, the
+**Gate verdict: PASSED on 2026-12-22.** The orchestrator, the statements generator, the
 reconciler, its wiring into `cmd/eod` and breaks to suspense are merged, the
 crash-and-rerun scenario passes in `make prove`, and the README status is
 merged (PR #115). Since PR #203 end of day in compose closes the business
 day itself (the `eod` certificate) and runs the product engine: the compose
 ledger has no cut-off of its own (`DAY_CLOSE_MANUAL`), and `make smoke` sets
 up and funds one Wakala contract and checks the 0.89 AED profit accrual end
-of day posts for the day. What keeps the gate open: payments in flight
-across midnight have no test (NOT BUILT), and the harness signs seals with
-an in-memory signer (PARTIAL). Issue #63 (P8.4) is still open.
+of day posts for the day. Since PR #216 the harness also runs outbound
+payments in flight across a day close, and signs its seals through a real
+OpenBao. Every criterion below is met. The plan ends each gate with the
+owner's review of the phase; the owner accepted it on 2026-12-22. Passing
+does not remove what is simulated or the known gaps, both listed below.
 
-Last verified: 2026-12-22, against `develop` at `23d48ae`. Code, test names
+Phase 8 scenarios last verified: 2026-12-22, on PR #216, merged into
+`develop` as `0ac9d9d`. `make prove` with seed 20261220 passed all 16
+scenarios, on a laptop and in CI's proof harness job.
+
+Everything else last verified: 2026-12-22, against `develop` at `23d48ae`. Code, test names
 and `compose.yaml` were read on that commit. `make prove` on it: [output](README.md#make-prove-on-develop-at-23d48ae).
 CI's proof harness job passed on the same tree (PR #194's final run), with
 `p8-4-eod-crash-rerun` PASS. `make smoke` passed on GitHub's Linux runners
@@ -47,9 +53,9 @@ reconciliation breaks found.
 | Breaks to suspense, resolved by maker-checker (P8.2) | MET on develop (PRs #146, #153) | `migrations/ledger/00005_recon_suspense.sql`; `internal/recon` `TestIntegrationBreaksToSuspense`: "the reconciler proposes each break's difference, once", "self-approval is refused; a rejected proposal posts nothing", "approve posts once; retries and concurrent posts are safe", "resolving a break reverses its posting once", "ageing"; `TestAgeBucket`. Issue #61 closed |
 | Monthly statements per customer, from the ledger only (P8.3) | MET on develop (PR #112) | `internal/statements`: `TestIntegrationStatementFromRealLedger` ("closing equals the ledger's balance at month end, from the database"), `TestGenerationFailsLoudly`, `TestVerifyCatchesTampering`, `TestDeterministic` |
 | Harness: end of day killed after each step, rerun changes nothing (P8.4) | MET on develop (PR #157) | `p8-4-eod-crash-rerun` (`internal/prove/gate_p8.go`), run by `make prove` and by CI's proof harness job. On `23d48ae`'s tree (CI, PR #194) it passed 26/26 checks with its control caught (a rerun that ignores the run log closes the open day and posts the accrual again under a fresh key) |
-| Planted reconciliation breaks found | MET on develop (PR #142), package level; not in the harness | `internal/recon` `TestIntegrationReconciliation`: "clean day has no breaks", "each break found exactly once", "re-runs give the same report and write nothing". On the compose stack `make smoke verify` expects one matched outbound payment and the funding posting as a ledger-without-payment break. No harness scenario for reconciliation exists |
-| Payments in flight across midnight | NOT BUILT | Listed in ADR-008. No test runs a payment across a day close (for example an outbound payment held on one day and settled by the rail after the close). The nearest is ledger-level: `internal/ledger/worker` `TestDayClose`, subtest "closes while postings are in flight: each lands in exactly one day", which races postings against the close, with no payments saga |
-| Seal signed at day close in the harness | PARTIAL | The harness's embedded ledger signs seals with an in-memory HMAC signer in place of OpenBao transit (`internal/prove/gate_p8.go`); the scenario checks each date is closed once and sealed |
+| Planted reconciliation breaks found | MET on develop (PR #142), package level; not in the harness | `internal/recon` `TestIntegrationReconciliation`: "clean day has no breaks", "each break found exactly once", "re-runs give the same report and write nothing". On the compose stack `make smoke verify` expects one matched outbound payment and the funding posting as a ledger-without-payment break. In the harness, `p8-midnight` reconciles two days with date skew only; planted breaks have no harness scenario |
+| Payments in flight across midnight | MET on develop (PR #216) | `p8-midnight` (`internal/prove/gate_p8_midnight.go`), 63/63 checks, control caught (an end of day that releases the holds still waiting on the rail). Four outbound payments are held on day D with no answer from the rail when end of day closes D. Each hold survives the close and is settled or released exactly once, dated D+1: on the rail's late answer, or by recovery. D's books and seal do not change. Internal transfers racing the close each post once, on D or D+1. The days are moved; the clock does not pass a real midnight |
+| Seal signed at day close in the harness | MET on develop (PR #216) | Both phase 8 scenarios sign and verify seals through a real OpenBao container, compose's image, set up by `deploy/openbao`'s own scripts and policy (`internal/prove/gate_p8_env.go`) |
 | README says what is true | MET on develop (PRs #115, #203) | The README's phase 8 row matches the code on `23d48ae`: eod runs the product engine, closes the day and reconciles it in compose; `make smoke` checks the accrual |
 | "Both pages" say what is true (the plan's gate) | MET (2026-12-22), outside this repository | The two explainer pages, "Mizan platform overview" and "Mizan in plain words", were rewritten for v1.0 and state what is built, simulated and open. They are kept by the owner, not in this repository, so a reviewer cannot check them from here |
 
@@ -63,8 +69,8 @@ go test -race -run 'TestCrashAfterEachStep|TestTwoOrchestratorsRace' ./internal/
 make up && make smoke   # eod (product, close, reconcile), recon and statements as compose jobs
 ```
 
-Then `make prove` (scenario `p8-4-eod-crash-rerun`, which runs last because it
-moves the ledger's business date back).
+Then `make prove` (scenarios `p8-midnight` and `p8-4-eod-crash-rerun`, which
+run last because they move the ledger's business date back).
 
 ## What is simulated
 
@@ -75,7 +81,10 @@ moves the ledger's business date back).
   through `eod.Config`, in process; it does not run the `cmd/eod` binary.
 - It runs one Wakala contract through the product engine. No Murabaha
   schedule is part of the scenario.
-- The seal signer is in memory, not OpenBao.
+- p8-midnight moves the days in the same way, to eight days before the end of
+  the previous month, and holds back the rail's answers to choose when they
+  arrive.
+- OpenBao runs in its dev mode, as in compose.
 - The compose ledger has no cut-off (`DAY_CLOSE_MANUAL`, PR #203): end of
   day closes each day when it is run, so local business days run ahead of
   the calendar. A real deployment would set the 24:00 Asia/Dubai cut-off.
@@ -86,14 +95,16 @@ moves the ledger's business date back).
 
 ## Known gaps and open decisions
 
-- Payments in flight across midnight: no test.
-- The harness's seals are signed in memory, not through OpenBao transit.
-- The package comment of `internal/prove/gate_p8.go` still says `cmd/eod`
-  does not wire `CloseBusinessDay` or the product engine; since PR #158 it
-  does, when configured.
+- Not covered by p8-midnight: inbound payments and returns across the close,
+  month end with a payment in flight, a real clock midnight, and staff
+  approving the suspense items.
+- A payment the rail dates D and the ledger D+1 is a break in both days'
+  reconciliation, by design ([reconciliation.md](../design/reconciliation.md),
+  decision 2). The two proposed suspense amounts cancel; staff clear both.
+- In the harness the customers service's PII key and the cards token vault
+  still use in-memory stand-ins for OpenBao.
 - A step that reports `NOT BUILT` counts as done, by a recorded design
   decision ([end-of-day.md](../design/end-of-day.md), "Decisions for review"),
   and is listed in the run report.
 - Suspense postings are approved through `recon suspense`, not the console.
 - Statements are written as files. Signing statements is not done ([statements.md](../design/statements.md)); delivery to customers is not built.
-- Issue #63 (P8.4) is still open although PR #157 has merged.
