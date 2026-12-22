@@ -36,19 +36,14 @@
 // child elements inside the message are ignored, not rejected, and a repeated
 // leaf element keeps its last value; the supported fields are validated.
 //
-// # Not XSD-validated
+// # XSD validation
 //
-// These messages are NOT validated against the official ISO 20022 XSDs. The
-// schemas are published by iso20022.org, which refused automated download
-// (HTTP 403) when this package was written, and their licence has not been
-// reviewed, so none are committed. TestXSDValidation validates the golden files
-// with xmllint when the XSDs are placed in testdata/xsd (see its README) and
-// skips otherwise; as of writing no run against the real XSDs has happened
-// (issue #92 stays open). Element names, order and namespaces follow
-// the published message definitions as understood by the author; they have
-// not been machine-checked. Before using this against any real counterparty,
-// validate the golden files in testdata with xmllint --schema against the
-// official XSDs.
+// The golden files in testdata are validated with xmllint against the
+// official ISO 20022 schemas in testdata/xsd (TestXSDValidation; CI fails
+// without xmllint). That shows the shape of these sample messages is right.
+// It does not check every message the package can build, nor any market's
+// usage rules (a clearing system's own restrictions on the standard), which
+// a real counterparty would require.
 //
 // # Not supported
 //
