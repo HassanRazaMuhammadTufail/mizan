@@ -171,6 +171,7 @@ service-dsns:
 # Ledger account ids the ledger migrations generate, read after migrating
 # into env files compose passes on (.secrets/, git-ignored):
 #   payments.env  RAIL_SETTLEMENT_ACCOUNT_ID   settlement:aani:AED
+#                 RAIL_SUSPENSE_ACCOUNT_ID     suspense:AED
 #   cards.env     CARDS_SETTLEMENT_ACCOUNT_ID  settlement:cards:AED
 #                 CARDS_SUSPENSE_ACCOUNT_ID    suspense:AED
 #   recon.env     RAIL_SETTLEMENT_ACCOUNT_ID   settlement:aani:AED
@@ -183,7 +184,7 @@ service-env:
 	  for v in "$$aani" "$$cards" "$$susp" "$$rsusp"; do \
 	    test -n "$$v" || { echo "service-env: a ledger account is missing (make migrate)"; exit 1; }; done; \
 	  umask 077; \
-	  echo "RAIL_SETTLEMENT_ACCOUNT_ID=$$aani" > .secrets/payments.env; \
+	  printf 'RAIL_SETTLEMENT_ACCOUNT_ID=%s\nRAIL_SUSPENSE_ACCOUNT_ID=%s\n' "$$aani" "$$susp" > .secrets/payments.env; \
 	  printf 'CARDS_SETTLEMENT_ACCOUNT_ID=%s\nCARDS_SUSPENSE_ACCOUNT_ID=%s\n' "$$cards" "$$susp" > .secrets/cards.env; \
 	  printf 'RAIL_SETTLEMENT_ACCOUNT_ID=%s\nSUSPENSE_ACCOUNT_ID=%s\n' "$$aani" "$$rsusp" > .secrets/recon.env; \
 	  echo "service-env: settlement:aani $$aani, settlement:cards $$cards, suspense $$susp, suspense:recon $$rsusp"
@@ -275,7 +276,7 @@ recon-run: ## Run reconciliation: ARGS='run -date YYYY-MM-DD' (or show, suspense
 SMOKE_BASE = docker run --rm --network "container:$$(docker compose --profile core ps -q rail)" \
 	  -v "$(CURDIR)":/src:ro -w /src -v "$(CURDIR)/.certs:/certs:ro" \
 	  -v "$(CURDIR)/bin/smoke:/state" -v "$(CURDIR)/bin/statements:/statements:ro" \
-	  -v "$(CURDIR)/.secrets/payments_database_url:/run/secrets/payments_database_url:ro" \
+	  -v "$(CURDIR)/.secrets/customers_database_url:/run/secrets/customers_database_url:ro" \
 	  -v "$(CURDIR)/.secrets/cards_database_url:/run/secrets/cards_database_url:ro" \
 	  -v "$(CURDIR)/.secrets/openbao_cards_token:/run/secrets/openbao_cards_token:ro" \
 	  -v "$(CURDIR)/.secrets/customer_idp_rsa.key:/run/secrets/demo/customer_idp_rsa.key:ro" \

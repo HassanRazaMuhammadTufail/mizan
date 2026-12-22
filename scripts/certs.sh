@@ -9,7 +9,10 @@ OPENSSL="${OPENSSL:-openssl}"
 DIR="${CERTS_DIR:-.certs}"
 CA_DAYS=730
 LEAF_DAYS=365
-SERVICES=(ledger customers payments cards aml product simulators prove onboarding console kafka api statements eod recon staffapi kafkaui)
+# otherbank is not a Mizan service: it is the second participant of the rail
+# simulator (deploy/rail/participants.json), so that the smoke and the demo can
+# send money to Mizan as another bank. No Mizan service accepts it.
+SERVICES=(ledger customers payments cards aml product simulators prove onboarding console kafka api statements eod recon staffapi kafkaui otherbank)
 
 umask 077
 mkdir -p "$DIR"
