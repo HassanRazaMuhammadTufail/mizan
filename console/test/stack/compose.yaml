@@ -34,3 +34,24 @@ services:
     image: mizane2e/staffapi:dev
   console:
     image: mizane2e/console:dev
+  aml:
+    image: mizane2e/aml:dev
+    environment:
+      # The reporting entity id an FIU would assign. compose.yaml sets none,
+      # and without one the AML service refuses to export a report. 1001 is
+      # the made-up id the goAML golden files use.
+      GOAML_RENTITY_ID: "1001"
+  aml-triage:
+    image: mizane2e/amltriage:dev
+  cards:
+    image: mizane2e/cards:dev
+  cardnet:
+    image: mizane2e/cardnet:dev
+  statements:
+    image: mizane2e/statements:dev
+  product:
+    image: mizane2e/product:dev
+  eod:
+    image: mizane2e/eod:dev
+  recon:
+    image: mizane2e/recon:dev
