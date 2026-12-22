@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<report>
+  <rentity_id>1001</rentity_id>
+  <submission_code>E</submission_code>
+  <report_code>STR</report_code>
+  <entity_reference>MZN-STR-c2b7a9d4-6e35-4f18-a0c9-1d5e8f7a3b05</entity_reference>
+  <submission_date>2026-03-02T14:00:00</submission_date>
+  <currency_code_local>AED</currency_code_local>
+  <reason>Rule text.&#xA;Analyst narrative.</reason>
+  <transaction>
+    <transactionnumber>0a6c1f52-1b7e-4b0c-8d1f-6f3f0a9b2c03:in</transactionnumber>
+    <internal_ref_number>0a6c1f52-1b7e-4b0c-8d1f-6f3f0a9b2c03</internal_ref_number>
+    <date_transaction>2026-03-01T14:00:00</date_transaction>
+    <transmode_code>O</transmode_code>
+    <amount_local>9500.00</amount_local>
+    <t_from>
+      <from_funds_code>L</from_funds_code>
+      <from_account>
+        <institution_name>UNRESOLVED</institution_name>
+        <account>ext-9f2c</account>
+        <currency_code>AED</currency_code>
+      </from_account>
+      <from_country>AE</from_country>
+    </t_from>
+    <t_to_my_client>
+      <to_funds_code>L</to_funds_code>
+      <to_account>
+        <institution_name>Mizan Bank</institution_name>
+        <account>7d3e2a10-8f4b-4c57-b1de-52a9c0e4f702</account>
+        <currency_code>AED</currency_code>
+        <client_number>5b1f0c9e-3c4d-4e8a-9a53-0f2d7c1b6a01</client_number>
+      </to_account>
+      <to_country>AE</to_country>
+    </t_to_my_client>
+  </transaction>
+  <transaction>
+    <transactionnumber>1c8e4d73-2d9f-4c1e-9e20-7a4b1bac3d04:out</transactionnumber>
+    <internal_ref_number>1c8e4d73-2d9f-4c1e-9e20-7a4b1bac3d04</internal_ref_number>
+    <date_transaction>2026-03-01T15:00:00</date_transaction>
+    <transmode_code>O</transmode_code>
+    <amount_local>9500.00</amount_local>
+    <t_from_my_client>
+      <from_funds_code>L</from_funds_code>
+      <from_account>
+        <institution_name>Mizan Bank</institution_name>
+        <account>7d3e2a10-8f4b-4c57-b1de-52a9c0e4f702</account>
+        <currency_code>AED</currency_code>
+        <client_number>5b1f0c9e-3c4d-4e8a-9a53-0f2d7c1b6a01</client_number>
+      </from_account>
+      <from_country>AE</from_country>
+    </t_from_my_client>
+    <t_to>
+      <to_funds_code>L</to_funds_code>
+      <to_account>
+        <institution_name>UNRESOLVED</institution_name>
+        <account>UNKNOWN</account>
+        <currency_code>AED</currency_code>
+      </to_account>
+      <to_country>AE</to_country>
+    </t_to>
+  </transaction>
+  <report_indicators>
+    <indicator>STRUCTURING</indicator>
+  </report_indicators>
+</report>

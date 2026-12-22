@@ -4,11 +4,14 @@
 //
 // # Not validated, not accepted
 //
-// The goAML XSD is NOT vendored and the output is NOT validated against the
-// UAE FIU's schema. Element names and order follow the publicly documented
-// goAML XML shape as the author understands it (see docs/design/goaml-export.md
-// for the sources). Nothing here has been submitted to, or accepted by, the
-// UAE FIU or any regulator. It is a goAML-style file for a portfolio project.
+// The output has NOT been checked against the UAE FIU's schema, of which no
+// public copy was found. It does not validate against the public one it was
+// compared with (Luxembourg's, goAML 5.0.2): element names, order and nesting
+// follow that schema, but mandatory data Mizan does not hold is missing and
+// code lists differ by country. No XSD is vendored.
+// docs/design/goaml-export.md lists every finding. Nothing here has been
+// submitted to, or accepted by, the UAE FIU or any regulator. It is a
+// goAML-style file for a portfolio project.
 //
 // # Amounts, dates, privacy
 //

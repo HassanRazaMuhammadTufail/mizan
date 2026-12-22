@@ -2,10 +2,13 @@ package goaml
 
 import (
 	"bytes"
+	"encoding/xml"
 	"errors"
 	"flag"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,16 +192,19 @@ func TestRequiredFields(t *testing.T) {
 		{"amount0", "report/transaction[1]/amount_local", func(r *Report) { r.Transactions[0].AmountMinor = 0 }},
 		{"amountneg", "report/transaction[1]/amount_local", func(r *Report) { r.Transactions[0].AmountMinor = -5 }},
 		{"noclient", "report/transaction[1]", func(r *Report) { r.Transactions[0].From.MyClient = false }},
-		{"nocountry", "report/transaction[1]/t_from_my_client/country", func(r *Report) { r.Transactions[0].From.Country = "" }},
+		{"nocountry", "report/transaction[1]/t_from_my_client/from_country", func(r *Report) { r.Transactions[0].From.Country = "" }},
 		{"noparty", "report/transaction[1]/t_to", func(r *Report) { r.Transactions[0].To.Account = nil }},
-		{"badiban", "report/transaction[1]/t_to/account/iban", func(r *Report) { r.Transactions[0].To.Account.IBAN = "AE000000000000000000000" }},
-		{"noibannoref", "report/transaction[1]/t_to/account", func(r *Report) { r.Transactions[0].To.Account.IBAN = "" }},
-		{"badref", "report/transaction[1]/t_to/account", func(r *Report) {
+		{"badiban", "report/transaction[1]/t_to/to_account/iban", func(r *Report) { r.Transactions[0].To.Account.IBAN = "AE000000000000000000000" }},
+		{"noibannoref", "report/transaction[1]/t_to/to_account", func(r *Report) { r.Transactions[0].To.Account.IBAN = "" }},
+		{"badref", "report/transaction[1]/t_to/to_account", func(r *Report) {
 			r.Transactions[0].To.Account.IBAN, r.Transactions[0].To.Account.Ref = "", "a b"
 		}},
-		{"ibanandref", "report/transaction[1]/t_to/account", func(r *Report) { r.Transactions[0].To.Account.Ref = "acct-1" }},
-		{"noinst", "report/transaction[1]/t_to/account/institution_name", func(r *Report) { r.Transactions[0].To.Account.InstitutionName = "" }},
-		{"nolast", "report/transaction[1]/t_to/person/last_name", func(r *Report) { r.Transactions[0].To.Person = &Person{FirstName: "A"} }},
+		{"ibanandref", "report/transaction[1]/t_to/to_account", func(r *Report) { r.Transactions[0].To.Account.Ref = "acct-1" }},
+		{"noinst", "report/transaction[1]/t_to/to_account/institution_name", func(r *Report) { r.Transactions[0].To.Account.InstitutionName = "" }},
+		{"nolast", "report/transaction[1]/t_to/to_account/signatory/t_person/last_name", func(r *Report) { r.Transactions[0].To.Person = &Person{FirstName: "A"} }},
+		{"nolastalone", "report/transaction[1]/t_to/to_person/last_name", func(r *Report) {
+			r.Transactions[0].To = Party{FundsCode: "K", Country: "AE", Person: &Person{FirstName: "A"}}
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -213,6 +219,50 @@ func TestRequiredFields(t *testing.T) {
 	}
 	if _, err := Build(base(t)); err != nil {
 		t.Fatalf("base invalid: %v", err)
+	}
+}
+
+// TestPartyShape: a side's elements carry its direction, and it holds an
+// account or a person, never both side by side: the person of an account is
+// inside it (docs/design/goaml-export.md, "Checked against a public schema").
+func TestPartyShape(t *testing.T) {
+	r := base(t)
+	r.Transactions[0].From.Person = &Person{FirstName: "Rashid", LastName: "Almaren"}
+	r.Transactions[0].To = Party{FundsCode: "K", Country: "AE", Person: &Person{FirstName: "Zayna", LastName: "Qutayba"}}
+	out, err := Build(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var path, got []string
+	dec := xml.NewDecoder(bytes.NewReader(out))
+	for {
+		tok, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		switch e := tok.(type) {
+		case xml.StartElement:
+			path = append(path, e.Name.Local)
+			if len(path) > 3 && path[1] == "transaction" {
+				got = append(got, strings.Join(path[2:], "/"))
+			}
+		case xml.EndElement:
+			path = path[:len(path)-1]
+		}
+	}
+	const from, to = "t_from_my_client/", "t_to/"
+	want := []string{from + "from_funds_code", from + "from_account", from + "from_account/institution_name",
+		from + "from_account/swift", from + "from_account/account", from + "from_account/currency_code",
+		from + "from_account/account_name", from + "from_account/iban", from + "from_account/client_number",
+		from + "from_account/signatory", from + "from_account/signatory/t_person",
+		from + "from_account/signatory/t_person/first_name", from + "from_account/signatory/t_person/last_name",
+		from + "from_country",
+		to + "to_funds_code", to + "to_person", to + "to_person/first_name", to + "to_person/last_name", to + "to_country"}
+	if !slices.Equal(got, want) {
+		t.Errorf("got  %v\nwant %v", got, want)
 	}
 }
 

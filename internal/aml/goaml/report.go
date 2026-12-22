@@ -54,6 +54,7 @@ type Transaction struct {
 }
 
 // Party is one side of a transaction. At least one of Account or Person.
+// With both, the person is written inside the account, as its signatory.
 type Party struct {
 	MyClient  bool   // the customer is ours (t_*_my_client)
 	FundsCode string // funds code, e.g. "K" cash/ "L" account
@@ -146,16 +147,24 @@ type xTx struct {
 	Comments    string  `xml:"comments,omitempty"`
 }
 
-// xParty is marshalled with a dynamic element name, see partyElem.
+// xParty is marshalled with dynamic element names, see partyElem and
+// partyChild. It holds an account or a person, not both.
 type xParty struct {
 	XMLName   xml.Name
-	FundsCode string   `xml:"funds_code"`
-	Account   *xAcct   `xml:"account,omitempty"`
-	Person    *xPerson `xml:"person,omitempty"`
-	Country   string   `xml:"country"`
+	FundsCode xText
+	Account   *xAcct
+	Person    *xPerson
+	Country   xText
+}
+
+// xText is a text element whose name is set at run time.
+type xText struct {
+	XMLName xml.Name
+	Value   string `xml:",chardata"`
 }
 
 type xAcct struct {
+	XMLName     xml.Name
 	Institution string `xml:"institution_name"`
 	SWIFT       string `xml:"swift,omitempty"`
 	Account     string `xml:"account"`
@@ -163,9 +172,17 @@ type xAcct struct {
 	AccountName string `xml:"account_name,omitempty"`
 	IBAN        string `xml:"iban,omitempty"`
 	ClientNo    string `xml:"client_number,omitempty"`
+	Signatory   *xSign `xml:"signatory"`
+}
+
+// xSign is the person of an account. goAML also wants the person's role on
+// the account, which Mizan does not hold; it is left out, not guessed.
+type xSign struct {
+	Person *xPerson
 }
 
 type xPerson struct {
+	XMLName     xml.Name
 	FirstName   string `xml:"first_name"`
 	LastName    string `xml:"last_name"`
 	Nationality string `xml:"nationality1,omitempty"`
@@ -213,22 +230,32 @@ func partyElem(p Party, dir string) string {
 	return "t_" + dir
 }
 
+// partyChild names a child of a party element: goAML prefixes them with the
+// direction (from_account, to_country).
+func partyChild(dir, name string) string { return dir + "_" + name }
+
 func toX(p Party, dir string) *xParty {
-	xp := &xParty{XMLName: xml.Name{Local: partyElem(p, dir)}, FundsCode: p.FundsCode, Country: p.Country}
-	if a := p.Account; a != nil && a.IBAN == "" {
-		xp.Account = &xAcct{Institution: a.InstitutionName, SWIFT: a.SWIFT, Account: a.Ref,
+	name := func(child string) xml.Name { return xml.Name{Local: partyChild(dir, child)} }
+	xp := &xParty{XMLName: xml.Name{Local: partyElem(p, dir)},
+		FundsCode: xText{name("funds_code"), p.FundsCode}, Country: xText{name("country"), p.Country}}
+	if a := p.Account; a != nil {
+		xp.Account = &xAcct{XMLName: name("account"), Institution: a.InstitutionName, SWIFT: a.SWIFT, Account: a.Ref,
 			Currency: a.CurrencyCode, AccountName: a.AccountName, ClientNo: a.ClientNumber}
-	} else if a != nil {
-		ib, _ := iban.Parse(a.IBAN) // validated
-		xp.Account = &xAcct{
-			Institution: a.InstitutionName, SWIFT: a.SWIFT,
-			Account:  "****" + ib.AccountNumber()[max(0, len(ib.AccountNumber())-4):],
-			Currency: a.CurrencyCode, AccountName: a.AccountName,
-			IBAN: ib.Masked(), ClientNo: a.ClientNumber,
+		if a.IBAN != "" {
+			ib, _ := iban.Parse(a.IBAN) // validated
+			xp.Account.Account = "****" + ib.AccountNumber()[max(0, len(ib.AccountNumber())-4):]
+			xp.Account.IBAN = ib.Masked()
 		}
 	}
-	if p := p.Person; p != nil {
-		xp.Person = &xPerson{FirstName: p.FirstName, LastName: p.LastName, Nationality: p.Nationality1, Occupation: p.Occupation}
+	if pe := p.Person; pe != nil {
+		x := &xPerson{XMLName: name("person"), FirstName: pe.FirstName, LastName: pe.LastName,
+			Nationality: pe.Nationality1, Occupation: pe.Occupation}
+		if xp.Account != nil {
+			x.XMLName.Local = "t_person"
+			xp.Account.Signatory = &xSign{Person: x}
+		} else {
+			xp.Person = x
+		}
 	}
 	return xp
 }
@@ -317,60 +344,65 @@ func (t Transaction) validate(p string) error {
 	if !t.From.MyClient && !t.To.MyClient {
 		return fe(p, "one side must be our client")
 	}
-	if err := t.From.validate(p + "/" + partyElem(t.From, "from")); err != nil {
+	if err := t.From.validate(p+"/"+partyElem(t.From, "from"), "from"); err != nil {
 		return err
 	}
-	return t.To.validate(p + "/" + partyElem(t.To, "to"))
+	return t.To.validate(p+"/"+partyElem(t.To, "to"), "to")
 }
 
-func (q Party) validate(p string) error {
-	if err := text(p+"/funds_code", q.FundsCode, 10, true); err != nil {
+func (q Party) validate(p, dir string) error {
+	child := func(name string) string { return p + "/" + partyChild(dir, name) }
+	account, person := child("account"), child("person")
+	if q.Account != nil {
+		person = account + "/signatory/t_person"
+	}
+	if err := text(child("funds_code"), q.FundsCode, 10, true); err != nil {
 		return err
 	}
 	if !alpha2(q.Country) {
-		return fe(p+"/country", "must be ISO alpha-2")
+		return fe(child("country"), "must be ISO alpha-2")
 	}
 	if q.Account == nil && q.Person == nil {
 		return fe(p, "account or person required")
 	}
 	if a := q.Account; a != nil {
-		if err := text(p+"/account/institution_name", a.InstitutionName, MaxRefLen, true); err != nil {
+		if err := text(account+"/institution_name", a.InstitutionName, MaxRefLen, true); err != nil {
 			return err
 		}
-		if err := text(p+"/account/swift", a.SWIFT, 11, false); err != nil {
+		if err := text(account+"/swift", a.SWIFT, 11, false); err != nil {
 			return err
 		}
 		switch {
 		case a.IBAN == "" && !validRef(a.Ref):
-			return fe(p+"/account", "an IBAN or a reference of 1-128 of A-Z a-z 0-9 _ . : - is required")
+			return fe(account, "an IBAN or a reference of 1-128 of A-Z a-z 0-9 _ . : - is required")
 		case a.IBAN != "" && a.Ref != "":
-			return fe(p+"/account", "an IBAN or a reference, not both")
+			return fe(account, "an IBAN or a reference, not both")
 		case a.IBAN != "":
 			if _, err := iban.Parse(a.IBAN); err != nil {
-				return fe(p+"/account/iban", "invalid IBAN")
+				return fe(account+"/iban", "invalid IBAN")
 			}
 		}
 		if a.CurrencyCode != LocalCcy && !alpha3(a.CurrencyCode) {
-			return fe(p+"/account/currency_code", "must be ISO alpha-3")
+			return fe(account+"/currency_code", "must be ISO alpha-3")
 		}
-		if err := text(p+"/account/account_name", a.AccountName, MaxRefLen, false); err != nil {
+		if err := text(account+"/account_name", a.AccountName, MaxRefLen, false); err != nil {
 			return err
 		}
-		if err := text(p+"/account/client_number", a.ClientNumber, MaxRefLen, false); err != nil {
+		if err := text(account+"/client_number", a.ClientNumber, MaxRefLen, false); err != nil {
 			return err
 		}
 	}
 	if pe := q.Person; pe != nil {
-		if err := text(p+"/person/first_name", pe.FirstName, MaxRefLen, true); err != nil {
+		if err := text(person+"/first_name", pe.FirstName, MaxRefLen, true); err != nil {
 			return err
 		}
-		if err := text(p+"/person/last_name", pe.LastName, MaxRefLen, true); err != nil {
+		if err := text(person+"/last_name", pe.LastName, MaxRefLen, true); err != nil {
 			return err
 		}
 		if pe.Nationality1 != "" && !alpha2(pe.Nationality1) {
-			return fe(p+"/person/nationality1", "must be ISO alpha-2")
+			return fe(person+"/nationality1", "must be ISO alpha-2")
 		}
-		if err := text(p+"/person/occupation", pe.Occupation, MaxRefLen, false); err != nil {
+		if err := text(person+"/occupation", pe.Occupation, MaxRefLen, false); err != nil {
 			return err
 		}
 	}
