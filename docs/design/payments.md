@@ -357,26 +357,13 @@ after the ledger posted, finished by a retry after the lease and by
 `RecoverStale` (one posting each); authorisation refusals; paging; and the
 captured logs searched for IBANs, names, contact data and the reference text.
 
-### Needed from customers (additive, not made here)
+### An IBAN as the creditor of an internal transfer
 
-Resolving a Mizan creditor IBAN needs, in `mizan.customers.v1`:
-
-```proto
-// ResolveAccount returns the Mizan account an IBAN belongs to. Payments only.
-rpc ResolveAccount(ResolveAccountRequest) returns (ResolveAccountResponse);
-
-message ResolveAccountRequest { string iban = 1; }
-message ResolveAccountResponse {
-  string customer_id = 1;
-  CustomerAccount account = 2;          // ledger_account_id, iban_masked, currency, product_code
-  CustomerStatus customer_status = 3;
-}
-// ErrorReason: ACCOUNT_NOT_FOUND = 14 (NOT_FOUND), no such Mizan IBAN.
-```
-
-with a policy row `{payments, prove}` (the IBAN is already plaintext and unique
-in `customer_accounts`, so it is one indexed read). Payments would resolve the
-IBAN before Begin (a read), store the creditor account id, and put the IBAN in
+Not built. customers' `ResolveAccount` exists since P3.6 but refuses a
+customer actor, and an internal transfer acts as the customer, so a creditor
+IBAN is still UNIMPLEMENTED (decision 20). Building it means deciding what one
+customer may learn about another from an IBAN. Payments would resolve it
+before Begin (a read), store the creditor account id, and put the IBAN in
 neither the payment row (internal payments have no counterparty columns) nor
 the logs.
 
@@ -700,7 +687,7 @@ hears 2xx.
 3. **Decide** (`decideInbound`): screen the debtor name against the UN list
    (`internal/payments/sanctions`, same engine and bands as customers'
    screening); resolve the creditor IBAN to a customer and account
-   (`AccountResolver`, the customers RPC proposed below); check the ledger
+   (`AccountResolver`, customers' `ResolveAccount`, below); check the ledger
    account (exists, customer class, open, currency). A refusal rejects (step
    5); otherwise `RecordInboundDecision` stores the customer, account and
    screening result, once (trigger, MP008), before any ledger call.
@@ -807,44 +794,40 @@ only.
 `SCREENING_UN_LIST` (path of the UN list XML; without it AddPayee answers
 `SCREENING_NOT_CONFIGURED` and inbound payments are stored, not credited),
 `RAIL_SUSPENSE_ACCOUNT_ID` (the ledger id of `suspense:AED`, seeded with a
-random id), `PAYEE_COOLING_OFF` (default 1h). No account resolver is wired:
-until customers offers `ResolveAccount`, a deployment stores inbound
-payments and credits none (decision 41).
+random id), `PAYEE_COOLING_OFF` (default 1h). The account resolver is always
+wired (over the customers connection). Inbound payments are credited only with
+`RAIL_URL`, `RAIL_SUSPENSE_ACCOUNT_ID` and `SCREENING_UN_LIST` all set: the
+command logs "inbound payments are credited" at start, or a warning naming
+what is missing, and then only stores them (`TestInboundWiring`). A configured
+list that cannot be read stops the start. In compose, `make service-env`
+writes the suspense account id and the repository's synthetic UN list is
+mounted.
 
-### Needed from the ledger (migration 00004, not made here)
+### From the ledger (its migration 00004)
 
-`payment_in` cannot touch the suspense class and no code moves money into
-suspense for payments, so:
+`payment_in` cannot touch the suspense class, so ledger migration
+`00004_codes_cards_products_suspense.sql` added the code `payment_suspense`
+(payments, posted; customer, settlement and suspense accounts). `customer` is
+in the classes so the later release (suspense → customer) uses the same code.
 
-```sql
--- +goose Up
-INSERT INTO ledger.txn_codes VALUES
- ('payment_suspense', 'Inbound payment held in suspense while compliance reviews it, or released from it',
-  '{payments}', '{posted}', '{customer,settlement,suspense}');
--- +goose Down
-DELETE FROM ledger.txn_codes WHERE code = 'payment_suspense';
-```
+### From customers: ResolveAccount
 
-`customer` is in the classes so the later release (suspense → customer) uses
-the same code. The tests insert exactly this row.
+`ResolveAccount(iban)` returns the customer id, the account (ledger account
+id, masked IBAN, currency, product code) and the customer's status
+(customers.md, "Account by IBAN"): payments' certificate only, no customer
+actor, audited and counted there. The status is needed to return money sent to
+a closed customer (AC04).
 
-### Needed from customers (additive, not made here)
+`NewAccountResolver` (`internal/payments/service/resolver.go`) turns the answer
+into credit, return or wait. A return cannot be undone, so only customers' own
+answer causes one:
 
-```proto
-// ResolveAccount finds the customer account with a Mizan IBAN, for crediting
-// an inbound payment. Policy {payments}; NOT_FOUND ACCOUNT_NOT_FOUND.
-rpc ResolveAccount(ResolveAccountRequest) returns (ResolveAccountResponse);
-message ResolveAccountRequest { string iban = 1; }
-message ResolveAccountResponse {
-  string customer_id = 1;
-  CustomerAccount account = 2;      // ledger_account_id, iban_masked, currency, product_code
-  CustomerStatus customer_status = 3;
-}
-```
-
-Payments needs the customer status to return to a closed customer (AC04).
-The tests use `customersDBResolver`, which reads exactly these columns from
-the customers database.
+| customers answers | Payment |
+|---|---|
+| an account, customer pending, active or suspended | decided on the ledger account, as above |
+| an account, customer closed | returned, AC04 |
+| NOT_FOUND with reason `ACCOUNT_NOT_FOUND` | returned, AC01 |
+| unavailable, too slow, any other status or reason, NOT_FOUND without the reason, an incomplete answer or a status this build does not know | stays `created`; recovery asks again |
 
 ### Tests
 
@@ -860,6 +843,12 @@ outbound returned by the other bank through the rail credits the customer
 back once, also with eight concurrent redeliveries; returns for unknown,
 voided or over-amount payments are incidents; logs searched for IBANs,
 names and remittance. Store tests cover the 00004 rules.
+`TestInboundWithCustomersOverMTLS` runs the resolver against a customers
+server set up as `cmd/customers` does (mutual TLS, caller from the
+certificate): credited, eight redeliveries credited once, unknown IBAN AC01,
+the customers server stopped (nothing decided, posted or returned) and started
+again (recovery credits once). `TestAccountResolver` covers the table above.
+`make smoke` does the first and third on the running stack.
 
 ## Payees (P3.7)
 
@@ -1234,8 +1223,9 @@ and auditor SELECT (no personal data in it).
     customer and send the Kong consumer as `x-mizan-client-id`.
 19. **Recovery finishes the key as the service that claimed it**, with actor
     `system:payments-recovery`, because keys are scoped by `mizan.service`.
-20. **IBAN creditors wait for a customers `ResolveAccount` RPC**; the contract
-    field exists and answers UNIMPLEMENTED until then.
+20. **An IBAN creditor of an internal transfer is not built**; the contract
+    field exists and answers UNIMPLEMENTED. `ResolveAccount` now exists, but
+    only for payments' own jobs (customers.md, "Account by IBAN").
 21. **`IDEMPOTENCY_KEY_REUSED` is INVALID_ARGUMENT** (the design's 422), where
     the ledger and customers use ALREADY_EXISTS.
 
@@ -1322,10 +1312,11 @@ and auditor SELECT (no personal data in it).
 40. **Cooling-off defaults to 1h in cmd/payments and 0 in tests.** It
     applies to the first payment only by construction (it is measured from
     the payee's `created_at`). Its value is a product decision.
-41. **Inbound is stored but not credited in deployment** until customers
-    offers `ResolveAccount` and the ledger has `payment_suspense`. This
-    supersedes decision 29: nothing is refused any more, and the rows wait
-    for recovery once both exist.
+41. **Inbound is credited in deployment** now that customers offers
+    `ResolveAccount` and the ledger has `payment_suspense`. If the suspense
+    account or the sanctions list is not configured it is still only stored,
+    never credited unscreened, and recovery decides it once they are. This
+    supersedes decision 29: nothing is refused.
 42. **The RPC is `DeletePayee`**, the name the 00001 store and the brief's
     "Remove/DeletePayee" allow; RemovePayee was not added as a second name.
 43. **A pacs.004 for an outbound payment that is not settled is an
