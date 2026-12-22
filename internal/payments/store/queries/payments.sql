@@ -54,13 +54,24 @@ WHERE id = @id AND state = 'held' AND refused_reason IS NULL AND rail_status IS 
 RETURNING *;
 
 -- name: ListOpenPayments :many
--- Saga recovery: payments not final or settled, untouched since before.
--- An inbound payment held in suspense waits for compliance, not recovery.
+-- Saga recovery: payments not final or settled, untouched since before,
+-- those that waited longest first: by the later of their last change and
+-- recovery's last look at them (00009), so a payment looked at and left as
+-- it was goes behind the others. An inbound payment held in suspense waits
+-- for compliance, not recovery. The order and the filter use the index
+-- payments_recovery_queue.
 SELECT * FROM payments.payments
 WHERE state IN ('created', 'held', 'sent', 'unknown') AND updated_at < @updated_before
   AND NOT (kind = 'inbound' AND state = 'held')
-ORDER BY updated_at
+ORDER BY greatest(updated_at, recovery_attempted_at), id
 LIMIT @max_rows;
+
+-- name: MarkRecoveryAttempt :execrows
+-- Records that recovery looked at an open payment and left it as it was
+-- (00009): only if it has not changed since recovery read it. The database
+-- sets the time and keeps updated_at.
+UPDATE payments.payments SET recovery_attempted_at = now()
+WHERE id = @id AND updated_at = @updated_at AND state IN ('created', 'held', 'sent', 'unknown');
 
 -- name: ListPaymentEvents :many
 SELECT * FROM payments.payment_events WHERE payment_id = @payment_id ORDER BY id;

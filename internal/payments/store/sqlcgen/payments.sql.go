@@ -39,7 +39,7 @@ func (q *Queries) GetIdempotencyKeyForPayment(ctx context.Context, paymentID pgt
 }
 
 const getLiveReturn = `-- name: GetLiveReturn :one
-SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason FROM payments.payments
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at FROM payments.payments
 WHERE original_payment_id = $1 AND kind = 'return' AND state <> 'rejected'
 `
 
@@ -84,12 +84,13 @@ func (q *Queries) GetLiveReturn(ctx context.Context, originalPaymentID pgtype.UU
 		&i.LedgerSuspenseTxnID,
 		&i.CreditorCustomerID,
 		&i.RefusedReason,
+		&i.RecoveryAttemptedAt,
 	)
 	return i, err
 }
 
 const getPayment = `-- name: GetPayment :one
-SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason FROM payments.payments WHERE id = $1
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at FROM payments.payments WHERE id = $1
 `
 
 func (q *Queries) GetPayment(ctx context.Context, id uuid.UUID) (PaymentsPayment, error) {
@@ -132,12 +133,13 @@ func (q *Queries) GetPayment(ctx context.Context, id uuid.UUID) (PaymentsPayment
 		&i.LedgerSuspenseTxnID,
 		&i.CreditorCustomerID,
 		&i.RefusedReason,
+		&i.RecoveryAttemptedAt,
 	)
 	return i, err
 }
 
 const getPaymentByUETR = `-- name: GetPaymentByUETR :one
-SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason FROM payments.payments WHERE uetr = $1
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at FROM payments.payments WHERE uetr = $1
 `
 
 func (q *Queries) GetPaymentByUETR(ctx context.Context, uetr pgtype.Text) (PaymentsPayment, error) {
@@ -180,6 +182,7 @@ func (q *Queries) GetPaymentByUETR(ctx context.Context, uetr pgtype.Text) (Payme
 		&i.LedgerSuspenseTxnID,
 		&i.CreditorCustomerID,
 		&i.RefusedReason,
+		&i.RecoveryAttemptedAt,
 	)
 	return i, err
 }
@@ -196,7 +199,7 @@ INSERT INTO payments.payments (
   $13, $14, $15,
   $16, $17
 )
-RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at
 `
 
 type InsertPaymentParams struct {
@@ -279,12 +282,13 @@ func (q *Queries) InsertPayment(ctx context.Context, arg InsertPaymentParams) (P
 		&i.LedgerSuspenseTxnID,
 		&i.CreditorCustomerID,
 		&i.RefusedReason,
+		&i.RecoveryAttemptedAt,
 	)
 	return i, err
 }
 
 const listCustomerPayments = `-- name: ListCustomerPayments :many
-SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason FROM payments.payments
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at FROM payments.payments
 WHERE (customer_id = $1 OR creditor_account_id = ANY($2::uuid[]))
   AND (NOT $3::boolean OR (created_at, id) < ($4::timestamptz, $5::uuid))
 ORDER BY created_at DESC, id DESC
@@ -355,6 +359,7 @@ func (q *Queries) ListCustomerPayments(ctx context.Context, arg ListCustomerPaym
 			&i.LedgerSuspenseTxnID,
 			&i.CreditorCustomerID,
 			&i.RefusedReason,
+			&i.RecoveryAttemptedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -367,10 +372,10 @@ func (q *Queries) ListCustomerPayments(ctx context.Context, arg ListCustomerPaym
 }
 
 const listOpenPayments = `-- name: ListOpenPayments :many
-SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason FROM payments.payments
+SELECT id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at FROM payments.payments
 WHERE state IN ('created', 'held', 'sent', 'unknown') AND updated_at < $1
   AND NOT (kind = 'inbound' AND state = 'held')
-ORDER BY updated_at
+ORDER BY greatest(updated_at, recovery_attempted_at), id
 LIMIT $2
 `
 
@@ -379,8 +384,12 @@ type ListOpenPaymentsParams struct {
 	MaxRows       int32
 }
 
-// Saga recovery: payments not final or settled, untouched since before.
-// An inbound payment held in suspense waits for compliance, not recovery.
+// Saga recovery: payments not final or settled, untouched since before,
+// those that waited longest first: by the later of their last change and
+// recovery's last look at them (00009), so a payment looked at and left as
+// it was goes behind the others. An inbound payment held in suspense waits
+// for compliance, not recovery. The order and the filter use the index
+// payments_recovery_queue.
 func (q *Queries) ListOpenPayments(ctx context.Context, arg ListOpenPaymentsParams) ([]PaymentsPayment, error) {
 	rows, err := q.db.Query(ctx, listOpenPayments, arg.UpdatedBefore, arg.MaxRows)
 	if err != nil {
@@ -427,6 +436,7 @@ func (q *Queries) ListOpenPayments(ctx context.Context, arg ListOpenPaymentsPara
 			&i.LedgerSuspenseTxnID,
 			&i.CreditorCustomerID,
 			&i.RefusedReason,
+			&i.RecoveryAttemptedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -566,12 +576,33 @@ func (q *Queries) ListPaymentsForReconciliation(ctx context.Context, arg ListPay
 	return items, nil
 }
 
+const markRecoveryAttempt = `-- name: MarkRecoveryAttempt :execrows
+UPDATE payments.payments SET recovery_attempted_at = now()
+WHERE id = $1 AND updated_at = $2 AND state IN ('created', 'held', 'sent', 'unknown')
+`
+
+type MarkRecoveryAttemptParams struct {
+	ID        uuid.UUID
+	UpdatedAt pgtype.Timestamptz
+}
+
+// Records that recovery looked at an open payment and left it as it was
+// (00009): only if it has not changed since recovery read it. The database
+// sets the time and keeps updated_at.
+func (q *Queries) MarkRecoveryAttempt(ctx context.Context, arg MarkRecoveryAttemptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markRecoveryAttempt, arg.ID, arg.UpdatedAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const recordInboundDecision = `-- name: RecordInboundDecision :one
 UPDATE payments.payments
 SET customer_id = $1, creditor_account_id = $2,
     screening_status = $3, screening_list_version = $4
 WHERE id = $5 AND kind = 'inbound' AND state = 'created' AND screening_status IS NULL
-RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at
 `
 
 type RecordInboundDecisionParams struct {
@@ -631,6 +662,7 @@ func (q *Queries) RecordInboundDecision(ctx context.Context, arg RecordInboundDe
 		&i.LedgerSuspenseTxnID,
 		&i.CreditorCustomerID,
 		&i.RefusedReason,
+		&i.RecoveryAttemptedAt,
 	)
 	return i, err
 }
@@ -639,7 +671,7 @@ const recordRefusal = `-- name: RecordRefusal :one
 UPDATE payments.payments
 SET refused_reason = $1::text
 WHERE id = $2 AND state = 'held' AND refused_reason IS NULL AND rail_status IS NULL
-RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at
 `
 
 type RecordRefusalParams struct {
@@ -690,6 +722,7 @@ func (q *Queries) RecordRefusal(ctx context.Context, arg RecordRefusalParams) (P
 		&i.LedgerSuspenseTxnID,
 		&i.CreditorCustomerID,
 		&i.RefusedReason,
+		&i.RecoveryAttemptedAt,
 	)
 	return i, err
 }
@@ -700,7 +733,7 @@ SET state = 'rejected', reason = $1,
     screening_status = coalesce($2, screening_status),
     screening_list_version = coalesce($3, screening_list_version)
 WHERE id = $4 AND kind = 'inbound' AND state = 'created'
-RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at
 `
 
 type RejectInboundParams struct {
@@ -757,6 +790,7 @@ func (q *Queries) RejectInbound(ctx context.Context, arg RejectInboundParams) (P
 		&i.LedgerSuspenseTxnID,
 		&i.CreditorCustomerID,
 		&i.RefusedReason,
+		&i.RecoveryAttemptedAt,
 	)
 	return i, err
 }
@@ -765,7 +799,7 @@ const setRailStatus = `-- name: SetRailStatus :one
 UPDATE payments.payments
 SET rail_status = $1, rail_reason_code = $2
 WHERE id = $3 AND state = $4 AND refused_reason IS NULL
-RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at
 `
 
 type SetRailStatusParams struct {
@@ -822,6 +856,7 @@ func (q *Queries) SetRailStatus(ctx context.Context, arg SetRailStatusParams) (P
 		&i.LedgerSuspenseTxnID,
 		&i.CreditorCustomerID,
 		&i.RefusedReason,
+		&i.RecoveryAttemptedAt,
 	)
 	return i, err
 }
@@ -838,7 +873,7 @@ UPDATE payments.payments SET
   ledger_suspense_txn_id = coalesce($8, ledger_suspense_txn_id),
   creditor_customer_id = coalesce($9, creditor_customer_id)
 WHERE id = $10 AND state = $11
-RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason
+RETURNING id, kind, state, amount_minor, currency, customer_id, debtor_account_id, creditor_account_id, payee_id, counterparty_iban, counterparty_name, counterparty_agent_bic, counterparty_iban_masked, counterparty_name_masked, remittance_info, uetr, end_to_end_id, original_payment_id, return_reason_code, ledger_hold_id, ledger_txn_id, ledger_void_id, rail_status, rail_reason_code, reason, created_service, created_actor, created_at, updated_at, creditor_iban, creditor_iban_masked, screening_status, screening_list_version, ledger_suspense_txn_id, creditor_customer_id, refused_reason, recovery_attempted_at
 `
 
 type TransitionPaymentParams struct {
@@ -909,6 +944,7 @@ func (q *Queries) TransitionPayment(ctx context.Context, arg TransitionPaymentPa
 		&i.LedgerSuspenseTxnID,
 		&i.CreditorCustomerID,
 		&i.RefusedReason,
+		&i.RecoveryAttemptedAt,
 	)
 	return i, err
 }

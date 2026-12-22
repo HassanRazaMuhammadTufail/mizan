@@ -92,6 +92,7 @@ type mReturn struct {
 	settled bool
 	posted  bool // in the ledger
 	touch   int
+	tried   int // when recovery last looked at it and left it as it was
 	stale   bool
 }
 
@@ -116,6 +117,7 @@ type mPay struct {
 	risk219 bool
 	reason  string // API reason of a refusal
 	touch   int    // order of the last change
+	tried   int    // order of recovery's last look that left it as it was
 	stale   bool   // unchanged since the clock last passed the lease
 
 	keyDone  bool // completed or failed
@@ -452,21 +454,34 @@ func (m *sagaModel) advance() {
 }
 
 // recover is one recovery pass: open payments unchanged for longer than the
-// lease, oldest first, one step each; then answers never stored.
+// lease, one step each, those that waited longest first, counting from
+// recovery's last look at one it left as it was (decision 70); then answers
+// never stored.
 func (m *sagaModel) recover(o sagaOp) {
 	type item struct {
-		touch int
+		since int
 		run   func()
 	}
 	var work []item
 	for _, p := range m.pays {
-		if p.ret != nil && !p.ret.settled && p.ret.stale {
-			work = append(work, item{p.ret.touch, func() { m.finishReturn(p, o.Ledger) }})
+		if r := p.ret; r != nil && !r.settled && r.stale {
+			work = append(work, item{max(r.touch, r.tried), func() {
+				if m.finishReturn(p, o.Ledger); !r.settled {
+					m.clock++
+					r.tried = m.clock
+				}
+			}})
 		}
 		if !p.stale || p.final() {
 			continue
 		}
-		work = append(work, item{p.touch, func() {
+		work = append(work, item{max(p.touch, p.tried), func() {
+			defer func(touch int) {
+				if p.touch == touch && !p.final() {
+					m.clock++
+					p.tried = m.clock
+				}
+			}(p.touch)
 			if p.state == "sent" || p.state == "unknown" {
 				m.poll(p, o)
 				return
@@ -478,7 +493,7 @@ func (m *sagaModel) recover(o sagaOp) {
 			m.attempt(p, o)
 		}})
 	}
-	slices.SortFunc(work, func(a, b item) int { return a.touch - b.touch })
+	slices.SortFunc(work, func(a, b item) int { return a.since - b.since })
 	for _, w := range work {
 		w.run()
 	}

@@ -493,6 +493,22 @@ longer than the lease:
 P3.9 owns reconciliation against camt.053; the poll here is the status
 inquiry the rail offers (resubmission).
 
+**Recovery queue** (00009, decision 70, for the owner's review). A pass looks
+at up to 100 open payments (`recoveryBatch`), those that waited longest
+first. After looking at one, recovery records `recovery_attempted_at` if the
+payment is still as it read it (`MarkRecoveryAttempt`, compare-and-set on
+`updated_at`); the queue is ordered by the later of `updated_at` and
+`recovery_attempted_at` (index `payments_recovery_queue`, which replaces
+`payments_open`). So a payment recovery cannot move now (an `unknown` payment
+whose originator customers refuses, or whose resubmission the rail refuses; a
+key another attempt holds) goes behind the others instead of staying at the
+front. Which payments are due is unchanged (unchanged for longer than the
+lease), so a blocked payment is still looked at, and still logs its incident,
+on every pass that has room for it. Recording the look is not a change of the
+payment (MP016): nothing else may change with it, `updated_at` keeps its
+value, the database sets the time, and no `payment_events` row is written. A
+payment waits at most one pass per 100 blocked payments older than it.
+
 ### Failure table
 
 | Crash or failure after | Left behind | Retry (same key) or recovery | Holds | At the rail |
@@ -679,8 +695,8 @@ it, and the customer is not charged (decision 68, #219).
 
 ### Known gaps
 
-Both are reproduced by skipped tests in `saga_known_gaps_test.go`
-(`SAGA_KNOWN_GAPS=1` runs them, and they fail). Neither is fixed.
+Reproduced by a skipped test in `saga_known_gaps_test.go`
+(`SAGA_KNOWN_GAPS=1` runs it, and it fails). Not fixed.
 
 - **A hold released because the payee changed.** `CreateHold` succeeds, then
   the payee's screening changes, so the database refuses `created -> held` and
@@ -689,10 +705,6 @@ Both are reproduced by skipped tests in `saga_known_gaps_test.go`
   payee is cleared again before the next attempt, `CreateHold` replays the
   same, released, hold and the payment is sent without one: decision 67's
   defect, one step earlier.
-- **Blocked payments can starve recovery.** A pass takes the 100 open payments
-  unchanged longest. An `unknown` payment whose originator is refused, or whose
-  resubmission the rail refuses, is looked at and not changed, so it stays at
-  the front. A hundred of them keep recovery from every other payment.
 
 ### Migration 00007: the refusal before the release
 
@@ -1601,3 +1613,23 @@ and auditor SELECT (no personal data in it).
     that may have been sent is refused, keep its hold and move it to `unknown`
     instead of voiding it. `TestKnownRiskRefusedAfterACrashedSend` records
     today's behaviour.
+70. **Recovery puts a payment it looked at and left as it was at the back of
+    its queue** (for the owner's review; recommended by the analysis of the
+    starvation gap, not yet chosen). A pass takes 100 open payments; an
+    `unknown` payment that cannot be resubmitted never changed, so it stayed
+    at the front, and 100 of them kept recovery from every other payment.
+    Now `recovery_attempted_at` is recorded after each look at a payment that
+    did not change, and the queue is ordered by the later of it and
+    `updated_at` (00009, MP016, index `payments_recovery_queue`). Rejected
+    alternative: skip a looked-at payment until a lease has passed since the
+    look (back-off). It also ends the starvation, but an `unknown` payment
+    would then be resubmitted, and its incident logged, once per lease
+    instead of on every pass, which slows finding out that the rail has it;
+    the queue order changes nothing about how often a payment is looked at
+    when there is room. A larger batch, or looping until the list is empty,
+    only moves the number of blocked payments it takes. Tested in
+    `TestBlockedUnknownPaymentsDoNotStarveRecovery` (120 blocked payments and
+    one healthy one: recovered in the second pass, every blocked one looked
+    at in the first still logs its incident), the store test of 00009 (order,
+    `updated_at` kept, no event, MP016, the index serving the order) and the
+    saga model, whose recovery pass now orders the same way.

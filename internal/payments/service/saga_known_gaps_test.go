@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -59,51 +58,6 @@ func TestReleasedHoldOfAChangedPayeeIsNeverSent(t *testing.T) {
 	if p := y.get(t, pid); y.script.holds(p.GetUetr()) {
 		posted, pending := y.balances(t, acct)
 		t.Errorf("at the rail with its hold released: %s, the customer has %d posted, %d held", p.GetState(), posted, pending)
-	}
-}
-
-// TestBlockedUnknownPaymentsDoNotStarveRecovery: recovery takes the
-// recoveryBatch payments unchanged longest. An unknown payment whose
-// originator is refused is looked at on every pass and never changes, so a
-// batch of them stays in front of every other payment.
-func TestBlockedUnknownPaymentsDoNotStarveRecovery(t *testing.T) {
-	knownGap(t, "recoveryBatch unknown payments that cannot be resubmitted keep recovery from every other payment.")
-	y := newSagaSystem(t)
-	ctx := context.Background()
-	blocked, bacct := y.customer(t, true, 1000_00)
-	bpayee := y.payee(t, blocked, sqlcgen.PaymentsScreeningStatusClear)
-	y.script.set(railTimeoutLost)
-	for i := range recoveryBatch {
-		r, err := y.client.CreateOutboundPayment(asCustomer(blocked), outReq(fmt.Sprintf("starve-%d", i), blocked, bacct, bpayee, 1_00))
-		if err != nil || r.GetPayment().GetState() != paymentsv1.PaymentState_PAYMENT_STATE_UNKNOWN {
-			t.Fatalf("%v %v", r, err)
-		}
-	}
-	y.script.set(railAccept)
-	y.suspend(t, blocked)
-
-	cid, acct := y.customer(t, true, 1000_00)
-	payee := y.payee(t, cid, sqlcgen.PaymentsScreeningStatusClear)
-	point := "before_send"
-	y.crashAt.Store(&point)
-	_, err := y.client.CreateOutboundPayment(asCustomer(cid), outReq("starved", cid, acct, payee, 1_00))
-	y.crashAt.Store(nil)
-	wantReason(t, err, codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
-	const passes = 5
-	for range passes {
-		if err := y.passLease(ctx); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := y.svc.RecoverStale(ctx); err != nil {
-			t.Fatal(err)
-		}
-	}
-	var state string
-	if err := y.pdb.Super.QueryRow(ctx, `SELECT state::text FROM payments.payments WHERE customer_id = $1`, cid).Scan(&state); err != nil {
-		t.Fatal(err)
-	}
-	if state != "sent" {
-		t.Errorf("after %d recovery passes behind %d blocked payments, another customer's payment is still %s", passes, recoveryBatch, state)
 	}
 }
 

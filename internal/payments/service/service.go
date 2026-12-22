@@ -53,6 +53,7 @@ type Store interface {
 	GetApproval(ctx context.Context, id db.Identity, paymentID uuid.UUID) (store.Approval, error)
 	TransitionPayment(ctx context.Context, id db.Identity, t store.Transition, f *store.Finish) (store.Payment, error)
 	ListOpenPayments(ctx context.Context, id db.Identity, before time.Time, limit int32) ([]store.Payment, error)
+	MarkRecoveryAttempt(ctx context.Context, id db.Identity, p store.Payment) error
 	ListStaleKeys(ctx context.Context, id db.Identity, staleBefore time.Time, limit int32) ([]store.IdempotencyKey, error)
 	Complete(ctx context.Context, id db.Identity, ref store.KeyRef, r store.Response) (store.IdempotencyKey, error)
 	GetPaymentByUETR(ctx context.Context, id db.Identity, uetr string) (store.Payment, error)

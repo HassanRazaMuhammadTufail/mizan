@@ -365,6 +365,7 @@ type PaymentsPayment struct {
 	LedgerSuspenseTxnID    pgtype.UUID
 	CreditorCustomerID     pgtype.UUID
 	RefusedReason          pgtype.Text
+	RecoveryAttemptedAt    pgtype.Timestamptz
 }
 
 type PaymentsPaymentApproval struct {
