@@ -103,6 +103,16 @@ func (s *Service) applyStatus(ctx context.Context, id db.Identity, p store.Payme
 		return StatusStale, nil
 	}
 
+	if p.RefusedReason.Valid {
+		// Held and refused: it is being voided and its hold may be gone.
+		// The same answers as once it is voided.
+		if st == store.RailACSC {
+			s.incident(ctx, "acsc_after_refusal", p, string(st))
+			return StatusIncident, nil
+		}
+		return StatusStale, nil
+	}
+
 	// held, sent or unknown: the hold is in place.
 	if cur == store.RailACSC || cur == store.RailRJCT {
 		switch {
@@ -118,6 +128,13 @@ func (s *Service) applyStatus(ctx context.Context, id db.Identity, p store.Payme
 		return StatusStale, nil
 	}
 	if cur == st {
+		// ACCP or PDNG again. A payment that became unknown since the first
+		// one is known to be at the rail after all.
+		if p.State == store.StateHeld || p.State == store.StateUnknown {
+			if _, err := s.move(ctx, id, p, store.StateSent); err != nil {
+				return "", err
+			}
+		}
 		return StatusDuplicate, nil
 	}
 	u := store.RailStatusUpdate{ID: p.ID, State: p.State,

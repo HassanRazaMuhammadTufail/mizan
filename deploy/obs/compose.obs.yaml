@@ -4,6 +4,8 @@
 #   docker compose -f compose.yaml -f deploy/obs/compose.obs.yaml \
 #     --profile core --profile obs up -d
 #
+# Add --profile cards, events, ai or edge for the services in those profiles.
+#
 # The trace viewer (Jaeger, one container, traces kept in memory) is on
 # http://127.0.0.1:16686 only. Its OTLP/gRPC port 4317 is not published: the
 # services reach it on the compose network, in plaintext
@@ -40,4 +42,16 @@ services:
   customers:
     environment: *tracing
   payments:
+    environment: *tracing
+  cards:
+    environment: *tracing
+  aml:
+    environment: *tracing
+  rail:
+    environment: *tracing
+  staffapi:
+    environment: *tracing
+  recon:
+    environment: *tracing
+  aml-triage:
     environment: *tracing

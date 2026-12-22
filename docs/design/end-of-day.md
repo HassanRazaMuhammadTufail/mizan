@@ -73,8 +73,8 @@ environment configures:
   `PRODUCT_BOOK_FILE` it reports `NOT BUILT: products not configured`.
 - **Reconciliation.** With `RECON_DATABASE_URL` and its companions (see the
   `cmd/eod` package comment) the reconcile step reconciles the closed date
-  and moves its breaks to suspense. Without it, `NOT BUILT: reconciliation
-  not configured`.
+  and proposes a suspense posting for each break, which staff approve.
+  Without it, `NOT BUILT: reconciliation not configured`.
 
 A setting that is half given (a book without the product certificate, one
 `EOD_TLS_*` file without the other) fails the run rather than doing less
@@ -210,6 +210,23 @@ while D is still open, and the close step then waits for the cut-off.
   signed, there are exactly two accruals and no hold is left unvoided.
   January's statements verify and match the ledger. An operator rerun of
   `statements` (audited) keeps the files that are already there.
+
+`make prove` runs two scenarios over the real services, with seals signed and
+verified through a real OpenBao ([proof-harness.md](proof-harness.md)):
+p8-4-eod-crash-rerun kills the orchestrator after every step, and p8-midnight
+closes a day with outbound payments in flight. (The `go test` run above signs
+with an in-memory HMAC signer.)
+
+### A payment in flight across the close
+
+An outbound payment's hold has no expiry, so neither the ledger's hold-expiry
+job nor the `holds` step touches it: the step waits only for holds already
+past their expiry. The day closes with the hold open, and D's seal covers the
+hold. When the rail's answer arrives, or recovery finds it out, the ledger
+settles or voids the hold on the day that is open then, D+1. Nothing is added
+to D. A payment the rail settled on D and the ledger on D+1 is a break in
+both days' reconciliation, by design ([reconciliation.md](reconciliation.md),
+decision 2).
 
 ## Ledger API changes needed (not made here)
 

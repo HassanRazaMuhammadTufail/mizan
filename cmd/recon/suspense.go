@@ -22,6 +22,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/recon"
 )
 
@@ -32,6 +33,7 @@ type suspenseConfig struct {
 	SettlementAccountID      string
 	SuspenseAccountID        string
 	Currency                 string
+	Tracing                  otel.Config
 }
 
 var currencyRE = regexp.MustCompile(`^[A-Z]{3}$`)
@@ -47,6 +49,13 @@ func loadSuspenseConfig(lookup lookupFunc, readFile func(string) ([]byte, error)
 		c.LedgerTLS = mtls.LoadFiles(l)
 	}
 	var errs []error
+	if needLedger {
+		tc, err := otel.LoadConfig(l)
+		if err != nil {
+			errs = append(errs, err)
+		}
+		c.Tracing = tc
+	}
 	if err := l.Err(); err != nil {
 		errs = append(errs, err)
 	}
@@ -124,7 +133,7 @@ func parseSuspense(args []string, now time.Time) (suspenseArgs, error) {
 	return a, err
 }
 
-func suspenseCmd(ctx context.Context, args []string, lookup lookupFunc, readFile func(string) ([]byte, error), stdout io.Writer) error {
+func suspenseCmd(ctx context.Context, args []string, lookup lookupFunc, readFile func(string) ([]byte, error), stdout io.Writer) (err error) {
 	a, err := parseSuspense(args, time.Now())
 	if err != nil {
 		return err
@@ -134,19 +143,27 @@ func suspenseCmd(ctx context.Context, args []string, lookup lookupFunc, readFile
 	if err != nil {
 		return err
 	}
+	// Tracing is configured (above) only for the commands that call the ledger.
+	tracing, err := otel.Setup(ctx, recon.Service, cfg.Tracing, cfg.LedgerTLS)
+	if err != nil {
+		return err
+	}
+	defer flush(ctx, tracing)
+	ctx, end := otel.StartJob(ctx, tracing, "recon.suspense."+a.sub) // a.sub is one of parseSuspense's
+	defer func() { end(err) }()
 	pool, err := db.Open(ctx, db.Config{DSN: cfg.ReconURL, MaxConns: 2})
 	if err != nil {
 		return err
 	}
 	defer pool.Close()
 	s := &recon.Suspense{Pool: pool, SettlementAccountID: cfg.SettlementAccountID, SuspenseAccountID: cfg.SuspenseAccountID,
-		Currency: cfg.Currency, Logger: logging.New(os.Stderr, recon.Service, slog.LevelInfo)}
+		Currency: cfg.Currency, Logger: logging.WithTrace(logging.New(os.Stderr, recon.Service, slog.LevelInfo))}
 	if needLedger {
 		ltc, err := mtls.ClientConfig(cfg.LedgerTLS, cfg.LedgerServer)
 		if err != nil {
 			return err
 		}
-		conn, err := grpc.NewClient(cfg.LedgerAddr, grpc.WithTransportCredentials(credentials.NewTLS(ltc)))
+		conn, err := grpc.NewClient(cfg.LedgerAddr, append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(ltc))}, tracing.DialOptions()...)...)
 		if err != nil {
 			return err
 		}

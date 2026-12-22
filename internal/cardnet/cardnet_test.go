@@ -19,6 +19,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso8583"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls/mtlstest"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 const (
@@ -49,6 +50,7 @@ type fakeIssuer struct {
 	delay       time.Duration // before answering a 0100
 	declineOver int64
 	peers       []string
+	traceparent []string // of each chargeback notice; "" when it had none
 }
 
 func newIssuer(t *testing.T, ca *mtlstest.CA) *fakeIssuer {
@@ -91,6 +93,7 @@ func (fi *fakeIssuer) chargeback(w http.ResponseWriter, r *http.Request) {
 	fi.mu.Lock()
 	fi.notices = append(fi.notices, n)
 	fi.noticeRaw = append(fi.noticeRaw, string(b))
+	fi.traceparent = append(fi.traceparent, r.Header.Get("Traceparent"))
 	fi.mu.Unlock()
 	w.WriteHeader(http.StatusAccepted)
 }
@@ -211,6 +214,7 @@ type opts struct {
 	standIn int64
 	reverse bool
 	seed    int64
+	tracing *otel.Provider
 }
 
 func newEnv(t *testing.T, o opts) *env {
@@ -232,7 +236,7 @@ func newEnvWith(t *testing.T, ca *mtlstest.CA, fi *fakeIssuer, simFiles mtls.Fil
 	n, err := cardnet.New(cardnet.Config{
 		IssuerAddr: fi.addr, IssuerName: "cards", NotifyURL: fi.url, TLS: simFiles, Seed: o.seed,
 		BusinessDate: time.Date(2026, 3, 14, 0, 0, 0, 0, time.UTC), Timeout: o.timeout,
-		StandInLimit: o.standIn, ReverseOnTimeout: o.reverse,
+		StandInLimit: o.standIn, ReverseOnTimeout: o.reverse, Tracing: o.tracing,
 		Logger: slog.New(slog.NewJSONHandler(&syncWriter{w: logs}, &slog.HandlerOptions{Level: slog.LevelDebug})),
 	})
 	if err != nil {

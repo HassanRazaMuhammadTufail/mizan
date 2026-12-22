@@ -16,7 +16,7 @@ and `compose.yaml` were read on that commit. `make prove` on it: [output](README
 CI's proof harness job passed on the same tree (PR #194's final run), with
 both phase 7 scenarios PASS. `make smoke` passed on GitHub's Linux runners
 on the same tree (`.github/workflows/stack.yml`, PR #194), and runs nightly
-on develop once stack.yml is on `main`
+on develop
 ([how these were checked](README.md#how-these-were-checked)).
 
 Tasks: P7.1 to P7.5 (issues #55 to #59). Design:
@@ -52,7 +52,7 @@ chargeback.
 | Card events reach Kafka and the AML service | PARTIAL on develop (PRs #161, #195) | `migrations/cards/00002_outbox.sql`, `proto/mizan/events/v1/card_events.proto`; `cmd/cards` runs the outbox publisher when `OUTBOX_DATABASE_URL` and `KAFKA_BROKERS` are set. `TestCardProcessing`: "every decision has exactly one event, written with it", "the publisher delivers the card events to Kafka" (tokens only). Since PR #195 compose sets both for cards (`cards_outbox_database_url`, `kafka:9092`), so on `make up` the publisher sends them to `cards.events.v1`; `make smoke` does not check that they arrive. Not done: the AML service reads only `payments.events.v1` (`KAFKA_TOPICS` in `compose.yaml`, `consumer.DefaultTopic`); no consumer reads `cards.events.v1` ([events.md](../design/events.md)) |
 | Cards service in `make up` | MET on develop (PR #183) | `compose.yaml`: `cards` and `cardnet` in the `cards` profile; the `up` target starts both and waits for `cards-ready`. `make smoke` loads a test card into cardnet, authorises (0100) and captures (0220) through cards and the ledger; it passed on GitHub's Linux runners on `23d48ae`'s tree (`stack.yml`, PR #194). It issues the card through the cards vault and store directly, as the processing engine does, because there is no issuance API |
 | README says what is true | MET on develop (PR #115) | The README's phase 7 row matches the code on `23d48ae` (cards and cardnet in `make up`, no issuance API, no PCI DSS claim) |
-| "Both pages" say what is true (the plan's gate) | NOT CHECKED | The plan does not say which pages, and none is in this repository |
+| "Both pages" say what is true (the plan's gate) | MET (2026-12-22), outside this repository | The two explainer pages, "Mizan platform overview" and "Mizan in plain words", were rewritten for v1.0 and state what is built, simulated and open. They are kept by the owner, not in this repository, so a reviewer cannot check them from here |
 
 ## Reproduce
 

@@ -13,8 +13,8 @@
     <transmode_code>O</transmode_code>
     <amount_local>100000.00</amount_local>
     <t_from_my_client>
-      <funds_code>L</funds_code>
-      <account>
+      <from_funds_code>L</from_funds_code>
+      <from_account>
         <institution_name>Mizan Bank (fictional)</institution_name>
         <swift>MIZNAEAA</swift>
         <account>****0013</account>
@@ -22,16 +22,18 @@
         <account_name>Ilyas Marwen</account_name>
         <iban>AE54****0013</iban>
         <client_number>C-0000000013</client_number>
-      </account>
-      <person>
-        <first_name>Ilyas</first_name>
-        <last_name>Marwen</last_name>
-      </person>
-      <country>AE</country>
+        <signatory>
+          <t_person>
+            <first_name>Ilyas</first_name>
+            <last_name>Marwen</last_name>
+          </t_person>
+        </signatory>
+      </from_account>
+      <from_country>AE</from_country>
     </t_from_my_client>
     <t_to_my_client>
-      <funds_code>L</funds_code>
-      <account>
+      <to_funds_code>L</to_funds_code>
+      <to_account>
         <institution_name>Mizan Bank (fictional)</institution_name>
         <swift>MIZNAEAA</swift>
         <account>****0014</account>
@@ -39,12 +41,14 @@
         <account_name>Noor Sadeem</account_name>
         <iban>AE27****0014</iban>
         <client_number>C-0000000014</client_number>
-      </account>
-      <person>
-        <first_name>Noor</first_name>
-        <last_name>Sadeem</last_name>
-      </person>
-      <country>AE</country>
+        <signatory>
+          <t_person>
+            <first_name>Noor</first_name>
+            <last_name>Sadeem</last_name>
+          </t_person>
+        </signatory>
+      </to_account>
+      <to_country>AE</to_country>
     </t_to_my_client>
   </transaction>
   <transaction>
@@ -53,8 +57,8 @@
     <transmode_code>O</transmode_code>
     <amount_local>100000.00</amount_local>
     <t_from_my_client>
-      <funds_code>L</funds_code>
-      <account>
+      <from_funds_code>L</from_funds_code>
+      <from_account>
         <institution_name>Mizan Bank (fictional)</institution_name>
         <swift>MIZNAEAA</swift>
         <account>****0014</account>
@@ -62,16 +66,18 @@
         <account_name>Noor Sadeem</account_name>
         <iban>AE27****0014</iban>
         <client_number>C-0000000014</client_number>
-      </account>
-      <person>
-        <first_name>Noor</first_name>
-        <last_name>Sadeem</last_name>
-      </person>
-      <country>AE</country>
+        <signatory>
+          <t_person>
+            <first_name>Noor</first_name>
+            <last_name>Sadeem</last_name>
+          </t_person>
+        </signatory>
+      </from_account>
+      <from_country>AE</from_country>
     </t_from_my_client>
     <t_to_my_client>
-      <funds_code>L</funds_code>
-      <account>
+      <to_funds_code>L</to_funds_code>
+      <to_account>
         <institution_name>Mizan Bank (fictional)</institution_name>
         <swift>MIZNAEAA</swift>
         <account>****0013</account>
@@ -79,12 +85,14 @@
         <account_name>Ilyas Marwen</account_name>
         <iban>AE54****0013</iban>
         <client_number>C-0000000013</client_number>
-      </account>
-      <person>
-        <first_name>Ilyas</first_name>
-        <last_name>Marwen</last_name>
-      </person>
-      <country>AE</country>
+        <signatory>
+          <t_person>
+            <first_name>Ilyas</first_name>
+            <last_name>Marwen</last_name>
+          </t_person>
+        </signatory>
+      </to_account>
+      <to_country>AE</to_country>
     </t_to_my_client>
   </transaction>
   <report_indicators>

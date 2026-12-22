@@ -127,7 +127,7 @@ func demo(ctx context.Context) error {
 	}
 
 	// 2. Payments.
-	section(2, "An internal transfer, and an outbound payment settled over the rail")
+	section(2, "Payments in from another bank, an internal transfer, and an outbound payment over the rail")
 	say("Everything that touches the rail settlement account happens in one business day D, so recon can match it later.")
 	day, err := pickDay(ctx, c, 1)
 	if err != nil {
@@ -137,9 +137,15 @@ func demo(ctx context.Context) error {
 	if err := setRailDate(ctx, day); err != nil {
 		return err
 	}
-	standIn("payments cannot credit inbound payments yet, so the demo posts one payment_in to the ledger as payments,")
-	standIn("from the rail settlement account. recon will report it as a break (no payment behind it).")
-	if err := fund(ctx, c, st, settlement, "demo", map[*customer]int64{alpha: 100_000, gamma: 4_000_000, delta: 3_000_000}); err != nil {
+	say("Another bank pays Alpha, Delta and Gamma over the rail. For each, the rail calls payments back with the pacs.008;")
+	say("payments screens the payer, asks customers whose the IBAN is, credits the account and publishes payment.settled:")
+	standIn("the demo plays the other bank, with that participant's certificate at the rail simulator. It reads the full")
+	standIn("IBANs from the customers database: no API shows a customer their own IBAN unmasked yet.")
+	if err := fund(ctx, c, st, map[*customer]int64{alpha: 100_000, gamma: 4_000_000, delta: 3_000_000}); err != nil {
+		return err
+	}
+	say("The other bank also pays an IBAN no account has. Payments sends the money back and posts nothing:")
+	if err := unknownIBAN(ctx, c, st, settlement); err != nil {
 		return err
 	}
 	say("Balances before the transfer:")
@@ -155,9 +161,8 @@ func demo(ctx context.Context) error {
 	if err := balances(ctx, c, alpha, beta); err != nil {
 		return err
 	}
-	standIn("payments' AddPayee RPC exists, but the local stack loads no sanctions list into payments (it would answer")
-	standIn("SCREENING_NOT_CONFIGURED), so the payee is written through the payments store with a clear screening.")
-	payee, err := addPayee(ctx, uuid.MustParse(alpha.id), "Demo", runID)
+	say("Alpha saves a payee at another bank; payments screens the name against the sanctions list:")
+	payee, err := addPayee(ctx, c, alpha, "Demo", runID)
 	if err != nil {
 		return err
 	}

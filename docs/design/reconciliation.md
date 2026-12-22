@@ -35,7 +35,7 @@ reaches no outbound or inbound payment is its own item.
 | `amount_mismatch` | some | some | some | yes | rail net ≠ ledger net, the rail amount ≠ the payment amount, or currencies differ |
 | `missing_payment` | entries | no row with the UETR | (cannot be linked) | yes | missed inbound: the rail does not retry callbacks (payments' 500, or a 400 for a message the rail settled) |
 | `missing_on_rail` | nothing | the payment | a posting | yes | the ledger moved money for a payment the rail did not settle that day |
-| `missing_posting` | entries | the payment | nothing | yes | inbound stored but not credited (payments decision 41), an outbound whose ACSC was lost, a return the rail booked that payments refused (decision 43), a timing difference across the cut-off |
+| `missing_posting` | entries | the payment | nothing | yes | inbound stored but not credited yet (a dependency down, or crediting not configured: payments decision 41), an outbound whose ACSC was lost, a return the rail booked that payments refused (decision 43), a timing difference across the cut-off |
 | `ledger_without_payment` | – | no outbound/inbound payment | a posting | yes | anything else touching the rail settlement account |
 
 The checks run in this order, so each item has exactly one type: no payment →
@@ -187,8 +187,7 @@ Status (issue #141): items 1, 4, 6, 7 and 8 are done (ledger migration
 the reconciler and its suspense from `RECON_*`;
 `cmd/eod/recon_integration_test.go` runs end of day with it against the
 real ledger). Items 2, 3 and 5 (rail, payments, compose and `make migrate`)
-remain open. docs/design/end-of-day.md still says eod wires in no
-reconciliation.
+remain open.
 
 1. **Done.** **Ledger policy** (`internal/ledger/service/authz.go`): a `recon` caller,
    read-only, in three rows, plus the table in the comment:
@@ -334,6 +333,8 @@ reconciliation.
    ledger posts on D+1 (cut-off skew, or recovery after midnight) is
    `missing_posting` on D and `missing_on_rail` on D+1; staff explain both.
    Pairing across days automatically is left for when it is seen in practice.
+   `make prove`'s p8-midnight asserts exactly this
+   ([proof-harness.md](proof-harness.md)).
 3. **A return on a later day than the transfer** is reconciled on each day
    by itself: an outbound payment's return leg alone (rail in, ledger
    `payment_return` in) is `matched` when the two agree, and its amount is

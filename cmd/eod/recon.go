@@ -4,23 +4,20 @@ import (
 	"context"
 	"errors"
 	"log/slog"
-	"net/http"
 	"regexp"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials"
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
-	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/eod"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/config"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/recon"
 )
 
@@ -153,49 +150,25 @@ func newReconciler(p reconParts) *recon.Reconciler {
 // openReconciler opens recon's database, the ledger and payments as
 // "recon" and the rail, and returns the reconciler and a func that closes
 // them.
-func openReconciler(ctx context.Context, c *reconConfig, ledgerAddr, ledgerServer string, logger *slog.Logger, opts ...grpc.DialOption) (*recon.Reconciler, func(), error) {
-	var closers []func()
-	closeAll := func() {
-		for i := len(closers) - 1; i >= 0; i-- {
-			closers[i]()
-		}
-	}
-	fail := func(err error) (*recon.Reconciler, func(), error) { closeAll(); return nil, nil, err }
+func openReconciler(ctx context.Context, c *reconConfig, ledgerAddr, ledgerServer string, logger *slog.Logger, tracing *otel.Provider) (*recon.Reconciler, func(), error) {
 	reconPool, err := db.Open(ctx, db.Config{DSN: c.ReconURL, MaxConns: 2})
 	if err != nil {
-		return fail(err)
+		return nil, nil, err
 	}
-	closers = append(closers, reconPool.Close)
-	ltc, err := mtls.ClientConfig(c.LedgerTLS, ledgerServer)
+	conns, err := recon.Dial(recon.Endpoints{LedgerAddr: ledgerAddr, LedgerServer: ledgerServer,
+		PaymentsAddr: c.PaymentsAddr, PaymentsServer: c.PaymentsServer, TLS: c.LedgerTLS,
+		RailServer: c.RailServer, RailTLS: c.RailTLS}, tracing)
 	if err != nil {
-		return fail(err)
+		reconPool.Close()
+		return nil, nil, err
 	}
-	conn, err := grpc.NewClient(ledgerAddr, append([]grpc.DialOption{grpc.WithTransportCredentials(credentials.NewTLS(ltc))}, opts...)...)
-	if err != nil {
-		return fail(err)
-	}
-	closers = append(closers, func() { _ = conn.Close() })
-	ptc, err := mtls.ClientConfig(c.LedgerTLS, c.PaymentsServer)
-	if err != nil {
-		return fail(err)
-	}
-	payConn, err := grpc.NewClient(c.PaymentsAddr, grpc.WithTransportCredentials(credentials.NewTLS(ptc)))
-	if err != nil {
-		return fail(err)
-	}
-	closers = append(closers, func() { _ = payConn.Close() })
-	rtc, err := mtls.ClientConfig(c.RailTLS, c.RailServer)
-	if err != nil {
-		return fail(err)
-	}
-	rc := &http.Client{Timeout: 30 * time.Second, Transport: &http.Transport{TLSClientConfig: rtc}}
 	r := newReconciler(reconParts{
-		Rail:     recon.RailStatements{BaseURL: c.RailURL, Client: rc, Accounts: c.Accounts, Currency: c.StatementCurrency},
-		Payments: recon.GRPCPayments{Client: paymentsv1.NewPaymentServiceClient(payConn)},
-		Ledger:   ledgerv1.NewLedgerServiceClient(conn), Pool: reconPool,
+		Rail:     recon.RailStatements{BaseURL: c.RailURL, Client: conns.Rail, Accounts: c.Accounts, Currency: c.StatementCurrency},
+		Payments: recon.GRPCPayments{Client: conns.Payments},
+		Ledger:   conns.Ledger, Pool: reconPool,
 		SettlementAccountID: c.SettlementAccountID, SuspenseAccountID: c.SuspenseAccountID, Currency: c.Currency, Logger: logger,
 	})
-	return r, closeAll, nil
+	return r, func() { conns.Close(); reconPool.Close() }, nil
 }
 
 // reconOff is the reconcile step when reconciliation is not configured. It

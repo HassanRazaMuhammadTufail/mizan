@@ -472,29 +472,44 @@ func TestDeniedCallWritesNothing(t *testing.T) {
 // and the rest) and an unknown one are refused at the authz layer, over
 // mutual TLS, before any handler runs.
 func TestReconciliationFeedOnlyRecon(t *testing.T) {
+	onlyCaller(t, "payments", "recon", rpc{full: paymentsv1.PaymentService_ListPaymentsForReconciliation_FullMethodName,
+		input: (&paymentsv1.ListPaymentsForReconciliationRequest{}).ProtoReflect().Descriptor()})
+}
+
+// TestResolveAccountOnlyPayments pins customers' lookup of an account by
+// IBAN to the payments certificate: it answers whether an IBAN is a Mizan
+// customer's, so nobody else (another bank on the rail included) may ask.
+func TestResolveAccountOnlyPayments(t *testing.T) {
+	onlyCaller(t, "customers", "payments", rpc{full: customersv1.CustomerService_ResolveAccount_FullMethodName,
+		input: (&customersv1.ResolveAccountRequest{}).ProtoReflect().Descriptor()})
+}
+
+// onlyCaller checks that r on server is allowed to exactly one certificate:
+// the policy row is [caller], and every other identity scripts/certs.sh
+// issues, and one it does not, is refused over mutual TLS.
+func onlyCaller(t *testing.T, server, allowed string, r rpc) {
+	t.Helper()
 	ca := mtlstest.NewCA(t, "Mizan Test CA")
 	var tg target
 	for _, x := range targets() {
-		if x.name == "payments" {
+		if x.name == server {
 			tg = x
 		}
 	}
 	e := start(t, ca, []target{tg})
-	r := rpc{full: paymentsv1.PaymentService_ListPaymentsForReconciliation_FullMethodName,
-		input: (&paymentsv1.ListPaymentsForReconciliationRequest{}).ProtoReflect().Descriptor()}
-	if row := tg.policy[r.full]; len(row) != 1 || row[0] != "recon" {
-		t.Fatalf("policy row %v, want exactly [recon]", row)
+	if row := tg.policy[r.full]; len(row) != 1 || row[0] != allowed {
+		t.Fatalf("policy row %v, want exactly [%s]", row, allowed)
 	}
 	for _, caller := range append(certsShServices(t), intruder) {
-		conn := dial(t, e.addr["payments"], credentials.NewTLS(clientCfg(t, ca.Issue(caller), "payments")))
+		conn := dial(t, e.addr[server], credentials.NewTLS(clientCfg(t, ca.Issue(caller), server)))
 		err := invoke(conn, r)
-		if caller == "recon" {
+		if caller == allowed {
 			if status.Code(err) != codes.Unimplemented { // the stub handler: past authz
-				t.Errorf("recon: %v", err)
+				t.Errorf("%s: %v", caller, err)
 			}
 			continue
 		}
-		if status.Code(err) != codes.PermissionDenied || paymentserr.Reason(err) != "RPC_NOT_ALLOWED" {
+		if status.Code(err) != codes.PermissionDenied || tg.reason(err) != "RPC_NOT_ALLOWED" {
 			t.Errorf("%s: %v, want PERMISSION_DENIED RPC_NOT_ALLOWED", caller, err)
 		}
 	}

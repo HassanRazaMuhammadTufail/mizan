@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,6 +86,9 @@ type Embedded struct {
 	ledgerAddr string
 	certs      map[string]mtls.Files
 	log        *slog.Logger
+
+	// sealOnClose signs day seals in CloseBusinessDay (gate_p8_env.go).
+	sealOnClose atomic.Pointer[service.SealFunc]
 }
 
 // Close stops everything StartEmbedded started, in reverse order.
@@ -124,6 +128,9 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 	ctr, err := tcpostgres.Run(ctx, ledgertest.Image,
 		tcpostgres.WithUsername("prove"),
 		tcpostgres.WithPassword(pw),
+		// Every pool of every service stays open to the end of the run, and
+		// each may grow to the machine's CPU count: 100 was not enough.
+		testcontainers.WithCmdArgs("-c", "max_connections=200"),
 		// WithWaitStrategy replaces BasicWaitStrategies, so wait for both: the
 		// second "ready" line (the first comes from the temporary init server,
 		// which would answer 57P03) and the port.
@@ -263,6 +270,7 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 	}
 
 	svc := service.New(store.New(app), service.CertIdentity{}, o.Log)
+	svc.SetSealer(e.signSealsOnClose)
 	srv := service.NewGRPCServer(svc, service.ServerOptions{
 		Credentials: credentials.NewTLS(scfg),
 		Policy:      service.LedgerPolicy(),

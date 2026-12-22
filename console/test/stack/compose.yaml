@@ -34,3 +34,19 @@ services:
     image: mizane2e/staffapi:dev
   console:
     image: mizane2e/console:dev
+  aml:
+    image: mizane2e/aml:dev
+  aml-triage:
+    image: mizane2e/amltriage:dev
+  cards:
+    image: mizane2e/cards:dev
+  cardnet:
+    image: mizane2e/cardnet:dev
+  statements:
+    image: mizane2e/statements:dev
+  product:
+    image: mizane2e/product:dev
+  eod:
+    image: mizane2e/eod:dev
+  recon:
+    image: mizane2e/recon:dev

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"math/big"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,9 +22,6 @@ import (
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/paymentserr"
-	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
-	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store/sqlcgen"
-	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
 
 const (
@@ -126,7 +122,7 @@ func run(ctx context.Context) error {
 	alpha, beta, gamma, delta := cs[0], cs[1], cs[2], cs[3]
 
 	// 2. A screened payee at the other bank for Alpha, and the cooling-off.
-	payee, err := addPayee(ctx, uuid.MustParse(alpha.id), "Smoke", runID)
+	payee, err := addPayee(ctx, c, alpha, "Smoke", runID)
 	if err != nil {
 		return err
 	}
@@ -136,13 +132,14 @@ func run(ctx context.Context) error {
 	}
 
 	// 3. D0: the product engine sets up a Wakala savings contract for Beta,
-	// payments funds it, and D0 closes, so the deposit is D's opening
+	// Beta receives the deposit from another bank and moves it into the
+	// savings, and D0 closes, so the deposit is D's opening
 	// balance and end of day accrues profit on D.
 	d0, err := pickDay(ctx, c, 2)
 	if err != nil {
 		return err
 	}
-	wakala, day, err := setUpWakala(ctx, c, settlement, beta, d0)
+	wakala, day, err := setUpWakala(ctx, c, runID, beta, d0)
 	if err != nil {
 		return err
 	}
@@ -156,7 +153,10 @@ func run(ctx context.Context) error {
 	if err := setRailDate(ctx, day); err != nil {
 		return err
 	}
-	if err := fund(ctx, c, st, settlement, "smoke", map[*customer]int64{alpha: 100_000, gamma: 4_000_000, delta: 3_000_000}); err != nil {
+	if err := fund(ctx, c, st, map[*customer]int64{alpha: 100_000, gamma: 4_000_000, delta: 3_000_000}); err != nil {
+		return err
+	}
+	if err := unknownIBAN(ctx, c, st, settlement); err != nil {
 		return err
 	}
 	outbound, err := sendOutbound(ctx, c, st, alpha, payee, "smoke")
@@ -229,47 +229,6 @@ func run(ctx context.Context) error {
 	st.StatementAccount = alpha.account
 	st.StatementMonth = lastMonthOver()
 	return writeState(st)
-}
-
-// fund posts one payment_in from the rail settlement account to each
-// customer, as payments (a stand-in for inbound payments, which payments
-// cannot credit yet), and checks it is dated the run's business day.
-func fund(ctx context.Context, c clients, st *State, settlement, tag string, funding map[*customer]int64) error {
-	var total int64
-	var parts []string
-	entries := []*ledgerv1.Entry{{AccountId: settlement, Side: ledgerv1.EntrySide_ENTRY_SIDE_DEBIT, Currency: "AED"}}
-	for _, cu := range sortedByName(funding) {
-		total += funding[cu]
-		parts = append(parts, cu.name+" "+aed(funding[cu]))
-		entries = append(entries, &ledgerv1.Entry{AccountId: cu.account, Side: ledgerv1.EntrySide_ENTRY_SIDE_CREDIT,
-			AmountMinor: funding[cu], Currency: "AED"})
-	}
-	entries[0].AmountMinor = total
-	step("ledger.Post (as payments): payment_in %s AED from the rail settlement account: %s", aed(total), strings.Join(parts, ", "))
-	p, err := c.ledger.Post(actor(ctx, "x-mizan-actor", "system:"+tag), &ledgerv1.PostRequest{
-		IdempotencyKey: tag + "-" + st.RunID + "-fund", Code: "payment_in", Description: "Funding (" + tag + ")",
-		ExternalRef: tag + "-" + st.RunID, CounterpartyRef: "AE07****0001", Entries: entries})
-	if err != nil {
-		return fmt.Errorf("ledger post: %w", err)
-	}
-	st.FundingTxn, st.FundingMinor = p.GetId(), total
-	st.LedgerTxns = append(st.LedgerTxns, p.GetId())
-	outf("ledger transaction %s effective date %s\n", p.GetId(), fmtDate(p.GetEffectiveDate()))
-	if got := fmtDate(p.GetEffectiveDate()); got != st.BusinessDate {
-		return fmt.Errorf("funding is dated %s, not %s: the ledger closed the day under the run; run it again", got, st.BusinessDate)
-	}
-	return nil
-}
-
-// sortedByName orders the funded customers by name, so the posting's
-// entries (and the line printed) are the same every run.
-func sortedByName(m map[*customer]int64) []*customer {
-	out := make([]*customer, 0, len(m))
-	for cu := range m {
-		out = append(out, cu)
-	}
-	slices.SortFunc(out, func(a, b *customer) int { return strings.Compare(a.name, b.name) })
-	return out
 }
 
 // sendOutbound pays 100.00 AED from the customer to the payee over the
@@ -386,23 +345,10 @@ func onboard(ctx context.Context, c clients, tag, runID string, i int, fullName,
 	return cu, nil
 }
 
-// addPayee saves a payee for the customer at the other bank and records a
-// clear screening result, through the payments store with the payments app
-// login, as the api service (AddPayee) and payments' screening would.
-func addPayee(ctx context.Context, cid uuid.UUID, label, runID string) (uuid.UUID, error) {
-	dsn, err := os.ReadFile("/run/secrets/payments_database_url")
-	if err != nil {
-		return uuid.Nil, err
-	}
-	pool, err := db.Open(ctx, db.Config{DSN: strings.TrimSpace(string(dsn)), MaxConns: 2})
-	if err != nil {
-		return uuid.Nil, err
-	}
-	defer pool.Close()
-	st, err := store.New(pool)
-	if err != nil {
-		return uuid.Nil, err
-	}
+// addPayee saves a payee for the customer at the other bank (api ->
+// payments.AddPayee): payments screens the name against the sanctions list
+// it loaded.
+func addPayee(ctx context.Context, c clients, cu *customer, label, runID string) (uuid.UUID, error) {
 	n, err := rand.Int(rand.Reader, big.NewInt(1_000_000_000))
 	if err != nil {
 		return uuid.Nil, err
@@ -411,18 +357,16 @@ func addPayee(ctx context.Context, cid uuid.UUID, label, runID string) (uuid.UUI
 	if err != nil {
 		return uuid.Nil, err
 	}
-	step("payee (payments store, as api): %s at %s", ib.Electronic()[:4]+"****", otherBankBIC)
-	p, err := st.AddPayee(ctx, db.Identity{Service: "api", Actor: "customer:" + cid.String()}, store.NewPayee{
-		ID: uuid.New(), CustomerID: cid, Iban: ib.Electronic(), Name: label + " Payee " + runID, AgentBic: otherBankBIC})
+	step("payments.AddPayee (as api, customer:%s): %s at %s", cu.sub, ib.Masked(), otherBankBIC)
+	r, err := c.payments.AddPayee(asCustomer(ctx, cu), &paymentsv1.AddPayeeRequest{
+		IdempotencyKey: strings.ToLower(label) + "-" + runID + "-payee", CustomerId: cu.id, Iban: ib.Electronic(),
+		Name: label + " Payee", AgentBic: otherBankBIC})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("AddPayee: %w", err)
 	}
-	if _, err := st.RecordPayeeScreening(ctx, db.Identity{Service: "payments", Actor: "system:screening"}, p.ID,
-		sqlcgen.PaymentsScreeningStatusClear, "smoke"); err != nil {
-		return uuid.Nil, fmt.Errorf("RecordPayeeScreening: %w", err)
-	}
-	outf("payee %s screening=clear\n", p.ID)
-	return p.ID, nil
+	p := r.GetPayee()
+	outf("payee %s %s screening=%s\n", p.GetId(), p.GetNameMasked(), p.GetScreening())
+	return uuid.Parse(p.GetId())
 }
 
 // coolingOffCheck: with a cooling-off set (PAYEE_COOLING_OFF, the variable

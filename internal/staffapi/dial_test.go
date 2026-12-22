@@ -10,6 +10,7 @@ import (
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel/oteltest"
 )
 
 func TestConnectParams(t *testing.T) {
@@ -69,6 +70,25 @@ func TestDialReconnectsAfterRestart(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// Dial with tracing options makes a client span the backend continues.
+func TestDialTraces(t *testing.T) {
+	tracing, exp := oteltest.New("staffapi")
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := grpc.NewServer(tracing.ServerOptions()...)
+	healthpb.RegisterHealthServer(s, &healthStub{})
+	go func() { _ = s.Serve(ln) }()
+	t.Cleanup(s.Stop)
+	conn, err := Dial(ln.Addr().String(), "backend", mtls.Files{}, tracing.DialOptions()...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.Close() })
+	oteltest.HealthCall(t, tracing.TracerProvider(), exp, conn)
 }
 
 type healthStub struct {

@@ -45,7 +45,7 @@ environment or the repo.
 ```bash
 make secrets certs   # once: keys, passwords, TOTP seeds, certificates (git-ignored)
 make edge-up         # renders the config, builds Keycloak, the staff API and the console, starts all four
-make edge-check      # 72 checks, below (stop customers and payments first, see there)
+make edge-check      # 73 checks, below (stop customers and payments first, see there)
 make down            # stops everything (V=1 also deletes volumes)
 ```
 
@@ -220,7 +220,8 @@ pass on what a client wrote:
 
 1. **Strip first.** Before authentication, the pre-function removes every
    request header named `x-mizan-*`, `x-consumer-*`, `x-credential-*`,
-   `x-anonymous-*`, `x-authenticated-*` and `x-correlation-id`. A request with
+   `x-anonymous-*`, `x-authenticated-*` and `x-correlation-id`, and the trace
+   context (`traceparent`, `tracestate`, `baggage`). A request with
    more than 100 headers is refused rather than partly checked.
 2. **Set from what Kong verified.** After authentication, the post-function
    sets (replacing, never appending):
@@ -426,32 +427,43 @@ What it proves:
 
 ## The console against the real stack
 
-`make console-e2e` (#53) runs one Playwright test of the console's main
-staff path against the real stack: Kong, Keycloak's own login pages, the
-staff API, customers, payments and the ledger, nothing mocked
-(`console/test/stack/`). It needs only Docker and leaves nothing running:
+`make console-e2e` (#53) runs two Playwright tests of the console against
+the real stack: Kong, Keycloak's own login pages, the staff API, customers,
+payments, the ledger and the AML service, with no mock server
+(`console/test/stack/`). One follows a customer change from maker to checker
+(`main-path.spec.ts`), the other a suspicious transaction report from alert
+to export (`str.spec.ts`). It needs only Docker and leaves nothing running:
 
-1. `make up` and `make edge-up` as compose project `mizane2e`, with
+1. `make up` as compose project `mizane2e`, with
    `console/test/stack/compose.yaml` layered on through `COMPOSE_FILE`: its
    own image names (`mizane2e/*:dev`, so `mizan/*:dev` is never retagged),
-   no published port for Postgres, OpenBao, Kong or Keycloak, and the health
-   ports moved to 18080-18185, so it runs next to a `make up` stack.
+   no published port for Postgres, OpenBao, Kong or Keycloak, and the other
+   host ports moved (health 18080-18189, the ledger's gRPC 19090, Kafka
+   19093), so they do not clash with a `make up` stack's.
 2. `make smoke` on that network (`make smoke` now joins
    `${COMPOSE_PROJECT_NAME:-mizan}_default`); the first customer it creates
    (KYC verified, funded, an internal transfer and an outbound payment) is
-   the one the browser looks up.
-3. The spec in the pinned Playwright image on the compose network. Inside
+   the one `main-path.spec.ts` looks up. The structuring alert smoke causes
+   (transfers, payments' outbox, Kafka, the AML rules) is the one
+   `str.spec.ts` works; run.sh takes its id from smoke's output.
+   Approving and exporting rest on the demo data `make up` sets:
+   `compliance1` in the officer register and a made-up reporting entity id
+   (`docs/design/aml.md`, "Who may approve").
+3. The specs in the pinned Playwright image on the compose network. Inside
    that container 127.0.0.1:8443 is forwarded to `kong:8443` and
    127.0.0.1:8543 to `keycloak:8443`, so the browser sees the same URLs as
    on a laptop and the console image's `config.json` and CSP are used
    unchanged. Chromium trusts only the local CA's, Kong's and Keycloak's
    keys (`--ignore-certificate-errors-spki-list`), not every certificate.
-   Only the three users' password and TOTP files from `.secrets/` are
+   Only the four users' password and TOTP files from `.secrets/` are
    mounted.
 4. `down -v` for the project, pass or fail (`KEEP=1` keeps the stack).
 
-The test, each person signing in once through Keycloak's form (password,
-then a TOTP code computed from the seed; Keycloak refuses a code reused):
+People sign in through Keycloak's form: password, then a TOTP code computed
+from the seed. Keycloak refuses a code used twice, so someone who signs in
+again waits for the next 30-second step.
+
+The maker-checker test:
 
 - `ops1` (maker) looks up the customer and requests a single-payment limit
   override; the request shows as pending, "you", with no Approve button, and
@@ -465,15 +477,40 @@ then a TOTP code computed from the seed; Keycloak refuses a code reused):
 - `supervisor1` (checker) sees the request still pending, made by `ops1`'s
   actor, approves it, finds it under "approved", and the customer's limits
   show 1,234.00 AED overridden.
-- No CSP or Trusted Types violation and no page error on the way; each
-  person signs out through Keycloak.
+
+The suspicious transaction report test:
+
+- `ops1` has no AML screens in the menu or by address, and `ListAlerts` and
+  `GetAlert` sent anyway with its own token are refused (`grpc-status` 7).
+- `analyst1` opens the alert from the queue, sees its evidence and the triage
+  worker's draft as text (the fake model's, the stack's default), assigns the
+  alert, escalates it and drafts the report. The analyst is offered Withdraw
+  but not Approve, Reject or Export; `ApproveStr` and `ExportStr` sent anyway
+  with the drafter's own token are refused by the staff API's role table.
+- `compliance1` finds the report still a draft, with the same narrative and
+  evidence, approves it and exports it. The downloaded file is well-formed
+  XML, its SHA-256 is the one the AML service recorded, and its reference,
+  reason, indicator, transactions and client number are this report's.
+- After a page reload and a new token, the report is still "exported" with
+  that one export recorded.
+
+In both, no CSP or Trusted Types violation and no page error on the way; each
+person signs out through Keycloak.
 
 Earlier, for #136, a one-off script did a similar run from the Docker host's
 network with `ignoreHTTPSErrors`; it found that sign-out needed
 `form-action 'self' https://localhost:8543` in the console's CSP (Keycloak
 answers the logout POST with a redirect, and Chromium applies `form-action`
-to it). Not covered by `make console-e2e`: the AML and STR screens (no AML
-service in compose; in the #136 run they showed `Refused (unavailable)`).
+to it).
+
+Not covered by `make console-e2e`: rejecting or withdrawing a report, closing
+an alert, the screening queue, and the AML service's own refusals
+(`SEPARATION_OF_DUTIES`, `NOT_COMPLIANCE_OFFICER`). The analyst's approval is
+refused by the role table before it reaches the AML service, and the realm has
+only one compliance officer, so no one there both drafts and may approve; the
+AML integration tests and `make prove` cover those refusals. The file is
+checked for form and content, not against the goAML schema, and it is not
+filed anywhere.
 
 ## Demo-grade, on purpose
 

@@ -1,22 +1,20 @@
 # Phase 2 gate: Customers
 
-**Gate verdict: NOT PASSED, with every criterion in this document met.**
+**Gate verdict: PASSED on 2026-12-22.** Every criterion below is met.
 Every build task is merged, customer events with no personal data are
 merged (PR #167), the README status for phase 2 is merged (PR #115), and
 all four phase 2 harness scenarios pass, each with its negative control
 caught. Customers now verifies the customer token itself (PR #202). The
-verdict stays NOT PASSED only for what this repository cannot show: the
-plan's gate asks that "the README and both pages" say what is true, and the
-pages are not in this repository, so they were not checked; and the plan
-ends each gate with the owner's review of the phase. Issue #24 (P2.9) is
-open.
+plan ends each gate with the owner's review of the phase; the owner accepted
+it on 2026-12-22. Passing does not remove what is simulated or the known
+gaps, both listed below.
 
 Last verified: 2026-12-22, against `develop` at `23d48ae`. Code and test
 names were read on that commit. `make prove` on it: [output](README.md#make-prove-on-develop-at-23d48ae).
 CI's proof harness job passed on the same tree (PR #194's final run), with
 all four phase 2 scenarios PASS. `make smoke` and `make demo-full` passed on
 GitHub's Linux runners on the same tree (`.github/workflows/stack.yml`, PR
-#194), and run nightly on develop once stack.yml is on `main`
+#194), and run nightly on develop
 ([how these were checked](README.md#how-these-were-checked)).
 
 Tasks: P2.1 to P2.9 (issues #16 to #24). Plan:
@@ -61,7 +59,7 @@ with a published list fixture, and a log search showing no raw ID numbers.
 | Harness scenario p2-customer-isolation | MET on develop (PRs #140, #160, #202) | CI's `make prove` on `23d48ae`'s tree: 19/19 checks, PASS (17 on `4f8592f`; PR #202 added the token checks in `internal/prove/gate_p2.go`) |
 | Negative control fails as it should | MET on develop | Each of the four scenarios reported `control caught` in CI on `23d48ae`'s tree: a rejected ID check, the potential-match customer, the second person's approval, and a resolver that trusts the actor string as a customer id |
 | README says what is true | MET on develop (PR #115) | The README's phase 2 rows ("Built", with the gate scenarios named) match the code on `23d48ae` |
-| "Both pages" say what is true (the plan's gate) | NOT CHECKED | The plan does not say which pages, and none is in this repository |
+| "Both pages" say what is true (the plan's gate) | MET (2026-12-22), outside this repository | The two explainer pages, "Mizan platform overview" and "Mizan in plain words", were rewritten for v1.0 and state what is built, simulated and open. They are kept by the owner, not in this repository, so a reviewer cannot check them from here |
 
 ## Reproduce
 
@@ -91,7 +89,7 @@ make up && make smoke
 
 ## Known gaps and open decisions
 
-- Issue #24 (P2.9) is open. Issue #23 (P2.8) is closed.
+- Issues #23 (P2.8) and #24 (P2.9) are closed.
 - #169 (closed): the low-severity hardening from the review of #160 and #162
   is merged (PRs #171, #192, #193). Its residual risk, bulk originator reads,
   is detected, not prevented: customers counts originator reads at

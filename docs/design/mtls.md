@@ -32,4 +32,15 @@ RPC without a row, or a policy caller without a certificate, fails the test.
 The customers and payments servers run with stub handlers (the matrix is about
 the transport and authz layers); only the ledger write check uses a database.
 
+`TestReconciliationFeedOnlyRecon` and `TestResolveAccountOnlyPayments` pin the
+two reads that must stay with one certificate each: payments' reconciliation
+feed (`recon`) and customers' account lookup by IBAN (`payments`).
+
+`scripts/certs.sh` also issues `otherbank`, which is not a Mizan service: it is
+the rail simulator's second participant, used by the smoke and the demo to send
+money as another bank. The same local CA signs it, so what keeps it out of
+Mizan is the policy tables (the matrix runs it against every RPC) and the
+callback's peer name, not the CA. A real rail's participants would come from
+the rail's own CA.
+
 Run: `go test -race ./internal/mtlsmatrix/... ./internal/platform/mtls/...`

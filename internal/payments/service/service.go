@@ -57,6 +57,7 @@ type Store interface {
 	Complete(ctx context.Context, id db.Identity, ref store.KeyRef, r store.Response) (store.IdempotencyKey, error)
 	GetPaymentByUETR(ctx context.Context, id db.Identity, uetr string) (store.Payment, error)
 	SetRailStatus(ctx context.Context, id db.Identity, u store.RailStatusUpdate) (store.Payment, error)
+	RecordRefusal(ctx context.Context, id db.Identity, paymentID uuid.UUID, reason string) (store.Payment, error)
 	GetPayee(ctx context.Context, id db.Identity, payeeID uuid.UUID) (store.Payee, error)
 	ListCustomerPayments(ctx context.Context, id db.Identity, customerID uuid.UUID, accountIDs []uuid.UUID,
 		after store.PageCursor, limit int32) ([]store.Payment, error)
@@ -136,12 +137,9 @@ type ResolvedAccount struct {
 // not a Mizan account.
 var ErrAccountNotFound = errors.New("payments: no Mizan account has this IBAN")
 
-// AccountResolver finds the Mizan account an IBAN names. The customers
-// service has no such RPC yet (docs/design/payments.md, "Needed from
-// customers"); until it does, inbound payments are stored but not credited
-// in a deployment, and the tests use a resolver over the customers
-// database. Errors other than ErrAccountNotFound are a lookup that did not
-// work and is tried again.
+// AccountResolver finds the Mizan account an IBAN names; NewAccountResolver
+// asks the customers service. Errors other than ErrAccountNotFound are a
+// lookup that did not work and is tried again.
 type AccountResolver interface {
 	ResolveAccount(ctx context.Context, actor, iban string) (ResolvedAccount, error)
 }

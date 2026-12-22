@@ -106,8 +106,9 @@ Rules the database enforces beyond the table:
 - An outbound payment settles only with `ACSC`, and is **never voided after
   `ACSC`**.
 - From `sent` or `unknown`, `voided` needs `RJCT`. From `held` (the rail
-  refused the submission outright, so it never had it) a void needs only a
-  reason code.
+  refused the submission outright, so it never had it, or customers refused
+  the originator) a void needs the refusal on record first (`refused_reason`,
+  00007, MP015), and a payment with one can only be voided.
 - `rejected` and `voided` need a `reason` code (never free text).
 - An outbound payment's hold is placed only for a live payee screened `clear`
   (MP006).
@@ -357,26 +358,13 @@ after the ledger posted, finished by a retry after the lease and by
 `RecoverStale` (one posting each); authorisation refusals; paging; and the
 captured logs searched for IBANs, names, contact data and the reference text.
 
-### Needed from customers (additive, not made here)
+### An IBAN as the creditor of an internal transfer
 
-Resolving a Mizan creditor IBAN needs, in `mizan.customers.v1`:
-
-```proto
-// ResolveAccount returns the Mizan account an IBAN belongs to. Payments only.
-rpc ResolveAccount(ResolveAccountRequest) returns (ResolveAccountResponse);
-
-message ResolveAccountRequest { string iban = 1; }
-message ResolveAccountResponse {
-  string customer_id = 1;
-  CustomerAccount account = 2;          // ledger_account_id, iban_masked, currency, product_code
-  CustomerStatus customer_status = 3;
-}
-// ErrorReason: ACCOUNT_NOT_FOUND = 14 (NOT_FOUND), no such Mizan IBAN.
-```
-
-with a policy row `{payments, prove}` (the IBAN is already plaintext and unique
-in `customer_accounts`, so it is one indexed read). Payments would resolve the
-IBAN before Begin (a read), store the creditor account id, and put the IBAN in
+Not built. customers' `ResolveAccount` exists since P3.6 but refuses a
+customer actor, and an internal transfer acts as the customer, so a creditor
+IBAN is still UNIMPLEMENTED (decision 20). Building it means deciding what one
+customer may learn about another from an IBAN. Payments would resolve it
+before Begin (a read), store the creditor account id, and put the IBAN in
 neither the payment row (internal payments have no counterparty columns) nor
 the logs.
 
@@ -450,7 +438,8 @@ with the payment in `Begin`.
 |---|---|---|---|
 | `created`, no approval | key claimed, payment row committed | KYC, status, account, payee clear, limits → approval (request, retry, recovery) | refusal → `rejected` + key `failed` |
 | `created`, approved | approval committed (00003: no hold without it) | `CreateHold` (no `expires_at`), then record `held` | funds/frozen → `rejected` + key `failed`; ok → `held` |
-| `held` | hold in the ledger, maybe at the rail (crash after send) | customers `GetPaymentOriginator`, then submit pacs.008 | customers silent → stays `held`, nothing sent (`UNAVAILABLE`); originator refused → `VoidHold` → `voided` (`originator_<cause>`), nothing sent; 202 → `sent`; no answer/5xx/408/429/409 → `unknown`; other 4xx or unbuildable → `VoidHold` → `voided` (`rail_refused` / `message_invalid`) |
+| `held` | hold in the ledger, maybe at the rail (crash after send) | customers `GetPaymentOriginator`, then submit pacs.008 | customers silent → stays `held`, nothing sent (`UNAVAILABLE`); originator refused → refusal recorded (`originator_<cause>`), nothing sent; 202 → `sent`; no answer/5xx/408/429/409 → `unknown`; other 4xx or unbuildable → refusal recorded (`rail_refused` / `message_invalid`) |
+| `held` + refusal recorded | refused; the hold may already be released | `VoidHold`, then record `voided` with that reason (request, retry, recovery); neither customers nor the rail is asked again | `voided` |
 | `held`/`sent`/`unknown` + ACSC recorded | rail settled | `SettleHold` into the settlement account → `settled` (callback, retry, recovery) | `settled` |
 | `held`/`sent`/`unknown` + RJCT recorded | rail rejected | `VoidHold` → `voided` (`rail_rejected`) | `voided` |
 | `sent` | rail acknowledged | wait for pacs.002; after the lease with no final status → `unknown` (recovery) | |
@@ -474,7 +463,8 @@ so two concurrent reports serialise and the loser re-reads.
 |---|---|---|---|
 | `created`, `rejected` (never sent) | incident | incident | incident |
 | `held` / `sent` / `unknown`, no final status | record, settle → `settled` (late ACSC after `unknown` settles) | record, void → `voided` | record; `held`/`unknown` → `sent` |
-| same, ACSC recorded | duplicate; finish the settle if a crash left it | **incident** (conflicting final), not applied | stale, ignored |
+| `held`, refusal recorded | **incident** (`acsc_after_refusal`), not applied | ignored | ignored |
+| `held` / `sent` / `unknown`, ACSC recorded | duplicate; finish the settle if a crash left it | **incident** (conflicting final), not applied | stale, ignored |
 | same, RJCT recorded | **incident**, not applied | duplicate; finish the void if left | stale, ignored |
 | `settled` / `returned` | duplicate, ignored | **incident: RJCT after ACSC**, refused and logged | stale (out of order), ignored |
 | `voided` after RJCT | **incident: ACSC after void** | duplicate | stale |
@@ -516,9 +506,11 @@ inquiry the rail offers (resubmission).
 | `held` recorded, not sent (`before_send`) | `held`, key in progress | recovery or retry sends once | 1 | 1 |
 | customers does not answer `GetPaymentOriginator` | `held`, key in progress, nothing sent | retry or recovery asks again, then sends | 1 | 0, then 1 |
 | customers refuses the originator (account not theirs, frozen, suspended, closed, KYC lapsed) | `voided` (`originator_<cause>`), hold released, key completed | answer replayed | 1 (voided) | 0 |
-| sent, answer not recorded (`after_send`) | `held`; rail has the UETR | resubmits the same UETR: rail answers 202 without processing again; its pacs.002 settles | 1 | 1 (one record, position debited once) |
+| sent, answer not recorded (`after_send`) | `held`; rail has the UETR | resubmits the same UETR: rail answers 202 without processing again; its pacs.002 settles. **Known risk:** if customers refuses the originator before that resubmission, the payment is voided although the rail has it: the bank pays and the customer is not charged (decision 68, #219) | 1 | 1 (one record, position debited once) |
 | submission timed out / 5xx | `unknown`, hold kept | poll resubmits until the rail answers | 1 | ≤1 |
 | rail refused the message (4xx, not 409) from `held` | `voided` | answer replayed | 1 (voided) | 0 |
+| refusal recorded, hold not released (`after_refusal`) | `held`, refused | releases the hold, `voided`; nothing sent or asked | 1 (voided) | 0 |
+| hold released after a refusal, not recorded | `held`, refused | `VoidHold` replays, then `voided`; nothing sent or asked | 1 (voided) | 0 |
 | pacs.002 recorded, ledger step not done | final rail status in `held`/`sent`/`unknown` | callback re-delivery, retry or recovery finishes with the same settle/void key | 1 | 1 |
 | ledger settled, not recorded | as above | `SettleHold` replays, then `settled` | 1 settle | 1 |
 | payment past `held`, key not completed | key in progress | retry or recovery completes it | 1 | 1 |
@@ -552,6 +544,48 @@ recovery sends once); and the originator refused after the hold (customer
 suspended: `voided`, `originator_customer_suspended`, hold voided, nothing at
 the rail, the refusal audited). The no-PII log check now includes every
 customer's name.
+
+#### Model-based saga test
+
+`TestSagaModel` plays random sequences against the real payments service over
+gRPC, the real ledger and customers services and their databases, with a
+scripted rail, and after every step compares them with a small model
+(`saga_model_test.go`). The model is written from the tables of this note, not
+from the code or the migrations.
+
+- **Steps**: outbound payments and internal transfers (one or four copies at
+  once), retries, a key reused for another request, pacs.002 (ACSC, RJCT,
+  PDNG, ACCP; repeated, late, contradicting, or never delivered), pacs.004,
+  the clock passing every lease, recovery passes, and an ACSC racing a
+  recovery pass.
+- **Faults**, for one step: the ledger down, refusing writes, or committing
+  and losing the answer; customers down or refusing the originator; the rail
+  refusing, dropping, or timing out with or without having taken the payment;
+  a crash at four points of the saga.
+- **After every step**: state, rail status, recorded refusal, key, approval,
+  return, holds, settlements, releases and postings of every payment; posted,
+  held and available balance of both customers; the recorded history, only
+  through allowed transitions; at most one charge; no open hold on a finished
+  payment; one settlement for a settled one; one UETR and amount at the rail,
+  and never a released hold for a payment the rail has.
+- **At rest**: faults stop, the rail answers, recovery runs. Every payment and
+  key is final, the rail and Mizan agree on each payment, and the ledger nets
+  to zero.
+
+A failure prints the seed and a shortened sequence. The normal run is 20
+sequences of 40 steps; `SAGA_MODEL_SEED`, `SAGA_MODEL_SEQUENCES`,
+`SAGA_MODEL_STEPS` and `SAGA_MODEL_FIRST` change it. Two permanent controls
+must be caught: a saga that repeats its ledger requests under new ids, and one
+that releases a hold without having recorded the refusal.
+
+The model plays the known risk of decision 68 (#219) and does not hide it: a
+payment refused after a crashed send is marked, must end `voided`, is excused
+only from the two checks it breaks (no released hold for a payment the rail
+has, and agreement with the rail at rest), and is counted in the test's output
+as `KNOWN RISK #219`.
+
+Left out: the fraud rules (switched off), inbound payments, KYC and payee
+changes, the rail simulator and the HTTP callback, and other currencies.
 
 ### Configuration (cmd/payments)
 
@@ -621,6 +655,86 @@ is outside Mizan. Every resubmission rebuilds the same message: the name is
 not changeable through any RPC and the IBAN belongs to the account, and the
 rail's duplicate fingerprint uses IBANs, not names, anyway.
 
+### KYC expiring while a payment waits
+
+What happens today, as the harness scenario p3-kyc-expiry asserts it. KYC runs
+out at its record's `expires_at`; the customers service's expiry job then
+suspends the customer. The originator read looks at the date itself, so the
+job does not have to have run.
+
+| Payment when KYC runs out | What happens |
+|---|---|
+| outbound, held, not sent | not sent: `voided` (`originator_kyc_not_verified`, or `originator_customer_suspended` after the job), hold released (decision 52) |
+| outbound, `sent` | finishes on the rail's answer: the rail has it |
+| outbound, `unknown` | stays `unknown` with its hold; every recovery pass is refused the originator and logs an incident (decision 54). A late pacs.002 still finishes it, and once KYC is renewed recovery asks the rail again |
+| internal, approved | finishes: it is never decided again |
+| internal, not decided | `rejected`, `kyc_not_verified` |
+| new | refused, `KYC_NOT_VERIFIED` |
+
+Two limits. `GetKycStatus` answers with the stored state, not the date, so
+between the expiry and the job's next run (`MAINTENANCE_INTERVAL`) a new
+internal transfer still goes through (read in the code, not tested). And a
+payment held by a crash right after its send is voided although the rail has
+it, and the customer is not charged (decision 68, #219).
+
+### Known gaps
+
+Both are reproduced by skipped tests in `saga_known_gaps_test.go`
+(`SAGA_KNOWN_GAPS=1` runs them, and they fail). Neither is fixed.
+
+- **A hold released because the payee changed.** `CreateHold` succeeds, then
+  the payee's screening changes, so the database refuses `created -> held` and
+  the saga releases the hold and rejects the payment. If the ledger's answer
+  to the release is lost, the payment stays `created` and approved. If the
+  payee is cleared again before the next attempt, `CreateHold` replays the
+  same, released, hold and the payment is sent without one: decision 67's
+  defect, one step earlier.
+- **Blocked payments can starve recovery.** A pass takes the 100 open payments
+  unchanged longest. An `unknown` payment whose originator is refused, or whose
+  resubmission the rail refuses, is looked at and not changed, so it stays at
+  the front. A hundred of them keep recovery from every other payment.
+
+### Migration 00007: the refusal before the release
+
+`payments.payments.refused_reason` (a reason code, set once, MP008): a held
+outbound payment was refused, and why. Written before `VoidHold` is called.
+A trigger enforces the order (MP015):
+
+- it is recorded only in `held`, and only while the rail has given no status;
+- a payment that has it takes no rail status and moves only to `voided`, with
+  the same reason;
+- `held -> voided` without it is refused, except on a recorded RJCT.
+
+It is a column and not a state: a state would change the public
+`PaymentState`, and until its hold is released the payment is held as far as
+the customer can tell. It is not the `reason` column, which by its constraint
+only a rejected or voided payment has. App: UPDATE of the column; reader and
+auditor SELECT. The API does not return it; `reject_reason` appears when the
+payment is `voided`, as before.
+
+**What it fixes.** The hold used to be released first and the void recorded
+second. If the ledger's answer was lost, or the process died, between the
+two, the payment stayed `held` and recovery decided again. When the refusal
+had gone away meanwhile (KYC renewed, a freeze lifted, a rail that now takes
+the message) it sent a payment whose hold was gone: the rail settled,
+`SettleHold` answered HOLD_NOT_OPEN, and the customer was never charged.
+
+**Two attempts at once.** The key's lease normally keeps one attempt per
+payment. If a slow one overlaps another, whoever records first decides: a
+rail status recorded first stops the refusal (the payment goes on from that
+status), and a refusal recorded first stops the status. An attempt that got a
+202 for a payment refused meanwhile logs the incident `sent_after_refusal`
+and finishes the void, and an ACSC then is `acsc_after_refusal` or, once
+voided, `acsc_after_void`: the money has left, the customer is not charged,
+and a person must act.
+
+**What it does not fix.** It stops a refused payment from being sent later. A
+payment that was already sent, by an attempt that died before recording it,
+can still be refused and voided: decision 68.
+
+A payment left `held` by the old code with its hold already released is not
+found by the migration (the hold is the ledger's to know).
+
 ### A suspension racing the send (issue #169, item 2)
 
 The originator read and the send are two steps. customers checks the
@@ -636,7 +750,12 @@ a payment that did not leave in that first attempt is refused (`voided`, or
 send can slip. One case looks stopped but is not: a crash right after the
 send (`after_send` in the failure table) leaves the payment `held` although
 the rail has it, and recovery's second read, refused after the freeze, voids
-it (`originator_<cause>`) while the money still leaves.
+it (`originator_<cause>`) while the money still leaves. In that case the hold
+is released, so when the rail settles **the bank has paid and the customer is
+never charged**. The rail's ACSC is then an incident (`acsc_after_refusal` or
+`acsc_after_void`), which shows the loss and does not prevent it. It is a
+known risk of its own: decision 68,
+[issue #219](https://github.com/HassanRazaMuhammadTufail/mizan/issues/219).
 
 **Accepted, not closed** (decision 66). Closing it needs a lease that
 customers honours until payments reports the send (customers refuses to
@@ -700,7 +819,7 @@ hears 2xx.
 3. **Decide** (`decideInbound`): screen the debtor name against the UN list
    (`internal/payments/sanctions`, same engine and bands as customers'
    screening); resolve the creditor IBAN to a customer and account
-   (`AccountResolver`, the customers RPC proposed below); check the ledger
+   (`AccountResolver`, customers' `ResolveAccount`, below); check the ledger
    account (exists, customer class, open, currency). A refusal rejects (step
    5); otherwise `RecordInboundDecision` stores the customer, account and
    screening result, once (trigger, MP008), before any ledger call.
@@ -807,44 +926,40 @@ only.
 `SCREENING_UN_LIST` (path of the UN list XML; without it AddPayee answers
 `SCREENING_NOT_CONFIGURED` and inbound payments are stored, not credited),
 `RAIL_SUSPENSE_ACCOUNT_ID` (the ledger id of `suspense:AED`, seeded with a
-random id), `PAYEE_COOLING_OFF` (default 1h). No account resolver is wired:
-until customers offers `ResolveAccount`, a deployment stores inbound
-payments and credits none (decision 41).
+random id), `PAYEE_COOLING_OFF` (default 1h). The account resolver is always
+wired (over the customers connection). Inbound payments are credited only with
+`RAIL_URL`, `RAIL_SUSPENSE_ACCOUNT_ID` and `SCREENING_UN_LIST` all set: the
+command logs "inbound payments are credited" at start, or a warning naming
+what is missing, and then only stores them (`TestInboundWiring`). A configured
+list that cannot be read stops the start. In compose, `make service-env`
+writes the suspense account id and the repository's synthetic UN list is
+mounted.
 
-### Needed from the ledger (migration 00004, not made here)
+### From the ledger (its migration 00004)
 
-`payment_in` cannot touch the suspense class and no code moves money into
-suspense for payments, so:
+`payment_in` cannot touch the suspense class, so ledger migration
+`00004_codes_cards_products_suspense.sql` added the code `payment_suspense`
+(payments, posted; customer, settlement and suspense accounts). `customer` is
+in the classes so the later release (suspense → customer) uses the same code.
 
-```sql
--- +goose Up
-INSERT INTO ledger.txn_codes VALUES
- ('payment_suspense', 'Inbound payment held in suspense while compliance reviews it, or released from it',
-  '{payments}', '{posted}', '{customer,settlement,suspense}');
--- +goose Down
-DELETE FROM ledger.txn_codes WHERE code = 'payment_suspense';
-```
+### From customers: ResolveAccount
 
-`customer` is in the classes so the later release (suspense → customer) uses
-the same code. The tests insert exactly this row.
+`ResolveAccount(iban)` returns the customer id, the account (ledger account
+id, masked IBAN, currency, product code) and the customer's status
+(customers.md, "Account by IBAN"): payments' certificate only, no customer
+actor, audited and counted there. The status is needed to return money sent to
+a closed customer (AC04).
 
-### Needed from customers (additive, not made here)
+`NewAccountResolver` (`internal/payments/service/resolver.go`) turns the answer
+into credit, return or wait. A return cannot be undone, so only customers' own
+answer causes one:
 
-```proto
-// ResolveAccount finds the customer account with a Mizan IBAN, for crediting
-// an inbound payment. Policy {payments}; NOT_FOUND ACCOUNT_NOT_FOUND.
-rpc ResolveAccount(ResolveAccountRequest) returns (ResolveAccountResponse);
-message ResolveAccountRequest { string iban = 1; }
-message ResolveAccountResponse {
-  string customer_id = 1;
-  CustomerAccount account = 2;      // ledger_account_id, iban_masked, currency, product_code
-  CustomerStatus customer_status = 3;
-}
-```
-
-Payments needs the customer status to return to a closed customer (AC04).
-The tests use `customersDBResolver`, which reads exactly these columns from
-the customers database.
+| customers answers | Payment |
+|---|---|
+| an account, customer pending, active or suspended | decided on the ledger account, as above |
+| an account, customer closed | returned, AC04 |
+| NOT_FOUND with reason `ACCOUNT_NOT_FOUND` | returned, AC01 |
+| unavailable, too slow, any other status or reason, NOT_FOUND without the reason, an incomplete answer or a status this build does not know | stays `created`; recovery asks again |
 
 ### Tests
 
@@ -860,6 +975,12 @@ outbound returned by the other bank through the rail credits the customer
 back once, also with eight concurrent redeliveries; returns for unknown,
 voided or over-amount payments are incidents; logs searched for IBANs,
 names and remittance. Store tests cover the 00004 rules.
+`TestInboundWithCustomersOverMTLS` runs the resolver against a customers
+server set up as `cmd/customers` does (mutual TLS, caller from the
+certificate): credited, eight redeliveries credited once, unknown IBAN AC01,
+the customers server stopped (nothing decided, posted or returned) and started
+again (recovery credits once). `TestAccountResolver` covers the table above.
+`make smoke` does the first and third on the running stack.
 
 ## Payees (P3.7)
 
@@ -1146,7 +1267,7 @@ Down revokes it and drops the schema.
 
 | Role | payments | payees | idempotency_keys | payment_events, transitions | audit_log |
 |---|---|---|---|---|---|
-| app | SELECT; INSERT of the fields it supplies; UPDATE of state, ledger ids, rail status, reason | SELECT; INSERT; UPDATE of screening and `deleted_at` | SELECT; INSERT; UPDATE of state, response, payment id, `locked_at`; DELETE (expired only) | SELECT | SELECT; rows only through `audit()` |
+| app | SELECT; INSERT of the fields it supplies; UPDATE of state, ledger ids, rail status, reason, refused reason | SELECT; INSERT; UPDATE of screening and `deleted_at` | SELECT; INSERT; UPDATE of state, response, payment id, `locked_at`; DELETE (expired only) | SELECT | SELECT; rows only through `audit()` |
 | reader | masked columns only | masked columns only | no hash or response | SELECT | none |
 | auditor | as reader | as reader | as reader | SELECT | SELECT, `verify_audit()` |
 
@@ -1160,7 +1281,9 @@ MP002 idempotency key final or set-once; MP003 identity missing; MP004
 not yet expired; MP006 payee not usable; MP007 return not allowed; MP008
 set-once field; MP009, MP010, MP011 single, daily, monthly limit exceeded;
 MP012 approval not allowed, or an internal payment settled without one;
-MP014 fraud decision not allowed, or an approval without a fraud `allow`.
+MP014 fraud decision not allowed, or an approval without a fraud `allow`;
+MP015 a refused payment can only be voided, and a held one only once its
+refusal is recorded (or on RJCT).
 
 `payment_approvals` (00002): app SELECT and INSERT of the three limits only
 (customer, currency, amount, day and totals are set by the trigger); reader
@@ -1234,8 +1357,9 @@ and auditor SELECT (no personal data in it).
     customer and send the Kong consumer as `x-mizan-client-id`.
 19. **Recovery finishes the key as the service that claimed it**, with actor
     `system:payments-recovery`, because keys are scoped by `mizan.service`.
-20. **IBAN creditors wait for a customers `ResolveAccount` RPC**; the contract
-    field exists and answers UNIMPLEMENTED until then.
+20. **An IBAN creditor of an internal transfer is not built**; the contract
+    field exists and answers UNIMPLEMENTED. `ResolveAccount` now exists, but
+    only for payments' own jobs (customers.md, "Account by IBAN").
 21. **`IDEMPOTENCY_KEY_REUSED` is INVALID_ARGUMENT** (the design's 422), where
     the ledger and customers use ALREADY_EXISTS.
 
@@ -1322,10 +1446,11 @@ and auditor SELECT (no personal data in it).
 40. **Cooling-off defaults to 1h in cmd/payments and 0 in tests.** It
     applies to the first payment only by construction (it is measured from
     the payee's `created_at`). Its value is a product decision.
-41. **Inbound is stored but not credited in deployment** until customers
-    offers `ResolveAccount` and the ledger has `payment_suspense`. This
-    supersedes decision 29: nothing is refused any more, and the rows wait
-    for recovery once both exist.
+41. **Inbound is credited in deployment** now that customers offers
+    `ResolveAccount` and the ledger has `payment_suspense`. If the suspense
+    account or the sanctions list is not configured it is still only stored,
+    never credited unscreened, and recovery decides it once they are. This
+    supersedes decision 29: nothing is refused.
 42. **The RPC is `DeletePayee`**, the name the 00001 store and the brief's
     "Remove/DeletePayee" allow; RemovePayee was not added as a second name.
 43. **A pacs.004 for an outbound payment that is not settled is an
@@ -1451,3 +1576,28 @@ and auditor SELECT (no personal data in it).
     `console/src/api/freeze.ts`, tested in `test/unit/freeze.test.ts` and the
     e2e test "a sanctions freeze lists ..."); staff ask the beneficiary bank
     for a return, booked as a pacs.004.
+67. **A refusal is recorded before the hold is released** (chosen by the owner
+    on 2026-12-22). `refused_reason` is written while the payment is still
+    `held`; then the hold is released; then `voided` is recorded. From the
+    first step on nobody is asked again and the database lets the payment
+    only be voided (00007, MP015). The other option was to check that the hold
+    is still open before every send: one more ledger call on every payment, a
+    check and a send that are still two steps, and the decision to refuse
+    still not on record. Tested in `refusal_integration_test.go`, by the
+    store test of 00007 and by the saga model.
+68. **A payment refused after a crashed send is a known risk** (accepted by the
+    owner on 2026-12-22, tracked in
+    [issue #219](https://github.com/HassanRazaMuhammadTufail/mizan/issues/219)).
+    The process dies right after the send, so the payment is still `held`
+    although the rail has it. Customers refuses the originator before recovery
+    runs (a freeze, a suspension, KYC run out). Recovery records the refusal,
+    releases the hold and voids the payment. The rail settles it: the bank has
+    paid and the customer is never charged. The ACSC is logged as an incident,
+    `acsc_after_refusal` or `acsc_after_void`. That detects the loss and does
+    not prevent it; recovering the money is manual ("Recovery path" above).
+    It needs both the crash, in the moment between the rail's answer and
+    recording it, and a new refusal before the next attempt. Possible fix, not
+    built: record "about to send" before the submission, and when a payment
+    that may have been sent is refused, keep its hold and move it to `unknown`
+    instead of voiding it. `TestKnownRiskRefusedAfterACrashedSend` records
+    today's behaviour.

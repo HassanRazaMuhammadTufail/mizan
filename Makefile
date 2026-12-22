@@ -63,7 +63,7 @@ export LEDGER_DAY_CLOSE_MANUAL LEDGER_DAY_CLOSE_EVERY
 
 .PHONY: ready help check lint test vuln secrets-scan proto-lint proto-breaking \
         schema-test concurrency-test secrets certs up up-core down \
-        kafka-up kafka-init kafka-ui kafka-check triage-live triage-fake edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
+        demo-officer kafka-up kafka-init kafka-ui kafka-check triage-live triage-fake edge-config edge-up edge-check console-test console-e2e console-gen-check migrate migrate-status ledger-login customers-login payments-login \
         eod-login aml-login cards-login recon-login ledger-dsn service-dsns service-env payments-env ledger-ready services-ready cards-up \
         jobs-build statements product-run eod-run recon-run smoke demo demo-full
 
@@ -171,6 +171,7 @@ service-dsns:
 # Ledger account ids the ledger migrations generate, read after migrating
 # into env files compose passes on (.secrets/, git-ignored):
 #   payments.env  RAIL_SETTLEMENT_ACCOUNT_ID   settlement:aani:AED
+#                 RAIL_SUSPENSE_ACCOUNT_ID     suspense:AED
 #   cards.env     CARDS_SETTLEMENT_ACCOUNT_ID  settlement:cards:AED
 #                 CARDS_SUSPENSE_ACCOUNT_ID    suspense:AED
 #   recon.env     RAIL_SETTLEMENT_ACCOUNT_ID   settlement:aani:AED
@@ -183,7 +184,7 @@ service-env:
 	  for v in "$$aani" "$$cards" "$$susp" "$$rsusp"; do \
 	    test -n "$$v" || { echo "service-env: a ledger account is missing (make migrate)"; exit 1; }; done; \
 	  umask 077; \
-	  echo "RAIL_SETTLEMENT_ACCOUNT_ID=$$aani" > .secrets/payments.env; \
+	  printf 'RAIL_SETTLEMENT_ACCOUNT_ID=%s\nRAIL_SUSPENSE_ACCOUNT_ID=%s\n' "$$aani" "$$susp" > .secrets/payments.env; \
 	  printf 'CARDS_SETTLEMENT_ACCOUNT_ID=%s\nCARDS_SUSPENSE_ACCOUNT_ID=%s\n' "$$cards" "$$susp" > .secrets/cards.env; \
 	  printf 'RAIL_SETTLEMENT_ACCOUNT_ID=%s\nSUSPENSE_ACCOUNT_ID=%s\n' "$$aani" "$$rsusp" > .secrets/recon.env; \
 	  echo "service-env: settlement:aani $$aani, settlement:cards $$cards, suspense $$susp, suspense:recon $$rsusp"
@@ -205,10 +206,22 @@ up: secrets certs ## Start the whole platform: core, cards, Kafka + AML, edge; b
 	@$(MAKE) --no-print-directory kafka-up
 	docker compose --profile events up -d --build aml
 	@$(MAKE) --no-print-directory ready NAME=aml PORT=$${AML_HTTP_PORT:-8186}
+	@$(MAKE) --no-print-directory demo-officer
 	docker compose --profile ai up -d --build aml-triage
 	@$(MAKE) --no-print-directory ready NAME=aml-triage PORT=$${AML_TRIAGE_HTTP_PORT:-8189}
 	@$(MAKE) --no-print-directory edge-up
 	@$(MAKE) --no-print-directory jobs-build
+
+# DEMO DATA: puts the realm's demo user compliance1 (its fixed id in
+# deploy/keycloak/mizan-staff-realm.json) in the register of who may approve a
+# suspicious transaction report, as the register's owner role. In a bank an
+# operator does this by hand (docs/design/aml.md, "Who may approve"). Running
+# it again changes nothing, so an officer who was revoked stays revoked.
+demo-officer: ## Demo data: let the demo user compliance1 approve STRs (make up runs it)
+	@docker compose --profile core exec -T postgres psql -U postgres -d aml -qX -v ON_ERROR_STOP=1 \
+	  -c "SET ROLE mizan_aml_owner" \
+	  -c "INSERT INTO aml.compliance_officers (actor) VALUES ('user:0198b000-0000-7000-8000-000000000002') ON CONFLICT (actor) DO NOTHING"
+	@echo "demo data: compliance1 is in the compliance officer register"
 
 up-core: secrets certs ## Start only the core: Postgres, OpenBao, ledger, customers, payments, the rail (no Kafka, cards, edge)
 	docker compose --profile core up -d --wait postgres openbao
@@ -263,7 +276,7 @@ recon-run: ## Run reconciliation: ARGS='run -date YYYY-MM-DD' (or show, suspense
 SMOKE_BASE = docker run --rm --network "container:$$(docker compose --profile core ps -q rail)" \
 	  -v "$(CURDIR)":/src:ro -w /src -v "$(CURDIR)/.certs:/certs:ro" \
 	  -v "$(CURDIR)/bin/smoke:/state" -v "$(CURDIR)/bin/statements:/statements:ro" \
-	  -v "$(CURDIR)/.secrets/payments_database_url:/run/secrets/payments_database_url:ro" \
+	  -v "$(CURDIR)/.secrets/customers_database_url:/run/secrets/customers_database_url:ro" \
 	  -v "$(CURDIR)/.secrets/cards_database_url:/run/secrets/cards_database_url:ro" \
 	  -v "$(CURDIR)/.secrets/openbao_cards_token:/run/secrets/openbao_cards_token:ro" \
 	  -v "$(CURDIR)/.secrets/customer_idp_rsa.key:/run/secrets/demo/customer_idp_rsa.key:ro" \

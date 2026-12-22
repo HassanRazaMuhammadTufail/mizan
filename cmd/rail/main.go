@@ -18,6 +18,8 @@
 //	                            the "simulators" certificate and the CA that
 //	                            every participant's certificate chains to
 //	HTTP_ADDR                   health endpoints and /debug/vars, default :8080
+//	TRACING_ENDPOINT            OTLP/gRPC collector host:port; empty (default) = tracing
+//	                            off, see docs/design/tracing.md
 //	LOG_LEVEL                   debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT            default 20s
 //
@@ -42,6 +44,7 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/rail"
 )
 
@@ -55,6 +58,7 @@ type railConfig struct {
 	LogLevel     slog.Level
 	HTTPAddr     string
 	Shutdown     time.Duration
+	Tracing      otel.Config // off unless TRACING_ENDPOINT is set (docs/design/tracing.md)
 }
 
 func loadConfig(args []string, lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (railConfig, error) {
@@ -75,6 +79,9 @@ func loadConfig(args []string, lookup func(string) (string, bool), readFile func
 	}
 	var problems []error
 	var err error
+	if c.Tracing, err = otel.LoadConfig(l); err != nil {
+		problems = append(problems, err)
+	}
 	if c.Seed, err = strconv.ParseInt(*seed, 10, 64); err != nil {
 		problems = append(problems, errors.New("seed (want an integer)"))
 	}
@@ -130,12 +137,16 @@ func run(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	log := logging.New(os.Stdout, "rail", c.LogLevel)
+	tracing, err := otel.Setup(ctx, "rail", c.Tracing, c.TLS)
+	if err != nil {
+		return err
+	}
+	log := logging.WithTrace(logging.New(os.Stdout, "rail", c.LogLevel))
 	slog.SetDefault(log)
 
 	r, err := rail.New(rail.Config{
 		Participants: c.Participants, Seed: c.Seed, TLS: c.TLS,
-		BusinessDate: c.BusinessDate, Logger: log,
+		BusinessDate: c.BusinessDate, Logger: log, Tracing: tracing,
 	})
 	if err != nil {
 		return err
@@ -152,6 +163,7 @@ func run(ctx context.Context, args []string) error {
 		ShutdownTimeout: c.Shutdown,
 		Logger:          log,
 		Handlers:        map[string]http.Handler{"/debug/vars": expvar.Handler()},
+		OnShutdown:      []func(context.Context) error{tracing.Shutdown}, // after Serve has drained the callbacks
 		Serve: func(ctx context.Context) error {
 			lc := net.ListenConfig{}
 			ln, err := lc.Listen(ctx, "tcp", c.Addr)

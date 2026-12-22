@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"go.opentelemetry.io/otel/trace"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
@@ -16,15 +17,18 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel/oteltest"
 )
 
-// testIBAN is never sent by a customers RPC; the check still looks for it.
+// testIBAN is what the ResolveAccount calls ask about (another bank's test
+// IBAN).
 const testIBAN = "AE070331234567890123456"
 
 // TestNoPersonalDataInCustomersSpans: traced CreateCustomer (success, replay,
-// duplicate refusal) and GetCustomer calls through the real service export no
+// duplicate refusal), GetCustomer and ResolveAccount calls through the real service export no
 // span that holds the test customer's name, Emirates ID, phone, email or
 // IBAN, in any attribute, event, link, status or name (ADR-007).
 func TestNoPersonalDataInCustomersSpans(t *testing.T) {
 	u := newUnit(t)
+	pii := &fakePii{}
+	u.svc.pii = pii
 	tracing, exp := oteltest.New("customers")
 	srv := NewGRPCServer(u.svc, ServerOptions{Logger: slog.New(slog.DiscardHandler), Extra: tracing.ServerOptions()})
 	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
@@ -56,6 +60,19 @@ func TestNoPersonalDataInCustomersSpans(t *testing.T) {
 	if _, err := cl.GetCustomer(ctx, &customersv1.GetCustomerRequest{CustomerId: created.GetCustomer().GetId()}); err != nil {
 		t.Fatal(err)
 	}
+	// ResolveAccount carries an IBAN in: found, unknown, invalid.
+	pay := metadata.AppendToOutgoingContext(trace.ContextWithSpan(t.Context(), root), ServiceHeader, Payments, ActorHeader, "system:rail")
+	pii.outcome = AccountResolved
+	if _, err := cl.ResolveAccount(pay, &customersv1.ResolveAccountRequest{Iban: testIBAN}); err != nil {
+		t.Fatal(err)
+	}
+	pii.outcome = AccountNotFound
+	if _, err := cl.ResolveAccount(pay, &customersv1.ResolveAccountRequest{Iban: testIBAN}); err == nil {
+		t.Fatal("an unknown IBAN resolved")
+	}
+	if _, err := cl.ResolveAccount(pay, &customersv1.ResolveAccountRequest{Iban: testIBAN + "7"}); err == nil {
+		t.Fatal("an invalid IBAN was accepted")
+	}
 	root.End()
 
 	// The server spans end just after the replies are sent.
@@ -68,12 +85,12 @@ func TestNoPersonalDataInCustomersSpans(t *testing.T) {
 				}
 			}
 		}
-		if servers >= 4 {
+		if servers >= 7 {
 			break
 		}
 	}
-	if servers < 4 {
-		t.Fatalf("want 4 server spans, got %d", servers)
+	if servers < 7 {
+		t.Fatalf("want 7 server spans, got %d", servers)
 	}
 	dump := fmt.Sprintf("%+v", exp.GetSpans())
 	for _, v := range []string{testName, "Mariam", "Hashimi", testMobile, "501234567", testEmail, "mariam.alhashimi",

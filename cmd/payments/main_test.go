@@ -1,15 +1,21 @@
 package main
 
 import (
+	"crypto/tls"
 	"errors"
 	"io"
 	"log/slog"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/fraud"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/customersclient"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/ledgerclient"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/railclient"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/service"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/usertoken/usertokentest"
 )
@@ -272,5 +278,71 @@ func TestConfigTracing(t *testing.T) {
 	if _, err = loadPaymentsConfig(env(with(map[string]string{"TRACING_ENDPOINT": "http://otel"})), noFiles); err == nil ||
 		!strings.Contains(err.Error(), "TRACING_ENDPOINT") {
 		t.Errorf("bad endpoint: %v", err)
+	}
+}
+
+// TestInboundWiring: what this command builds from its settings credits
+// inbound payments only with the rail, the suspense account and the sanctions
+// list all set; without any one of them they are stored, and the warning
+// names what is missing.
+func TestInboundWiring(t *testing.T) {
+	const list = "../../internal/screening/testdata/un_list.xml"
+	full := map[string]string{"RAIL_URL": "https://rail:8443", "RAIL_BIC": "MIZNAEA0XXX",
+		"RAIL_SETTLEMENT_ACCOUNT_ID": "01900000-0000-7000-8000-000000000001",
+		"RAIL_SUSPENSE_ACCOUNT_ID":   "01900000-0000-7000-8000-000000000002",
+		"COUNTERPARTY_REF_KEY":       refKey, "SCREENING_UN_LIST": list}
+	for name, tc := range map[string]struct {
+		without string
+		missing []string
+	}{
+		"everything set":        {"", nil},
+		"no suspense account":   {"RAIL_SUSPENSE_ACCOUNT_ID", []string{"RAIL_SUSPENSE_ACCOUNT_ID"}},
+		"screening not set":     {"SCREENING_UN_LIST", []string{"SCREENING_UN_LIST"}},
+		"no rail, so no config": {"RAIL_URL", []string{"RAIL_URL", "RAIL_SUSPENSE_ACCOUNT_ID"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kv := with(full)
+			delete(kv, tc.without)
+			pc, err := loadPaymentsConfig(env(kv), noFiles)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := inboundMissing(pc); !slices.Equal(got, tc.missing) {
+				t.Fatalf("missing %v, want %v", got, tc.missing)
+			}
+			customers, conn, err := customersclient.Dial("customers:9090", nil) // lazy: never dialled
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.Close() }()
+			deps := service.Deps{Store: (*store.Store)(nil), Ledger: (*ledgerclient.Client)(nil), Identity: service.MetadataIdentity{}}
+			if err := customersDeps(&deps, pc, customers, slog.New(slog.DiscardHandler)); err != nil {
+				t.Fatal(err)
+			}
+			if pc.Rail.URL != "" {
+				rc, err := railclient.New(pc.Rail.URL, &tls.Config{MinVersion: tls.VersionTLS13}, time.Second)
+				if err != nil {
+					t.Fatal(err)
+				}
+				deps.Rail, deps.RailConfig = rc, pc.Rail.Service
+			}
+			svc, err := service.New(deps)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if svc.InboundEnabled() != (tc.missing == nil) {
+				t.Fatalf("inbound enabled %v with %v missing", svc.InboundEnabled(), tc.missing)
+			}
+		})
+	}
+
+	// A list that is configured but cannot be read stops the start: it never
+	// becomes "no screening".
+	pc, err := loadPaymentsConfig(env(with(map[string]string{"SCREENING_UN_LIST": "/nowhere.xml"})), noFiles)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := customersDeps(&service.Deps{}, pc, nil, slog.New(slog.DiscardHandler)); err == nil {
+		t.Fatal("started without the configured sanctions list")
 	}
 }

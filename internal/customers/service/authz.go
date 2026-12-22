@@ -45,7 +45,8 @@ const (
 // CustomersPolicy is which service may call which RPC (ADR-007, "Who may do
 // what"). Personal data in full goes only to the console, and every such
 // read is audited; payments and AML see KYC state and limits, and payments
-// gets one payment's originator (name, IBAN), audited per call.
+// gets one payment's originator (name, IBAN) and the account behind an IBAN,
+// each audited per call.
 //
 //	RPC                 onboarding console payments aml prove
 //	CreateCustomer           x         -       -      -    x
@@ -63,6 +64,7 @@ const (
 //	ListCustomerChanges      -         x       -      -    -
 //	ResolveCustomerActor     x         -       x      -    x
 //	GetPaymentOriginator     -         -       x      -    -
+//	ResolveAccount           -         -       x      -    -
 //	grpc.health.v1.Health/*  any client with a verified certificate
 //	gRPC reflection          the same (only with GRPC_REFLECTION=true)
 //
@@ -101,6 +103,11 @@ func CustomersPolicy() Policy {
 		// name and IBAN a pacs.008 must carry. Payments alone, audited per
 		// call; not even prove, which drives payments instead.
 		customersv1.CustomerService_GetPaymentOriginator_FullMethodName: {Payments},
+
+		// The account a Mizan IBAN belongs to, to credit an inbound payment.
+		// Payments alone, audited and counted per call; the handler refuses a
+		// customer actor.
+		customersv1.CustomerService_ResolveAccount_FullMethodName: {Payments},
 
 		healthpb.Health_Check_FullMethodName: {AnyService},
 		healthpb.Health_List_FullMethodName:  {AnyService},

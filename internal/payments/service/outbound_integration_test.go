@@ -18,8 +18,10 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	customersv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/customers/v1"
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/customers/customerserr"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/fraud"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iban"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
@@ -72,7 +74,8 @@ func (r *railEnv) ServeHTTP(w http.ResponseWriter, req *http.Request) {
 func newOutboundEnv(t *testing.T) *env { return newOutboundEnvTraced(t, nil) }
 
 // newOutboundEnvTraced is newOutboundEnv with tracing as in newEnvTraced,
-// including the rail client's HTTP transport.
+// including the rail client's HTTP transport, the rail itself and the callback
+// endpoint (one Provider for both services: the spans are told apart by name).
 func newOutboundEnvTraced(t *testing.T, tp *otel.Provider) *env {
 	t.Helper()
 	if testing.Short() {
@@ -98,7 +101,7 @@ func newOutboundEnvTraced(t *testing.T, tp *otel.Provider) *env {
 			{BIC: mizanBIC, Name: "payments", CallbackURL: cb.URL},
 			{BIC: otherBIC, Name: "otherbank"},
 		},
-		Seed: 1, TLS: railFiles, HangMax: 5 * time.Second, OutOfOrderGap: 30 * time.Millisecond,
+		Seed: 1, TLS: railFiles, HangMax: 5 * time.Second, OutOfOrderGap: 30 * time.Millisecond, Tracing: tp,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -132,32 +135,42 @@ func newOutboundEnvTraced(t *testing.T, tp *otel.Provider) *env {
 		t.Fatal(err)
 	}
 	e := newEnvTraced(t, tp, func(e *env, d *Deps) {
+		cc, ok := d.Customers.(*customersclient.Client)
+		if !ok {
+			t.Fatalf("customers client %T", d.Customers)
+		}
 		e.originators = &originatorSwitch{Customers: d.Customers}
 		d.Customers = e.originators
 		d.Rail = toggleRail{Rail: rc, down: &e.returnsDown}
 		d.RailConfig = RailConfig{BIC: mizanBIC, SettlementAccountID: uuid.MustParse(e.settlement),
 			SuspenseAccountID: e.openSuspense(t)}
-		d.Accounts = flakyResolver{AccountResolver: customersDBResolver{db: e.cdb.Super}, down: &e.lookupDown}
+		d.Accounts = flakyResolver{AccountResolver: NewAccountResolver(cc), down: &e.lookupDown}
 		d.Sanctions = testSanctions(t)
 	})
-	h := e.svc.RailCallbackHandler("simulators")
+	h := tp.HTTPHandler(e.svc.RailCallbackHandler("simulators"), "POST /")
 	r.handler.Store(&h)
 	e.rail = r
 	return e
 }
 
 // originatorSwitch counts GetPaymentOriginator calls and can make them fail
-// as if the customers service were down.
+// as if the customers service were down, or refuse as it refuses a frozen
+// customer.
 type originatorSwitch struct {
 	Customers
-	down  atomic.Bool
-	calls atomic.Int64
+	down   atomic.Bool
+	refuse atomic.Bool
+	calls  atomic.Int64
 }
 
 func (c *originatorSwitch) PaymentOriginator(ctx context.Context, actor string, cid, acct, pid uuid.UUID) (customersclient.Originator, error) {
 	c.calls.Add(1)
 	if c.down.Load() {
 		return customersclient.Originator{}, status.Error(codes.Unavailable, "customers is down")
+	}
+	if c.refuse.Load() {
+		return customersclient.Originator{}, customerserr.WithMetadata(codes.FailedPrecondition,
+			customersv1.ErrorReason_ERROR_REASON_ORIGINATOR_NOT_ALLOWED, "refused by the test", map[string]string{"cause": "customer_frozen"})
 	}
 	return c.Customers.PaymentOriginator(ctx, actor, cid, acct, pid)
 }

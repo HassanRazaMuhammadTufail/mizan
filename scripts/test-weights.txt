@@ -2,10 +2,11 @@
 # scripts/test-shard.sh uses them only to balance CI's test shards. A package
 # missing here (a new one) weighs 5 and is still tested; refresh with
 # scripts/test-shard.sh --weights < a CI test log.
+# internal/payments/service is that run's 72 plus the 43 its new tests took locally.
 internal/money 114
 cmd/triageeval 97
 internal/aml/triage/eval 94
-internal/payments/service 72
+internal/payments/service 115
 internal/aml/e2e 65
 internal/platform/inbox 55
 internal/product 53

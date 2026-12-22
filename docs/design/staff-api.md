@@ -284,12 +284,14 @@ The services allow `staffapi` next to `console` on the rows it fronts
 | ledger | GetAccount, ListEntries |
 | aml | ListAlerts, GetAlert, AssignAlert, CloseAlert, EscalateAlert, GetTriageDraft, and the seven STR RPCs |
 
-The AML service is not in compose yet, so the staff API's AML calls fail
-`UNAVAILABLE` in the stack today.
-
 `make console-e2e` (#53) drives the main staff path through this service in
 Chromium against the real stack: GetCustomer, GetKycStatus,
 GetCustomerLimits, ListCustomerChanges, RequestCustomerChange (operations),
 ListPayments (analyst), ApproveCustomerChange (supervisor), and
 ApproveCustomerChange refused by the role table for an analyst
-(`PERMISSION_DENIED`, `permission denied`). See `docs/runbooks/edge.md`.
+(`PERMISSION_DENIED`, `permission denied`). A second test drives the AML
+calls: ListAlerts, GetAlert, GetTriageDraft, AssignAlert, EscalateAlert,
+DraftStr, ListStrs and GetStr (analyst), ApproveStr and ExportStr
+(compliance), and the refusals of ListAlerts and GetAlert for operations and
+of ApproveStr and ExportStr for the analyst who drafted. See
+`docs/runbooks/edge.md`.

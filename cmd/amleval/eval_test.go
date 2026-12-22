@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -91,7 +92,76 @@ func TestRunPrintsTable(t *testing.T) {
 			t.Errorf("output lacks %q:\n%s", want, out.String())
 		}
 	}
-	if err := run(nil, &out); err == nil {
-		t.Error("--data is required")
+	for _, args := range [][]string{nil, {"--data", dir, "--report"}, {"--report", "--seeds", "7,x"}, {"--data", dir, "--rules", "/nonexistent"}} {
+		if err := run(args, &out); err == nil {
+			t.Errorf("%v: want an error", args)
+		}
+	}
+
+	// The report's in-memory populations score as the files cmd/synth writes.
+	loaded, err := loadDataset(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fromFiles, _, err := score(rules.DefaultConfig(), loaded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inMemory, _, err := score(rules.DefaultConfig(), ds)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(fromFiles, inMemory) {
+		t.Errorf("files: %+v\nmemory: %+v", fromFiles, inMemory)
+	}
+}
+
+// TestRulesFile: --rules scores the settings file's thresholds, says which
+// they are, and refuses a file the service would refuse.
+func TestRulesFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "rules.json")
+	report := func(file string) (string, error) {
+		if err := os.WriteFile(path, []byte(file), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		var out bytes.Buffer
+		err := run([]string{"--report", "--seeds", "5", "--customers", "300", "--rules", path}, &out)
+		return out.String(), err
+	}
+	same, err := report(`{}`)
+	if err != nil || !strings.Contains(same, "(the defaults)") || strings.Contains(same, "| structuring | 3 | 0 | 0.000 |") {
+		t.Fatalf("defaults: %v\n%s", err, same)
+	}
+	// 200 transfers in the window: no planted instance has that many.
+	strict, err := report(`{"structuring": {"min_count": 200}}`)
+	if err != nil || !strings.Contains(strict, "structuring.min_count=200 (default 5)") ||
+		!strings.Contains(strict, "| structuring | 3 | 0 | 0.000 | 0 | n/a |") {
+		t.Fatalf("strict: %v\n%s", err, strict)
+	}
+	if _, err := report(`{"structuring": {"min_cuont": 4}}`); err == nil || !strings.Contains(err.Error(), "structuring.min_cuont") {
+		t.Errorf("a file the service refuses: %v", err)
+	}
+}
+
+// TestCommittedReportIsCurrent: the results in docs/design/aml-rules-eval.md
+// are exactly what the command writes now, at full size (2,000 customers, 90
+// days per seed). Regenerate with `go run ./cmd/amleval --report` and paste.
+func TestCommittedReportIsCurrent(t *testing.T) {
+	var out bytes.Buffer
+	if err := run([]string{"--report"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	doc, err := os.ReadFile("../../docs/design/aml-rules-eval.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const begin, end = "<!-- BEGIN amleval output -->\n", "<!-- END amleval output -->"
+	s := string(doc)
+	i, j := strings.Index(s, begin), strings.Index(s, end)
+	if i < 0 || j < i {
+		t.Fatal("markers not found in the doc")
+	}
+	if s[i+len(begin):j] != out.String() {
+		t.Fatalf("the committed results are stale; regenerate them.\n--- now ---\n%s", out.String())
 	}
 }

@@ -35,7 +35,7 @@ import (
 //
 //	created  --approve, CreateHold-->  held  --pacs.008 202-->  sent
 //	                                         --no answer------>  unknown
-//	                                         --refused (4xx)-->  voided (VoidHold)
+//	                                         --refused-->        voided (refusal recorded, VoidHold)
 //	held | sent | unknown  --pacs.002 ACSC-->  settled (SettleHold)
 //	held | sent | unknown  --pacs.002 RJCT-->  voided  (VoidHold)
 //	sent     --no final status within the lease-->  unknown
@@ -45,7 +45,10 @@ import (
 // uses a key derived from the payment id, and every rail submission carries
 // the payment's UETR and the same content, so any step can be repeated
 // after a crash. The hold has no expiry; from sent or unknown only the
-// rail's RJCT releases it, and nothing releases it after ACSC.
+// rail's RJCT releases it, and nothing releases it after ACSC. A decision
+// that releases it is recorded before the ledger is asked to: the rail's
+// status, or a held payment's refusal (refused_reason), after which the
+// payment can only be voided.
 
 // OpCreateOutbound is the idempotency key operation of CreateOutboundPayment.
 const OpCreateOutbound = "create_outbound"
@@ -253,10 +256,15 @@ func (s *Service) runOutbound(ctx context.Context, id db.Identity, ref store.Key
 		}
 	}
 	if p.State == store.StateHeld {
-		if finalRailStatus(p) {
+		switch {
+		case p.RefusedReason.Valid:
+			// Refused by an attempt that stopped before it was voided. The
+			// hold may be gone, so nobody is asked again: finish the void.
+			p, err = s.releaseRefused(ctx, id, p)
+		case finalRailStatus(p):
 			// A status report was recorded before the send was: finish it.
 			p, err = s.finishOnRail(ctx, id, p)
-		} else {
+		default:
 			if s.crashed("before_send") {
 				return nil, errCrash()
 			}
@@ -450,9 +458,42 @@ func (s *Service) transferOf(p store.Payment, o customersclient.Originator) rail
 	}
 }
 
-// voidRefused releases the hold of a held payment the rail never took and
-// records held -> voided.
+// voidRefused records that a held payment is refused, and why, and then
+// releases its hold and records held -> voided. The refusal comes first: a
+// payment whose hold may be gone must never be sent by a later attempt that
+// is no longer refused (decision 67). It does not know about an earlier send
+// that a crash left unrecorded: that payment is voided although the rail may
+// settle it (decision 68, issue #219).
 func (s *Service) voidRefused(ctx context.Context, id db.Identity, p store.Payment, reason string) (store.Payment, error) {
+	q, err := s.store.RecordRefusal(ctx, id, p.ID, reason)
+	if errors.Is(err, store.ErrStaleState) {
+		if q, err = s.reread(ctx, id, p); err != nil || q.State != store.StateHeld {
+			return q, err
+		}
+		switch {
+		case q.RefusedReason.Valid:
+			return s.releaseRefused(ctx, id, q) // another attempt refused it first
+		case finalRailStatus(q):
+			return s.finishOnRail(ctx, id, q)
+		}
+		// ACCP or PDNG arrived meanwhile: the rail has the payment after all.
+		s.log.WarnContext(ctx, "refusal not recorded: the rail has the outbound payment", "payment_id", p.ID.String(),
+			"uetr", p.Uetr.String, "reason", reason)
+		return s.move(ctx, id, q, store.StateSent)
+	}
+	if err != nil {
+		return p, s.internal(ctx, "record refusal", err)
+	}
+	if s.crashed("after_refusal") {
+		return p, errCrash()
+	}
+	return s.releaseRefused(ctx, id, q)
+}
+
+// releaseRefused releases the hold of a payment whose refusal is recorded
+// and records held -> voided. Repeating it is safe.
+func (s *Service) releaseRefused(ctx context.Context, id db.Identity, p store.Payment) (store.Payment, error) {
+	reason := p.RefusedReason.String
 	voidID, err := s.ledger.VoidHold(ctx, id.Actor, resolveOf(p, p.LedgerHoldID.Bytes))
 	if err != nil {
 		return p, s.ledgerFailed(ctx, p, "void", err)
@@ -528,9 +569,19 @@ func (s *Service) finishOnRailFrom(ctx context.Context, id db.Identity, p store.
 }
 
 // move records a state change that needs no reference, compare-and-set.
-// If another worker moved the payment first, its state is the answer.
+// If another worker moved the payment first, its state is the answer; if it
+// recorded a refusal, the refusal stands and is finished here.
 func (s *Service) move(ctx context.Context, id db.Identity, p store.Payment, to store.PaymentState) (store.Payment, error) {
 	q, err := s.store.TransitionPayment(ctx, id, store.Transition{ID: p.ID, FromState: p.State, ToState: to}, nil)
+	if errors.Is(err, store.ErrRefusalRule) {
+		// Two attempts at once, and this one submitted the payment: the rail
+		// may have it although it is refused, so someone must look.
+		s.incident(ctx, "sent_after_refusal", p, "")
+		if q, err = s.reread(ctx, id, p); err != nil || q.State != store.StateHeld {
+			return q, err
+		}
+		return s.releaseRefused(ctx, id, q)
+	}
 	if errors.Is(err, store.ErrStaleState) {
 		return s.reread(ctx, id, p)
 	}

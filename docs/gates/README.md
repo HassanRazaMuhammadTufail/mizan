@@ -12,13 +12,13 @@ here.
 
 | Phase | Document | Gate verdict | What stands in the way |
 |---|---|---|---|
-| 2. Customers | [phase-2.md](phase-2.md) | NOT PASSED (every criterion in the repository is met) | Only what this repository cannot show: the plan's "both pages", which are not in it, and the owner's phase review. Issue #24 is open |
-| 3. Payments and rail | [phase-3.md](phase-3.md) | NOT PASSED | XSD check runs locally only, not in CI (#92); step-up's second factor is a mock; inbound payments are not credited by the shipped binary (no IBAN lookup); no model-based saga test; no scenario for the daily-limit race or KYC expiring mid-payment |
-| 4. Outbox and Kafka | [phase-4.md](phase-4.md) | NOT PASSED | Tracing: the staff API, recon, the rail and the triage worker are untraced, and the trace viewer is an opt-in overlay |
-| 5. AML and the AI agent | [phase-5.md](phase-5.md) | NOT PASSED | Live model measured on 10 alerts only (#190): no accuracy figure; no single run goes alert, draft, approval, export; no rule precision/recall table; thresholds not per environment; goAML export not checked against the FIU's schema |
-| 6. Console and Kong | [phase-6.md](phase-6.md) | NOT PASSED | The demo's first half (a compliance officer approves a report) runs only against the console's mock backend, never on the real stack |
+| 2. Customers | [phase-2.md](phase-2.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
+| 3. Payments and rail | [phase-3.md](phase-3.md) | NOT PASSED | Only the owner's acceptance: every criterion is met. One accepted risk (#219) and two known gaps are listed in the document |
+| 4. Outbox and Kafka | [phase-4.md](phase-4.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
+| 5. AML and the AI agent | [phase-5.md](phase-5.md) | NOT PASSED | Live model measured on 10 alerts only (#190), larger run on hold: no accuracy figure; goAML export not checked against the UAE FIU's schema (no public copy found) |
+| 6. Console and Kong | [phase-6.md](phase-6.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
 | 7. Cards | [phase-7.md](phase-7.md) | NOT PASSED | Card events reach Kafka on `make up` (#195), but nothing consumes `cards.events.v1` and AML does not read it |
-| 8. End of day | [phase-8.md](phase-8.md) | NOT PASSED | No test of payments in flight across midnight; harness seals use an in-memory signer |
+| 8. End of day | [phase-8.md](phase-8.md) | **PASSED** (2026-12-22) | Nothing: every criterion is met and the owner accepted the phase |
 
 ## Status words
 
@@ -31,9 +31,9 @@ here.
 - **PARTIAL:** part of it is built; the row says which part.
 - **NOT BUILT:** it does not exist, or the harness reports NOT BUILT. A NOT
   BUILT harness scenario is never counted as a pass.
-- **NOT CHECKED:** this repository cannot show it either way. The plan's
-  gate asks that "the README and both pages" say what is true; it does not
-  name the pages, and none is in the repository. The owner decides.
+- **MET, outside this repository:** used only for the plan's "both pages".
+  They are two explainer pages the owner keeps, "Mizan platform overview" and
+  "Mizan in plain words"; the plan was written without naming them.
 
 ## How these were checked
 
@@ -60,9 +60,13 @@ where:
   "as expected" and `smoke verify: OK`; the edge check printed `72 passed, 0
   failed`; the browser test `main staff path` passed. stack.yml runs nightly
   on develop and by hand, and on pull requests that change the workflow,
-  `scripts/ci-stack.sh` or `deploy/kong/check.sh`; the schedule and the Run
-  button only take effect once stack.yml is on `main`, so until then it has
-  run only on PR #194.
+  `scripts/ci-stack.sh` or `deploy/kong/check.sh`. It has been on `main`,
+  which the schedule needs, since `v1.0`.
+- **Phases 4 and 6** changed after `23d48ae` (PRs #210 to #213). On PR #211's
+  final run all four `stack.yml` jobs passed, the smoke job with
+  `make kafka-check` and the browser job with the suspicious transaction
+  report test, and so did CI's proof harness job. `make prove` was not re-run
+  by hand after `23d48ae`.
 - **The Go test suites** and the console's browser tests against its mock
   backend run in `ci.yml` on every pull request; they were not re-run here.
 

@@ -141,6 +141,22 @@ service CustomerService {
   // `customer_pending`, `customer_suspended`, `customer_frozen` (a confirmed
   // sanctions match) or `customer_closed`.
   rpc GetPaymentOriginator(GetPaymentOriginatorRequest) returns (GetPaymentOriginatorResponse);
+
+  // ResolveAccount returns the customer account a Mizan IBAN belongs to, so
+  // that payments can credit a payment arriving from another bank. Payments
+  // only, and only for a job actor (`system:`): a customer actor is refused
+  // (RPC_NOT_ALLOWED), since whose account an IBAN is would tell one customer
+  // about another. The answer has ids, codes and the masked IBAN, never a
+  // name or the full IBAN.
+  //
+  // Every answer writes an audit row (ids and an outcome code only) in the
+  // same transaction as the read, an unknown IBAN included. The IBAN asked
+  // about is personal data: it is never logged, audited or put in an error.
+  //
+  // INVALID_REQUEST: not a valid IBAN (nothing is read). ACCOUNT_NOT_FOUND:
+  // no customer account has it. A customer who is suspended or closed is
+  // found: customer_status says so and the caller decides.
+  rpc ResolveAccount(ResolveAccountRequest) returns (ResolveAccountResponse);
 }
 
 // ---------------------------------------------------------------------------
@@ -348,7 +364,8 @@ enum ErrorReason {
   // RESOURCE_EXHAUSTED. This person has used today's allowance of
   // RevealCustomerPii calls. Nothing was revealed or recorded.
   ERROR_REASON_PII_REVEAL_LIMIT_REACHED = 24;
-  // NOT_FOUND. The account is not one of this customer's.
+  // NOT_FOUND. The account is not one of this customer's; for
+  // ResolveAccount, no customer account has the IBAN.
   ERROR_REASON_ACCOUNT_NOT_FOUND = 25;
   // FAILED_PRECONDITION. The customer may not originate a payment now (KYC
   // not verified, or not active). The ErrorInfo metadata `cause` says which.
@@ -755,4 +772,17 @@ message GetPaymentOriginatorResponse {
   // (32 characters, fits the ISO 20022 Max35Text identification). Sent as
   // Dbtr/Id/PrvtId/Othr with scheme CUST, issued by Mizan.
   string customer_reference = 3;
+}
+
+message ResolveAccountRequest {
+  // The creditor IBAN of the arriving payment, with or without spaces.
+  string iban = 1;
+}
+
+message ResolveAccountResponse {
+  string customer_id = 1;
+  CustomerAccount account = 2;
+  // The customer's status now. An account stays linked to a customer who is
+  // suspended or closed.
+  CustomerStatus customer_status = 3;
 }

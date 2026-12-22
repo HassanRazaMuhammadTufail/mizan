@@ -79,10 +79,12 @@
 //	                     cannot be passed.
 //	FRAUD_MOCK_STEP_UP_CODE  4 to 12 digits, required with FRAUD_MOCK_STEP_UP
 //
-// Inbound pacs.008 are recorded, then credited only once the customers
-// service offers an IBAN lookup (docs/design/payments.md, "Needed from
-// customers"); until then this command has no account resolver and leaves
-// them stored for recovery.
+// Inbound pacs.008 are recorded, the payer's name is screened, the account is
+// looked up by IBAN at the customers service (ResolveAccount), and the money is
+// credited to the customer, held in suspense (potential sanctions match) or
+// returned with a pacs.004. That needs RAIL_URL, RAIL_SUSPENSE_ACCOUNT_ID and
+// SCREENING_UN_LIST. Without any one of them this command warns at start and
+// only stores inbound payments; recovery decides them once it is set.
 //
 // Events (payment.settled on payments.events.v1, docs/design/events.md):
 //
@@ -369,7 +371,7 @@ func run(ctx context.Context) error {
 		pool.Close()
 		return err
 	}
-	deps := service.Deps{Store: st, Ledger: ledger, Customers: customers, Identity: identity,
+	deps := service.Deps{Store: st, Ledger: ledger, Identity: identity,
 		Logger: log, Lease: pc.Lease, CallTimeout: pc.CallTimeout, PayeeCoolingOff: pc.PayeeCoolingOff,
 		StepUpTTL: pc.Fraud.StepUpTTL}
 	if deps.Fraud, deps.StepUp, err = fraudDeps(pc.Fraud, st); err != nil {
@@ -380,16 +382,12 @@ func run(ctx context.Context) error {
 		log.Warn("FRAUD_MOCK_STEP_UP is set: step-up is mocked with a fixed code; never in production")
 	}
 	log.Info("fraud rules loaded", "config_version", pc.Fraud.Rules.Version())
-	if pc.ScreeningUNList != "" {
-		list, err := sanctions.LoadUNFile(pc.ScreeningUNList, screening.DefaultConfig(), screening.DefaultLimits())
-		if err != nil {
-			pool.Close()
-			return err
-		}
-		log.Info("sanctions list loaded", "version", list.Version())
-		deps.Sanctions = list
-	} else {
-		log.Warn("SCREENING_UN_LIST is not set: payees cannot be added and inbound payments are not credited")
+	if err := customersDeps(&deps, pc, customers, log); err != nil {
+		pool.Close()
+		return err
+	}
+	if pc.ScreeningUNList == "" {
+		log.Warn("SCREENING_UN_LIST is not set: payees cannot be added")
 	}
 	var callback *http.Server
 	if pc.Rail.URL != "" {
@@ -407,8 +405,15 @@ func run(ctx context.Context) error {
 		pool.Close()
 		return err
 	}
+	if svc.InboundEnabled() {
+		log.Info("inbound payments are credited")
+	} else {
+		log.Warn("inbound payments are stored, not credited", "missing", inboundMissing(pc))
+	}
 	if callback != nil {
-		callback.Handler = svc.RailCallbackHandler(pc.Rail.PeerName)
+		// The rail sends the submission's trace context back with the
+		// callback, so settling is in the payment's own trace.
+		callback.Handler = tracing.HTTPHandler(svc.RailCallbackHandler(pc.Rail.PeerName), "POST /")
 	}
 	go svc.RunRecovery(ctx, pc.RecoveryEvery)
 	opts.Reflection, opts.Logger = pc.Reflection, log
@@ -483,6 +488,39 @@ func run(ctx context.Context) error {
 			tracing.Shutdown,
 		},
 	})
+}
+
+// customersDeps wires what the service asks of the customers service, the
+// account lookup inbound payments need included, and the sanctions list, if
+// one is configured. A configured list that cannot be read is an error.
+func customersDeps(d *service.Deps, pc paymentsConfig, customers *customersclient.Client, log *slog.Logger) error {
+	d.Customers, d.Accounts = customers, service.NewAccountResolver(customers)
+	if pc.ScreeningUNList == "" {
+		return nil
+	}
+	list, err := sanctions.LoadUNFile(pc.ScreeningUNList, screening.DefaultConfig(), screening.DefaultLimits())
+	if err != nil {
+		return err
+	}
+	log.Info("sanctions list loaded", "version", list.Version())
+	d.Sanctions = list
+	return nil
+}
+
+// inboundMissing names the settings without which inbound payments are
+// stored, not credited.
+func inboundMissing(pc paymentsConfig) []string {
+	var out []string
+	if pc.Rail.URL == "" {
+		out = append(out, "RAIL_URL")
+	}
+	if pc.Rail.Service.SuspenseAccountID == uuid.Nil {
+		out = append(out, "RAIL_SUSPENSE_ACCOUNT_ID")
+	}
+	if pc.ScreeningUNList == "" {
+		out = append(out, "SCREENING_UN_LIST")
+	}
+	return out
 }
 
 // railTransport builds the rail client and the callback server, both

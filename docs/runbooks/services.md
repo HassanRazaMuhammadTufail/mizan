@@ -47,7 +47,7 @@ target, `make smoke` included, follows them.
    get their per-environment reader logins), then goose runs every service's
    migrations as that service's owner role over TLS.
 4. `make service-env`: ledger account ids the migrations generate, into
-   `.secrets/payments.env` (settlement:aani:AED), `.secrets/cards.env`
+   `.secrets/payments.env` (settlement:aani:AED, suspense:AED), `.secrets/cards.env`
    (settlement:cards:AED, suspense:AED) and `.secrets/recon.env`
    (settlement:aani:AED, suspense:recon:AED).
 5. ledger, customers, payments, rail, cards and cardnet; `make
@@ -87,7 +87,10 @@ for the whole platform, of which Keycloak and Kafka are three quarters.
   synthetic test lists (`internal/screening/testdata`).
 - **payments** checks KYC and limits with customers, runs the fraud rules,
   posts through the ledger, submits pacs.008 to the rail and takes the
-  rail's pacs.002 on its callback listener (`simulators` certificate only).
+  rail's pacs.002 on its callback listener (`simulators` certificate only). An
+  inbound pacs.008 arrives there too: payments screens the payer against the
+  synthetic UN list, asks customers whose the IBAN is (`ResolveAccount`) and
+  credits the account, holds the money in suspense or returns it.
 - **rail** has two participants (`deploy/rail/participants.json`): Mizan,
   `MIZNAEA0XXX`, called back at `https://payments:8443/`, and another bank,
   `FKRLAEA0XXX`. Mizan lists `recon` as a read-only statement reader.
@@ -102,6 +105,15 @@ for the whole platform, of which Keycloak and Kafka are three quarters.
 - **aml** consumes `payments.events.v1` (ACL: read that topic, groups `aml.`
   only), turns `payment.settled` into movements and alerts, and serves its
   alert RPCs to the console and the staff API only.
+  Compose leaves `AML_RULES_FILE` unset, so the rules run on their default
+  thresholds. To use others: write a settings file
+  ([aml.md](../design/aml.md), "Rule settings"), score it with
+  `go run ./cmd/amleval --report --rules <file>`, mount it read-only where
+  uid 65532 can read it, set `AML_RULES_FILE` to its path and restart aml.
+  Check the `aml rules in force` log line: it names the file and every value
+  that differs from the defaults. A wrong file stops the start and the error
+  names the field. Read "Changing a threshold" there first: a change is not
+  retroactive, and one ongoing pattern may get a second alert.
 - **Kafka** mounts its `/tmp` tmpfs `exec`: the broker loads its
   compression codecs' native libraries from there, and with Docker's
   default `noexec` every snappy-compressed produce (franz-go's default, so
@@ -166,34 +178,35 @@ call presents the certificate of the service that would make it:
 
 1. onboarding -> customers: four customers through KYC (Alpha, Beta, Gamma,
    Delta), each its own login subject.
-2. A screened payee for Alpha, through the payments store. payments has the
-   AddPayee RPC, but compose loads no sanctions list into payments
-   (`SCREENING_UN_LIST` is unset), so it would answer
-   `SCREENING_NOT_CONFIGURED`.
+2. api -> payments: Alpha saves a payee (AddPayee); payments screens the name.
 3. D0, the ledger's open day: the smoke writes a product book
    (`bin/smoke/book.json`) with one Wakala savings contract for Beta and the
    expected rate for the month (0.0325 a year, published five days before
    the month); the product engine's set-up for D0, as `product` (the smoke
    runs the engine's code itself with the product job's certificate, said
    so in the output), opens the contract's savings and profit payable;
-   payments -> ledger: `payment_in` of 10,000.00 from the rail settlement
-   account into the savings, dated D0; then D0 is closed as `eod` (the smoke
+   another bank pays Beta 10,000.00 over the rail and Beta transfers it into
+   the savings (which have no IBAN), both dated D0; then D0 is closed as `eod` (the smoke
    runs end of day for D only). Neither D0 nor D is ever a month end: such a
    day is closed first, without end of day.
-4. D, the next day; the rail's business date is set to D. payments ->
-   ledger: one `payment_in` of 71,000.00 from the rail settlement account
-   (stand-in for inbound payments, which payments cannot credit yet); api ->
-   payments: 100.00 outbound to the payee, settled by the rail. Both must be
-   dated D.
+4. D, the next day; the rail's business date is set to D. Another bank pays
+   Alpha 1,000.00, Delta 30,000.00 and Gamma 40,000.00 over the rail. The
+   smoke plays that bank: it submits each pacs.008 to the rail simulator with
+   the `otherbank` certificate, and reads the full IBANs from the customers
+   database, because no API gives a customer their own IBAN unmasked yet. For
+   each it checks the payment as the customer sees it (SETTLED), one ledger
+   credit dated D, and the `payment.settled` event on Kafka (no IBAN or name
+   in it). The other bank also pays 123.45 to an IBAN nobody has: the rail
+   must show it returned with AC01, payments has it REJECTED, and nothing is
+   posted. Then api -> payments: 100.00 outbound to the payee, settled by the
+   rail.
 5. api -> payments: 250.00 Alpha -> Beta, and five transfers of 9,000.00
    into Beta (three from Gamma, two from Delta).
 6. A card for Alpha, issued as `processing.Engine.Issue` does (vault through
    OpenBao with the cards token, then the card row); cardnet -> cards ->
    ledger: authorise 75.00 (a 75.00 hold), capture it (posted).
-7. The `payment.settled` events of those payments, published to
-   `payments.events.v1` as the `payments` certificate exactly as the outbox
-   publisher would (payments has one since #182, but compose does not turn
-   it on yet: see below); AML must raise a structuring
+7. payments' outbox publisher sends the `payment.settled` events of those
+   payments to `payments.events.v1`; AML must raise a structuring
    alert on Beta with all five transfers in its evidence (read as staffapi).
 8. Balances: Alpha 575.00, Beta 45,250.00, Gamma 13,000.00, Delta 12,000.00,
    nothing pending.
@@ -204,9 +217,9 @@ call presents the certificate of the service that would make it:
    `smoke verify` then reads the contract's profit payable through
    ListEntries as `statements` (read-only) and requires exactly one
    `profit_accrual` dated D, a credit of 0.89 AED (10,000.00 x 0.0325 / 365,
-   half-even). `recon run -date D` (the outbound must be matched; the
-   only break touching the smoke's money must be its funding posting,
-   `ledger_without_payment`, which is expected), and the statements job for
+   half-even). `recon run -date D` (the outbound and the three inbound
+   payments must be matched, the returned one a `returned_pair` with no
+   posting, and no break may touch the smoke's money), and the statements job for
    Alpha's account and last month, checked with `statements verify`.
 
 Every run uses new customers, keys and business day, so it can be repeated.
@@ -230,24 +243,24 @@ demo (`scripts/ledger-demo.sh`, docs/runbooks/ledger.md).
    case (the demo leaves it open). Maker-checker: ops1 requests a lower
    single-payment limit for Alpha, ops1's own approval is refused by the
    staff API's role table, supervisor1 approves, the override applies.
-2. A business day D (as in the smoke), the funding `payment_in` (a
-   stand-in, said so in the output), balances before and after an internal
-   transfer, the payee (written through the store, said so), then the
+2. A business day D (as in the smoke): another bank pays Alpha, Delta and
+   Gamma over the rail (the demo plays the bank, said so in the output) and
+   pays an unknown IBAN, which is returned; balances before and after an
+   internal transfer, a payee saved and screened, then the
    outbound payment: hold, pacs.008 to the rail simulator, pacs.002 back,
    settled, with balances after.
 3. A card issued as the cards service would (no issuance API: said so),
    authorised and captured through cardnet -> cards -> ledger.
-4. The five structuring transfers, their `payment.settled` events published
-   by the demo itself as the `payments` certificate (payments has no outbox
-   publisher until PR #182: said so), and analyst1 reading the AML alert
-   through Kong and the staff API.
+4. The five structuring transfers, their `payment.settled` events published by
+   payments' outbox publisher, and analyst1 reading the AML alert through Kong
+   and the staff API.
 5. D is still open; the eod and recon jobs run: eod runs the product engine
    for D (the demo's book is the default, with no contracts, so it posts
    nothing; make smoke shows an accrual), closes D itself, reconciles the
    day and moves breaks to suspense; its report is shown, then recon's
-   (a re-run of the same day), where the outbound payment is
-   matched against the rail's camt.053 and the funding posting is the one
-   expected break.
+   (a re-run of the same day), where the outbound and inbound payments are
+   matched against the rail's camt.053 and the returned one is a returned
+   pair.
 6. Through Kong on the customer plane, with customer tokens signed by the
    demo identity provider key (`deploy/kong/customer-token.sh`'s, Mizan does
    not build that service) and the mobile app's API key: Alpha reads their
@@ -273,7 +286,8 @@ check: each check builds every image and starts the whole platform, about
 6-8 minutes a job on GitHub's runners (PR #194) against about 3.5 for
 `ci.yml`. The schedule and the Run button use main's copy of the workflow.
 Four jobs, one stack
-per runner, side by side: `make up` then `make smoke`; `make up` then
+per runner, side by side: `make up` then `make smoke` and `make kafka-check`
+(kafka.md); `make up` then
 `make demo-full`; `make up`, customers and payments stopped, `make edge-up`,
 `make edge-check` (edge.md); and `make console-e2e`, which brings up and
 removes its own stack. On a failure the job uploads an artifact
@@ -295,8 +309,10 @@ Not wired here, because the code is not on develop yet:
 - The product engine's outbox publisher: the engine runs in the product
   job and in eod's product step, neither has one, so nothing publishes
   `product.events.v1`.
-- #170, #172, #176 (tracing): an `obs` profile with the collector, and
-  `OTEL_EXPORTER_OTLP_ENDPOINT` on each service.
+
+Tracing is off in `make up`. To see traces in Jaeger, layer
+`deploy/obs/compose.obs.yaml` over the stack: [tracing.md](../design/tracing.md),
+"Trying it".
 
 ## Originator reads (issue #169)
 
@@ -366,10 +382,75 @@ GROUP BY 1 ORDER BY 1;"
 payments mean something other than the payment flow is reading. The
 `service` and `actor` columns of those rows name the caller.
 
+## Account lookups by IBAN
+
+Payments asks customers `ResolveAccount` whose account an IBAN is, once per
+attempt to decide an inbound payment, with no cap (customers.md, "Account by
+IBAN", decision 57). Whoever holds the payments certificate could try IBANs
+one by one; this is how that is noticed. As for originator reads, nothing
+evaluates the rule automatically yet.
+
+```bash
+curl -s http://127.0.0.1:8181/debug/vars | grep -o '"customers_account_resolutions": {[^}]*}'
+```
+
+`resolved` counts IBANs that were a customer's, `not_found` those that were
+nobody's. Both count from the process start.
+
+**Alert rule.** Sample every 5 minutes; page compliance and the on-call
+engineer when, over the last 60 minutes, either
+
+    increase(customers_account_resolutions.not_found) > 50
+    increase(customers_account_resolutions.resolved)  > ACCOUNT_LOOKUPS_PER_HOUR_MAX
+
+with `ACCOUNT_LOOKUPS_PER_HOUR_MAX` = 3 × the busiest hour of inbound
+payments seen in the last 30 days, and at least 100 (the local stack: 100).
+Someone walking account numbers gets mostly `not_found`; the rail sends one
+only when a payer mistyped an IBAN or the account does not exist. An inbound
+payment normally costs one lookup; one that recovery has to retry costs one
+per attempt.
+
+**Investigating.** One `pii.account_resolved` audit row per answer, ids and
+outcome only (an unknown IBAN has subject `unresolved`; which IBAN it was is
+not recorded in customers):
+
+```bash
+docker compose --profile core exec -T postgres psql -U postgres -d customers -X -c "
+SET ROLE mizan_customers_auditor;
+SELECT date_trunc('hour', at) AS hour,
+       count(*) FILTER (WHERE details->>'outcome' = 'resolved') AS resolved,
+       count(*) FILTER (WHERE details->>'outcome' <> 'resolved') AS not_found,
+       count(DISTINCT subject) FILTER (WHERE subject <> 'unresolved') AS customers_named
+FROM customers.audit_log
+WHERE action = 'pii.account_resolved' AND at > now() - interval '24 hours'
+GROUP BY 1 ORDER BY 1;"
+```
+
+Compare with the inbound payments payments recorded in the same hours:
+
+```bash
+docker compose --profile core exec -T postgres psql -U postgres -d payments -X -c "
+SET ROLE mizan_payments_auditor;
+SELECT date_trunc('hour', created_at) AS hour, state, count(*)
+FROM payments.payments
+WHERE kind = 'inbound' AND created_at > now() - interval '24 hours'
+GROUP BY 1, 2 ORDER BY 1, 2;"
+```
+
+Many more lookups than inbound payments means the certificate is used outside
+the payments service. There is no revocation list: replace the CA and every
+certificate (`make certs FORCE=1` locally, then restart the services), and treat
+the customer ids named in the audit rows as disclosed.
+
 ## When something fails
 
 - A service exits at start: `docker compose logs <service>`. A failed
   database login usually means its migrations have not run (`make migrate`).
+- payments warns "inbound payments are stored, not credited": the log line
+  names the missing settings. `RAIL_SUSPENSE_ACCOUNT_ID` comes from `make
+  service-env` (an old `.secrets/payments.env` lacks it: `make up` rewrites
+  it), the sanctions list from compose. Stored payments are not lost:
+  recovery decides them once payments starts with all of them.
 - payments, cards or recon say an account id is missing: `make service-env`
   and start them again.
 - An outbound payment stays SENT: the rail could not call payments back.

@@ -288,6 +288,11 @@ func TestOutbox(t *testing.T) {
 			{ID: p.ID, FromState: store.StateCreated, ToState: store.StateHeld, LedgerHoldID: id(uuid.New())},
 			{ID: p.ID, FromState: store.StateHeld, ToState: store.StateVoided, LedgerVoidID: id(uuid.New()), Reason: txt("rail_refused")},
 		} {
+			if s.FromState == store.StateHeld {
+				if _, err := st.RecordRefusal(ctx, svc, p.ID, "rail_refused"); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if _, err := st.TransitionPayment(ctx, svc, s, nil); err != nil {
 				t.Fatal(err)
 			}
