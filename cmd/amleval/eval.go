@@ -138,6 +138,8 @@ type Report struct {
 	HN     []HNRow
 	Events int
 	Alerts int
+	// Instances counts every labelled instance, look-alikes included.
+	Instances int
 }
 
 func ratio(a, b int) float64 {
