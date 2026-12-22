@@ -133,12 +133,16 @@ func newOutboundEnvTraced(t *testing.T, tp *otel.Provider) *env {
 		t.Fatal(err)
 	}
 	e := newEnvTraced(t, tp, func(e *env, d *Deps) {
+		cc, ok := d.Customers.(*customersclient.Client)
+		if !ok {
+			t.Fatalf("customers client %T", d.Customers)
+		}
 		e.originators = &originatorSwitch{Customers: d.Customers}
 		d.Customers = e.originators
 		d.Rail = toggleRail{Rail: rc, down: &e.returnsDown}
 		d.RailConfig = RailConfig{BIC: mizanBIC, SettlementAccountID: uuid.MustParse(e.settlement),
 			SuspenseAccountID: e.openSuspense(t)}
-		d.Accounts = flakyResolver{AccountResolver: customersDBResolver{db: e.cdb.Super}, down: &e.lookupDown}
+		d.Accounts = flakyResolver{AccountResolver: NewAccountResolver(cc), down: &e.lookupDown}
 		d.Sanctions = testSanctions(t)
 	})
 	h := tp.HTTPHandler(e.svc.RailCallbackHandler("simulators"), "POST /")

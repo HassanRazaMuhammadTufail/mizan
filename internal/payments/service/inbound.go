@@ -105,7 +105,10 @@ var returnCodes = map[string]string{
 // to reconciliation (the rail's camt.053 still has it).
 var errInboundInvalid = errors.New("payments: inbound pacs.008 cannot be recorded")
 
-func (s *Service) inboundEnabled() bool {
+// InboundEnabled reports whether inbound payments are credited: the account
+// lookup, the sanctions list, the rail and the suspense account are all
+// there. Without any one of them they are only stored.
+func (s *Service) InboundEnabled() bool {
 	return s.accounts != nil && s.sanctions != nil && s.rail != nil && s.railCfg.SuspenseAccountID != uuid.Nil
 }
 
@@ -215,7 +218,7 @@ func (s *Service) processInbound(ctx context.Context, id db.Identity, p store.Pa
 		s.sendInboundReturn(ctx, id, p)
 		return InboundReturned
 	}
-	if !s.inboundEnabled() {
+	if !s.InboundEnabled() {
 		s.log.WarnContext(ctx, "inbound payment stored; crediting inbound payments is not configured", "payment_id", p.ID.String())
 		return InboundStored
 	}
