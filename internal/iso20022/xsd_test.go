@@ -92,7 +92,7 @@ func TestXSDValidationCatches(t *testing.T) {
 				t.Fatalf("%d <MsgId> elements, want 1", n)
 			}
 			broken := filepath.Join(t.TempDir(), c.golden)
-			if err := os.WriteFile(broken, msgID.ReplaceAll(b, nil), 0o600); err != nil {
+			if err := os.WriteFile(broken, msgID.ReplaceAll(b, nil), 0o600); err != nil { // #nosec G703 -- the test's own temporary directory
 				t.Fatal(err)
 			}
 			out, err := validate(t, xmllint, c.xsd, broken)
