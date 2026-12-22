@@ -45,7 +45,7 @@ environment or the repo.
 ```bash
 make secrets certs   # once: keys, passwords, TOTP seeds, certificates (git-ignored)
 make edge-up         # renders the config, builds Keycloak, the staff API and the console, starts all four
-make edge-check      # 72 checks, below (stop customers and payments first, see there)
+make edge-check      # 73 checks, below (stop customers and payments first, see there)
 make down            # stops everything (V=1 also deletes volumes)
 ```
 
@@ -220,7 +220,8 @@ pass on what a client wrote:
 
 1. **Strip first.** Before authentication, the pre-function removes every
    request header named `x-mizan-*`, `x-consumer-*`, `x-credential-*`,
-   `x-anonymous-*`, `x-authenticated-*` and `x-correlation-id`. A request with
+   `x-anonymous-*`, `x-authenticated-*` and `x-correlation-id`, and the trace
+   context (`traceparent`, `tracestate`, `baggage`). A request with
    more than 100 headers is refused rather than partly checked.
 2. **Set from what Kong verified.** After authentication, the post-function
    sets (replacing, never appending):
