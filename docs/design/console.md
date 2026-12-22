@@ -231,6 +231,13 @@ with markup shown as text, and an AML refusal (`ALERT_HAS_LIVE_STR`) with
 its reason. Screenshots go to
 `console/test-results/` (git-ignored).
 
+`make console-e2e` runs two more specs (`test/stack/`) against the real stack
+instead of the mock: a customer change from maker to checker, and a
+suspicious transaction report from alert, evidence and the agent's draft to
+an analyst's draft, a compliance officer's approval and the exported XML.
+What they check and what they leave out is in `docs/runbooks/edge.md`, "The
+console against the real stack".
+
 ## Wiring it into the stack
 
 Done in #136 (`docs/runbooks/edge.md` has the routes, the checks and a run
