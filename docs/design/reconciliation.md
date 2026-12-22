@@ -187,8 +187,7 @@ Status (issue #141): items 1, 4, 6, 7 and 8 are done (ledger migration
 the reconciler and its suspense from `RECON_*`;
 `cmd/eod/recon_integration_test.go` runs end of day with it against the
 real ledger). Items 2, 3 and 5 (rail, payments, compose and `make migrate`)
-remain open. docs/design/end-of-day.md still says eod wires in no
-reconciliation.
+remain open.
 
 1. **Done.** **Ledger policy** (`internal/ledger/service/authz.go`): a `recon` caller,
    read-only, in three rows, plus the table in the comment:
@@ -334,6 +333,8 @@ reconciliation.
    ledger posts on D+1 (cut-off skew, or recovery after midnight) is
    `missing_posting` on D and `missing_on_rail` on D+1; staff explain both.
    Pairing across days automatically is left for when it is seen in practice.
+   `make prove`'s p8-midnight asserts exactly this
+   ([proof-harness.md](proof-harness.md)).
 3. **A return on a later day than the transfer** is reconciled on each day
    by itself: an outbound payment's return leg alone (rail in, ledger
    `payment_return` in) is `matched` when the two agree, and its amount is

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,6 +86,9 @@ type Embedded struct {
 	ledgerAddr string
 	certs      map[string]mtls.Files
 	log        *slog.Logger
+
+	// sealOnClose signs day seals in CloseBusinessDay (gate_p8_env.go).
+	sealOnClose atomic.Pointer[service.SealFunc]
 }
 
 // Close stops everything StartEmbedded started, in reverse order.
@@ -263,6 +267,7 @@ func StartEmbedded(ctx context.Context, o EmbeddedOptions) (_ *Embedded, err err
 	}
 
 	svc := service.New(store.New(app), service.CertIdentity{}, o.Log)
+	svc.SetSealer(e.signSealsOnClose)
 	srv := service.NewGRPCServer(svc, service.ServerOptions{
 		Credentials: credentials.NewTLS(scfg),
 		Policy:      service.LedgerPolicy(),

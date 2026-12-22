@@ -104,8 +104,9 @@ func gateScenarios() []gateScenario {
 		{"p3-7-rail-timeout", 3, "outbound payment: rail timeout, unknown with the hold kept, recovery settles once", scenarioRailTimeout},
 		{"p3-8-rail-duplicate", 3, "outbound payment: the rail confirms twice, applied once", scenarioRailDuplicate},
 		{"p3-6-crash-after-hold", 3, "a crash between the ledger hold and recording it: one hold", scenarioCrashAfterHold},
-		// Phases 4, 7 and 8 (gate_p4.go, gate_p7.go, gate_p8.go). p8-4 runs
-		// last: it moves the ledger's business date for good.
+		// Phases 4, 7 and 8 (gate_p4.go, gate_p7.go, gate_p8*.go). The
+		// two phase 8 scenarios run last, p8-4 after p8-midnight: they move the
+		// ledger's business date for good.
 		{"p4-6-publisher-kill", 4, "outbox publisher's leader killed under load: every event delivered, inbox applies each once, in order", scenarioPublisherKill},
 		// Phases 5 and 6 (gate_p5.go, gate_p6.go). p5-str uses the AML
 		// service p5-aml sets up.
@@ -114,6 +115,7 @@ func gateScenarios() []gateScenario {
 		{"p6-staff-roles", 6, "staff API in front of the real backends: the role table per RPC, actor from the token, audit line per call, maker-checker", scenarioStaffRoles},
 		{"p7-5-card-journey", 7, "card journey cardnet -> cards -> ledger: auth, partial captures, reversal, refund, chargeback, and cardnet's faults", scenarioCardJourney},
 		{"p7-5-no-pan", 7, "token vault, and no card number in any table, log or simulator record", scenarioNoPAN},
+		{"p8-midnight", 8, "outbound payments in flight across the day close: held on D, answered after it, settled or released once on D+1; what reconciliation says", scenarioMidnight},
 		{"p8-4-eod-crash-rerun", 8, "end of day for two dates, orchestrator killed after each step in turn: everything once", scenarioEODCrashRerun},
 	}
 }

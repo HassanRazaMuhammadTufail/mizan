@@ -2,8 +2,6 @@ package prove
 
 import (
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
 	"errors"
 	"fmt"
 	"os"
@@ -20,8 +18,6 @@ import (
 
 	ledgerv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/ledger/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/eod"
-	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/seal"
-	"github.com/HassanRazaMuhammadTufail/mizan/internal/ledger/worker"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/money"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/product"
 	productledger "github.com/HassanRazaMuhammadTufail/mizan/internal/product/ledgerclient"
@@ -36,34 +32,20 @@ import (
 // PostgreSQL run log (migrations/eod, 07-eod-roles.sql), the standard plan
 // (eod.Config.Plan), the ledger over mutual TLS as "eod" (CloseBusinessDay,
 // #130), the product engine (internal/product, one Wakala contract) as
-// "product", the statements generator as "statements", and the ledger's own
-// day-close job signing seals (an in-memory signer in place of OpenBao
-// transit). cmd/eod wires the same two (EOD_TLS_*, PRODUCT_BOOK_FILE; compose
-// runs them since #203); the harness wires them through eod.Config, the
-// orchestrator's public seams, so that it can kill and rerun each step.
+// "product", the statements generator as "statements", and the ledger signing
+// each closed day's seal through a real OpenBao, set up by deploy/openbao
+// (gate_p8_env.go). cmd/eod wires the close and the product engine too
+// (EOD_TLS_*, PRODUCT_BOOK_FILE; compose configures both); the harness passes
+// them through eod.Config, the orchestrator's public seams, in process, so
+// that it can kill the orchestrator and rerun each step. It does not run the
+// cmd/eod binary.
 //
-// The ledger cannot close a day after today (Asia/Dubai), so the scenario
+// The ledger here cannot close a day after today (Asia/Dubai), so the scenario
 // moves the open business day back to the third-last day of the previous
 // month (an UPDATE of ledger.business_days as the superuser, as the eod
 // integration test does), sets the contract up there, and then runs end of
 // day for the last two days of that month. It runs last: it changes the
-// ledger's business date for good, and the ledger process (scenario 5),
-// whose day-close job would otherwise catch up the "overdue" days at its own
-// cut-off, is stopped first.
-
-// hmacSigner stands in for OpenBao transit in the seal signer.
-type hmacSigner struct{ key []byte }
-
-func (h hmacSigner) Sign(_ context.Context, digest []byte) (string, int, error) {
-	m := hmac.New(sha256.New, h.key)
-	m.Write(digest)
-	return seal.FormatSignature(1, m.Sum(nil)), 1, nil
-}
-
-func (h hmacSigner) Verify(ctx context.Context, digest []byte, sig string) (bool, error) {
-	want, _, _ := h.Sign(ctx, digest)
-	return hmac.Equal([]byte(want), []byte(sig)), nil
-}
+// ledger's business date for good.
 
 // rpcCloser is eod's DayCloser through the ledger's CloseBusinessDay RPC,
 // which closes the named day only if it is the open one.
@@ -259,7 +241,6 @@ func checkEODOnce(s *sc, o eodObs) {
 type p84 struct {
 	sv                *Services
 	e                 *Embedded
-	super             *pgxpool.Pool // ledger database, superuser
 	reader            *pgxpool.Pool
 	eodApp            *pgxpool.Pool
 	eodClient         ledgerv1.LedgerServiceClient
@@ -381,49 +362,18 @@ func (p *p84) crashAndRerun(ctx context.Context, d time.Time) ([]string, error) 
 }
 
 func scenarioEODCrashRerun(ctx context.Context, sv *Services, s *sc) (*GateControl, string, error) {
+	env, err := sv.phase8(ctx)
+	if err != nil {
+		return nil, "", err
+	}
 	e := sv.emb
-	if e == nil || e.ctr == nil {
-		return nil, "", errors.New("needs the embedded Postgres")
-	}
-	if e.Target.Proc != nil {
-		// Its day-close job (cut-off 24:00 Dubai) would close the moved-back
-		// days on its own.
-		if err := e.Target.Proc.Control.Kill(); err != nil {
-			return nil, "", fmt.Errorf("stop the ledger process: %w", err)
-		}
-	}
-	p := &p84{sv: sv, e: e}
-	var err error
-	if p.super, err = e.superPool(ctx, "ledger"); err != nil {
-		return nil, "", err
-	}
-	if err := e.login(ctx, p.super, "prove_eod_reader", "mizan_ledger_reader"); err != nil {
-		return nil, "", err
-	}
-	if err := e.login(ctx, p.super, "prove_ledger_seal", "mizan_ledger_app"); err != nil {
-		return nil, "", err
-	}
-	if p.reader, err = e.openAs(ctx, "prove_eod_reader", "ledger", 4); err != nil {
-		return nil, "", err
-	}
-	sealPool, err := e.openAs(ctx, "prove_ledger_seal", "ledger", 2)
-	if err != nil {
-		return nil, "", err
-	}
-	eodDB, err := e.serviceDB(ctx, "eod", "07-eod-roles.sql")
-	if err != nil {
-		return nil, "", err
-	}
-	p.eodApp = eodDB.app
+	p := &p84{sv: sv, e: e, reader: env.reader, eodApp: env.eodApp, eodClient: env.eodClient}
 	client := func(name string) (ledgerv1.LedgerServiceClient, error) {
 		cc, err := e.dialTLS(e.ledgerAddr, name)
 		if err != nil {
 			return nil, err
 		}
 		return ledgerv1.NewLedgerServiceClient(cc), nil
-	}
-	if p.eodClient, err = client("eod"); err != nil {
-		return nil, "", err
 	}
 	if p.productClient, err = client("product"); err != nil {
 		return nil, "", err
@@ -433,43 +383,14 @@ func scenarioEODCrashRerun(ctx context.Context, sv *Services, s *sc) (*GateContr
 		return nil, "", err
 	}
 
-	// The ledger's day-close job, never closing on its own (Manual), signing
-	// the seals of the days eod closes, as cmd/ledger's does with OpenBao.
-	sealer, err := seal.NewSealer(hmacSigner{key: []byte(e.pgPassword)}, seal.DefaultKey, quietLogger(e.log))
-	if err != nil {
-		return nil, "", err
-	}
-	closeJob, err := worker.NewCloseBusinessDay(worker.Manual{}, 200*time.Millisecond, sealer)
-	if err != nil {
-		return nil, "", err
-	}
-	runner, err := worker.NewRunner(sealPool, worker.Options{Logger: quietLogger(e.log)}, closeJob)
-	if err != nil {
-		return nil, "", err
-	}
-	wctx, stopSeals := context.WithCancel(context.WithoutCancel(ctx))
-	sealsDone := make(chan struct{})
-	go func() { defer close(sealsDone); _ = runner.Run(wctx) }()
-	defer func() { stopSeals(); <-sealsDone }()
-
 	// Dates: the last three days of the previous month in Asia/Dubai.
-	dubai, err := time.LoadLocation("Asia/Dubai")
+	last, err := lastOfPreviousMonth(time.Now())
 	if err != nil {
 		return nil, "", err
 	}
-	y, m, _ := time.Now().In(dubai).Date()
-	last := time.Date(y, m, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
 	d0, d1, d2 := last.AddDate(0, 0, -2), last.AddDate(0, 0, -1), last
-	var laterClosed int
-	if err := p.super.QueryRow(ctx, `SELECT count(*) FROM ledger.business_days WHERE status = 'closed' AND business_date >= $1`, d0).
-		Scan(&laterClosed); err != nil {
+	if err := env.moveOpenDayBack(ctx, d0); err != nil {
 		return nil, "", err
-	}
-	if laterClosed > 0 {
-		return nil, "", fmt.Errorf("the ledger already closed %d days on or after %s; this scenario needs them untouched", laterClosed, eod.DateString(d0))
-	}
-	if _, err := p.super.Exec(ctx, `UPDATE ledger.business_days SET business_date = $1 WHERE status = 'open'`, d0); err != nil {
-		return nil, "", fmt.Errorf("move the open day back: %w", err)
 	}
 
 	// D0: the product engine sets up one Wakala contract, which is funded;
@@ -576,6 +497,9 @@ func scenarioEODCrashRerun(ctx context.Context, sv *Services, s *sc) (*GateContr
 		return nil, "", err
 	}
 	checkEODOnce(s, o)
+	if err := env.checkSealing(ctx, s, d1); err != nil {
+		return nil, "", err
+	}
 
 	// A rerun that has lost its run log entirely (a fresh in-memory log)
 	// changes nothing: every step is idempotent where its effect lives. It
