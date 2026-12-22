@@ -1,9 +1,11 @@
-# Tracing: OpenTelemetry across gRPC and Kafka
+# Tracing: OpenTelemetry across gRPC, HTTP and Kafka
 
 **Status:** accepted · task P4.5 (#40). The platform (#149), the wiring of
-ledger, cards, product, AML, statements, cardnet, eod, customers and
-payments, and the `obs` compose overlay with a trace viewer are built: every
-service is wired.
+the thirteen service and job binaries in the table under "Wiring each
+service", and the `obs` compose overlay with a trace viewer are built. The
+command-line tools (`prove`, `synth`, `amleval`, `triageeval`) are not traced.
+What is left out is in "Not done here"; the wiring is shown by tests, which use
+an in-memory exporter.
 
 One trace follows a change from the API call that makes it, through the
 services it calls, into the outbox, across Kafka and into every consumer that
@@ -16,6 +18,9 @@ applies it, and on into the events those consumers write in turn.
 | Provider from env | `internal/platform/otel` (`LoadConfig`, `Setup`) | `Disabled()`: no exporter, `TracerProvider()` is nil | OTLP/gRPC exporter, batched, parent-based ratio sampler |
 | gRPC server | `Provider.ServerOptions()` | returns nil | otelgrpc stats handler: a server span per call |
 | gRPC client | `Provider.DialOptions()` | returns nil | otelgrpc stats handler: a client span per call, `traceparent`/`tracestate` metadata |
+| HTTP client | `Provider.HTTPTransport(base)` | returns base | a client span per request, `traceparent`/`tracestate` headers |
+| HTTP server | `Provider.HTTPHandler(h, routes...)` | returns h | a server span per request, child of the caller's |
+| One-shot job | `otel.StartJob(ctx, p, name)` | ctx unchanged | the run's root span |
 | Outbox write | `outbox.Write` | no span in ctx, nothing stored | the span in ctx is stored with the row (`Event.TraceParent`/`TraceState`, when the caller left them empty) |
 | Outbox publish | `outbox.Config.TracerProvider` | nil: stored context sent as is | a producer span per traced row, child of the stored context; the record carries the producer span's context |
 | Inbox | `inbox.Config.TracerProvider` | nil: nothing | a consumer span per record, child of (and linked to) the producer span; the handler runs under it |
@@ -51,7 +56,20 @@ failed requests.
   and setting them. Trace context is never identity.
 - **Edge**: a server that Kong exposes passes `otel.PublicEndpoint()`, so a
   client outside the mesh cannot choose trace ids or force sampling: the
-  server starts a new trace and links to the incoming one.
+  server starts a new trace and links to the incoming one. Payments and the
+  staff API do. Two consequences:
+  - Payments does it for every caller, inside the mesh too. So a staff call
+    or a reconciliation that asks payments something is two traces: the
+    caller's, which ends in its client span, and payments' own, linked to it.
+  - **Customers does not**, although Kong exposes it (the
+    `customers-onboarding` route), and Kong passes `traceparent` through. A
+    client there can pick a trace id and force sampling. It gives no access
+    and no data. Closing it is not done: either Kong strips the headers, or
+    the servers choose by the caller's certificate.
+- **HTTP** (payments and the rail, recon and the rail, the card network's
+  chargeback notice): the same two headers, over mutual TLS; see "The rail".
+- **The AML triage model** (DeepSeek) is outside the bank: no trace header is
+  sent.
 - **Kafka**: the envelope's existing field 10, `TraceContext trace`
   (`proto/mizan/events/v1/envelope.proto`), plus `traceparent`/`tracestate`
   record headers, as the outbox already wrote them. **The envelope proto is
@@ -157,22 +175,28 @@ gRPC clients (`ledgerclient.Dial`, `customersclient.Dial`,
 `statements.Dial`): take `opts ...grpc.DialOption` and append them to
 `grpc.WithTransportCredentials(creds)`; callers pass `tracing.DialOptions()...`.
 
-One-shot jobs (product, statements generate, eod) have no incoming call, so
-they start one root span for the run (`product.run_day`,
-`statements.generate`, `eod.run`) and flush with `tracing.Shutdown` (5 s) in
+One-shot jobs (product, statements generate, eod, recon) have no incoming call,
+so they start one root span for the run (`product.run_day`,
+`statements.generate`, `eod.run`, `recon.run`, and `recon.suspense.approve`,
+`.clear` and `.sync`; recon's other commands only use its database and are not
+traced) and flush with `tracing.Shutdown` (5 s) in
 a `defer` that runs after the span ends; every ledger call is then a child in one trace.
 
 | Service | Server | Clients | Outbox publisher | Inbox | State |
 |---|---|---|---|---|---|
 | ledger | `ServerOptions()` | none | `startPublisher(..., tracing.TracerProvider(), log)` | none | wired |
-| cards | none (ISO listener, chargeback HTTP) | ledger (`DialOptions()`) | as ledger | none | wired |
+| cards | `HTTPHandler` (chargebacks); the ISO 8583 listener has none | ledger (`DialOptions()`) | as ledger | none | wired |
 | aml | `ServerOptions()` | none | none | `TracerProvider: tracing.TracerProvider()` | wired |
+| rail | `HTTPHandler` (mutual-TLS API) | participants' callbacks (`HTTPTransport`) | none | none | wired |
+| staffapi | `ServerOptions(otel.PublicEndpoint())` | customers, payments, ledger, AML (`DialOptions()`) | none | none | wired |
+| amltriage | none | the model: a span, no headers | none | none | wired, root span per alert |
+| recon | n/a | ledger, payments (`DialOptions()`), rail (`HTTPTransport`) | n/a | n/a | wired, root span |
 | product | n/a | ledger (`DialOptions()`) | n/a | n/a | wired, root span |
 | statements | n/a | ledger (`DialOptions()`) | n/a | n/a | wired, root span |
-| cardnet | none | none | none | none | config, logs with `trace_id`, shutdown only: nothing to span yet |
+| cardnet | none | cards, chargeback notice only (`HTTPTransport`) | none | none | partly: the ISO 8583 exchange has no span |
 | customers | `ServerOptions()` | ledger (`DialOptions()`) | as ledger | none | wired |
 | payments | `ServerOptions(otel.PublicEndpoint())` | ledger, customers (`DialOptions()`), rail (`HTTPTransport`) | as ledger | none | wired |
-| eod | n/a | ledger (`statements.Dial`, close-day, product, recon: all `DialOptions()`) | n/a | n/a | wired, root span |
+| eod | n/a | ledger (`statements.Dial`, close-day, product, recon: all `DialOptions()`); recon's payments and rail (`recon.Dial`, shared with `cmd/recon`) | n/a | n/a | wired, root span |
 
 Services that write events from a gRPC handler need nothing more:
 `outbox.Write` picks up the server span from the handler's ctx.
@@ -195,16 +219,88 @@ The outbox publisher (`cmd/payments/publisher.go`) takes
 settling transaction stores the server span (the handler's ctx; `settle`
 keeps its values through `context.WithoutCancel`), so a payment's trace runs
 from the payments server span through the outbox row and Kafka into the AML
-consumer span. A settlement finished by recovery has no request span: its
-event starts a new trace at the publisher.
+consumer span. An outbound payment is settled by the rail's callback, so its
+event is under the callback's span, in the same trace (next section). A
+settlement finished by recovery has no request span: its event starts a new
+trace at the publisher.
+
+### The rail
+
+The rail is an HTTP service over mutual TLS. An outbound payment is one trace
+over both hops:
+
+```
+payments  CreateOutboundPayment (server)            trace T
+payments    POST (client)
+rail          POST /v1/pacs008 (server)
+rail            POST (client)                       the callback, pacs.002
+payments          POST / (server)                   the callback endpoint
+payments            LedgerService/Post... (client)  the hold is settled
+payments            send payments.events.v1 (producer), then AML
+```
+
+- **Our own helper, not otelhttp.** `HTTPTransport` was already there for
+  payments' client; `HTTPHandler` is its other half, one file and no new
+  direct dependency. otelhttp records the URL path, the
+  user agent and client address and leaves it to `Scrub` to drop them; the
+  helper never reads them. The cost: we maintain it, and it covers only what
+  these services need (no metrics, no streaming).
+- **The callback is a child, not a link.** The rail keeps the submission's
+  span context with the transfer and makes the callback under it, whether it
+  comes in milliseconds or late (`late_acsc`). So the payment reads as one
+  trace, and the settled event and AML's work are in it too. The cost: a
+  child can start long after its parents ended, so the trace's total time is
+  the payment's time to settle, not the time of a request. A resubmission
+  (recovery asking again) is a trace of its own, and the callbacks it causes
+  belong to it. The rail holds the context in memory, as it holds the
+  transfers: a restarted rail has neither.
+- **Headers only.** Trace context is never put in an ISO 20022 message
+  (`TestRailSubmissionAndCallbacksAreOneTrace` looks for it).
+- **Both ends join the other's trace** because both are ours: the rail is a
+  simulator inside the mesh. A real rail is another organisation. It would send
+  no trace context back, and if it did the callback endpoint should link, not
+  join, as at the edge; the callback would then start a trace of its own.
+- **Names.** A server span is named after a route from a fixed list
+  (`POST /v1/pacs008`), else by the method alone. The statement query carries
+  an IBAN (`GET /v1/camt053?account=`): the query and any unlisted path are
+  never recorded.
+
+### AML triage
+
+`cmd/amltriage` starts a new trace for each alert it takes (`triage alert`),
+with the rule code, what became of it (`drafted`, `refused`, `deferred`,
+`superseded`, `failed`) and the refusal or deferral code. It does not have the
+alert id: that id contains the customer's. The worker's log lines have both the
+alert id and `trace_id`. Under it, one client span per attempt at the model
+(`chat`): provider, model asked for, token counts, and `error.type`
+(`transient`, `timeout`, `rejected`, `provider`), not the HTTP status. No
+prompt, no answer, no provider error text, and no trace header to the provider.
+Database calls have no span, here as elsewhere. Exporting over mutual TLS needs
+a certificate the worker otherwise has no use for: `TLS_*` is required only
+then.
+
+### Cards and the card network
+
+The chargeback notice is HTTPS and carries the trace: a client span in the
+network (tested), a server span in cards with its ledger calls under it (wired
+in `cmd/cards`, without a test of its own). Authorisations, captures and reversals are framed ISO 8583 over
+TCP. Neither side makes a span for them, and the message has no field we would
+put a trace context in, so the ledger calls cards makes for them each start a
+trace of their own.
 
 ## Trying it
 
 ```sh
-docker compose -f compose.yaml -f deploy/obs/compose.obs.yaml \
-  --profile core --profile obs up -d
-open http://127.0.0.1:16686      # Jaeger UI; pick service "ledger", "product" ...
+export COMPOSE_FILE=compose.yaml:deploy/obs/compose.obs.yaml   # this shell only
+docker compose up -d jaeger
+make up                          # the whole stack, now with TRACING_ENDPOINT set
+make smoke                       # something to look at
+open http://127.0.0.1:16686      # Jaeger UI; pick service "payments", "recon" ...
 ```
+
+`COMPOSE_FILE` layers the overlay under every make target that calls
+`docker compose` without `-f`, the jobs included; `unset COMPOSE_FILE` and
+`make up` turn tracing off again.
 
 `deploy/obs/compose.obs.yaml` adds a Jaeger all-in-one container (pinned by
 digest, traces in memory, UI on 127.0.0.1 only, OTLP port not published) and
@@ -225,6 +321,14 @@ the overlay out and tracing is off.
 | `payments/service.TestNoPersonalDataInPaymentsSpans` | traced AddPayee, CreateOutboundPayment (ledger, customers, rail) and GetPayment export no span containing the payee's name, IBANs, BIC, the payer's reference or the UETR; the server, ledger, customers and rail spans exist (needs Docker) |
 | `otel.TestHTTPTransportTraces` | rail client span under the caller's span, `traceparent` sent, allow-listed attributes, no path, query, header or body |
 | `cmd/ledger`, `cmd/aml`, `cmd/customers`, `cmd/payments`: `TestConfigTracing` | `TRACING_ENDPOINT` unset: tracing config empty; malformed endpoint refuses to start |
+| `otel.TestHTTPHandlerTraces` | server span is the remote child of the client span, listed routes only, no path, query or invented method in it; 5xx is an error |
+| `rail.TestRailSubmissionAndCallbacksAreOneTrace`, `TestRailTracingOff` | over mutual TLS: submission and callbacks in one trace, a late callback too, nothing in the messages, no name, IBAN, BIC or UETR in a span; tracing off sends no header |
+| `payments/service.TestOutboundPaymentIsOneTrace` | the chain under "The rail" with the real payments service and the rail simulator, the callback after the RPC returned; the settled event's outbox row has the callback span's context (needs Docker) |
+| `staffapi.TestStaffCallIsOneTraceWithoutPersonalData`, `TestDialTraces`, `cmd/staffapi.TestSetupTraces` | a staff call and its backend call are one trace that only links to the caller's; no token, subject, customer id or name in a span |
+| `recon.TestReconciliationIsOneTrace` | one run over the connections both `cmd/recon` and `cmd/eod` use: every ledger, payments and rail call under `recon.run`, the statement's IBAN in no span |
+| `triage.TestOneTracePerAlertAndNoneSentToTheProvider`, `TestModelCallFailuresAreTraced` | a trace per alert, a span per model attempt with token counts, no trace header to the provider, no prompt, answer, key or id in a span |
+| `cardnet.TestChargebackNoticeIsTraced` | the notice has a client span and carries its context in the header only |
+| `cmd/{rail,staffapi,recon,amltriage}.TestConfigTracing` | as the other `TestConfigTracing` |
 | every existing test | `Extra`/`opts` are optional: nothing changed with tracing off |
 
 Payments to AML in one trace is tested end to end by
@@ -239,6 +343,11 @@ the payments that name a Mizan customer on both sides.
 
 ## Not done here
 
+- The ISO 8583 exchange between the card network and cards ("Cards and the
+  card network").
+- Customers joins the trace context of callers behind Kong ("Trace context on
+  the wire").
+- The rail's and the card network's loopback control APIs have no spans.
 - Metrics: otelgrpc's meter is set to a no-op; expvar stays the metrics
   surface for now.
 - Database spans (pgx tracer): left out; queries carry SQL text and
