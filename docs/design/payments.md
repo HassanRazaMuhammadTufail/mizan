@@ -108,7 +108,9 @@ Rules the database enforces beyond the table:
 - From `sent` or `unknown`, `voided` needs `RJCT`. From `held` (the rail
   refused the submission outright, so it never had it, or customers refused
   the originator) a void needs the refusal on record first (`refused_reason`,
-  00007, MP015), and a payment with one can only be voided.
+  00007, MP015), and a payment with one can only be voided. A `created`
+  payment whose hold was placed and then refused because the payee changed
+  has the refusal recorded with the hold (00008), and can only be rejected.
 - `rejected` and `voided` need a `reason` code (never free text).
 - An outbound payment's hold is placed only for a live payee screened `clear`
   (MP006).
@@ -437,7 +439,8 @@ with the payment in `Begin`.
 | State | What is true | Next step (who) | Outcome |
 |---|---|---|---|
 | `created`, no approval | key claimed, payment row committed | KYC, status, account, payee clear, limits → approval (request, retry, recovery) | refusal → `rejected` + key `failed` |
-| `created`, approved | approval committed (00003: no hold without it) | `CreateHold` (no `expires_at`), then record `held` | funds/frozen → `rejected` + key `failed`; ok → `held` |
+| `created`, approved | approval committed (00003: no hold without it) | `CreateHold` (no `expires_at`), then record `held` | funds/frozen → `rejected` + key `failed`; ok → `held`; the database refuses `held` because the payee changed since the check → refusal recorded with the hold (`payee_not_screened`, 00008) |
+| `created` + refusal recorded (00008) | refused after its hold; the hold may already be released | `VoidHold`, then `rejected` (`payee_not_screened`) + key `failed` (request, retry, recovery); nothing is asked again, even if the payee is clear by now | `rejected` |
 | `held` | hold in the ledger, maybe at the rail (crash after send) | customers `GetPaymentOriginator`, then submit pacs.008 | customers silent → stays `held`, nothing sent (`UNAVAILABLE`); originator refused → refusal recorded (`originator_<cause>`), nothing sent; 202 → `sent`; no answer/5xx/408/429/409 → `unknown`; other 4xx or unbuildable → refusal recorded (`rail_refused` / `message_invalid`) |
 | `held` + refusal recorded | refused; the hold may already be released | `VoidHold`, then record `voided` with that reason (request, retry, recovery); neither customers nor the rail is asked again | `voided` |
 | `held`/`sent`/`unknown` + ACSC recorded | rail settled | `SettleHold` into the settlement account → `settled` (callback, retry, recovery) | `settled` |
@@ -503,6 +506,8 @@ inquiry the rail offers (resubmission).
 | approval committed | approval, `created` | hold (no new decision), send | 1 | 1 |
 | ledger hold made, not recorded (test point `after_hold`) | hold in ledger, `created` | `CreateHold` replays the same hold, then `held`, send | 1 | 1 |
 | ledger refuses the hold (funds, frozen) | `rejected`, key `failed` | stored error | 0 | 0 |
+| payee changed after the hold: refusal recorded with the hold, not released (`after_refusal`) | `created`, refused, hold open | releases the hold, `rejected`, key `failed`; nothing asked, nothing sent | 1 (voided) | 0 |
+| hold released after that refusal, not recorded | `created`, refused | `VoidHold` replays, then `rejected`; nothing asked, nothing sent | 1 (voided) | 0 |
 | `held` recorded, not sent (`before_send`) | `held`, key in progress | recovery or retry sends once | 1 | 1 |
 | customers does not answer `GetPaymentOriginator` | `held`, key in progress, nothing sent | retry or recovery asks again, then sends | 1 | 0, then 1 |
 | customers refuses the originator (account not theirs, frozen, suspended, closed, KYC lapsed) | `voided` (`originator_<cause>`), hold released, key completed | answer replayed | 1 (voided) | 0 |
@@ -556,10 +561,12 @@ from the code or the migrations.
 - **Steps**: outbound payments and internal transfers (one or four copies at
   once), retries, a key reused for another request, pacs.002 (ACSC, RJCT,
   PDNG, ACCP; repeated, late, contradicting, or never delivered), pacs.004,
-  the clock passing every lease, recovery passes, and an ACSC racing a
-  recovery pass.
-- **Faults**, for one step: the ledger down, refusing writes, or committing
-  and losing the answer; customers down or refusing the originator; the rail
+  the clock passing every lease, recovery passes, an ACSC racing a recovery
+  pass, and the payee's screening changing (potential match, then clear
+  again).
+- **Faults**, for one step: the ledger down, refusing writes, committing and
+  losing the answer, or losing only a release's answer; customers down or
+  refusing the originator; the rail
   refusing, dropping, or timing out with or without having taken the payment;
   a crash at four points of the saga.
 - **After every step**: state, rail status, recorded refusal, key, approval,
@@ -574,9 +581,15 @@ from the code or the migrations.
 
 A failure prints the seed and a shortened sequence. The normal run is 20
 sequences of 40 steps; `SAGA_MODEL_SEED`, `SAGA_MODEL_SEQUENCES`,
-`SAGA_MODEL_STEPS` and `SAGA_MODEL_FIRST` change it. Two permanent controls
-must be caught: a saga that repeats its ledger requests under new ids, and one
-that releases a hold without having recorded the refusal.
+`SAGA_MODEL_STEPS` and `SAGA_MODEL_FIRST` change it. Three permanent controls
+must be caught: a saga that repeats its ledger requests under new ids, one
+that releases a held payment's hold without having recorded the refusal, and
+one that does the same for a created payment whose payee changed after its
+hold. Random sequences reach decision 69's path rarely (it needs an approved
+payment left `created`, the payee blocked, a lost release and the payee
+cleared again), so six fixed sequences play it every run: the release's
+answer lost or a crash before it, by recovery or a retry, then finished by
+recovery or a retry.
 
 The model plays the known risk of decision 68 (#219) and does not hide it: a
 payment refused after a crashed send is marked, must end `voided`, is excused
@@ -584,8 +597,9 @@ only from the two checks it breaks (no released hold for a payment the rail
 has, and agreement with the rail at rest), and is counted in the test's output
 as `KNOWN RISK #219`.
 
-Left out: the fraud rules (switched off), inbound payments, KYC and payee
-changes, the rail simulator and the HTTP callback, and other currencies.
+Left out: the fraud rules (switched off), inbound payments, KYC changes, a
+payee deleted (only its screening changes), the rail simulator and the HTTP
+callback, and other currencies.
 
 ### Configuration (cmd/payments)
 
@@ -679,16 +693,9 @@ it, and the customer is not charged (decision 68, #219).
 
 ### Known gaps
 
-Both are reproduced by skipped tests in `saga_known_gaps_test.go`
-(`SAGA_KNOWN_GAPS=1` runs them, and they fail). Neither is fixed.
+Reproduced by a skipped test in `saga_known_gaps_test.go`
+(`SAGA_KNOWN_GAPS=1` runs it, and it fails). Not fixed.
 
-- **A hold released because the payee changed.** `CreateHold` succeeds, then
-  the payee's screening changes, so the database refuses `created -> held` and
-  the saga releases the hold and rejects the payment. If the ledger's answer
-  to the release is lost, the payment stays `created` and approved. If the
-  payee is cleared again before the next attempt, `CreateHold` replays the
-  same, released, hold and the payment is sent without one: decision 67's
-  defect, one step earlier.
 - **Blocked payments can starve recovery.** A pass takes the 100 open payments
   unchanged longest. An `unknown` payment whose originator is refused, or whose
   resubmission the rail refuses, is looked at and not changed, so it stays at
@@ -734,6 +741,48 @@ can still be refused and voided: decision 68.
 
 A payment left `held` by the old code with its hold already released is not
 found by the migration (the hold is the ledger's to know).
+
+### Migration 00008: the refusal before the release, when the payee changed
+
+The same rule as 00007, one step earlier (decision 69). `CreateHold`
+succeeds, then the payee's screening changes (or the payee is deleted), so
+the database refuses `created -> held` (MP006). The saga used to release the
+hold and then reject the payment. If the ledger's answer to the release was
+lost, or the process died between the two, the payment stayed `created` and
+approved; if the payee was cleared again before the next attempt,
+`CreateHold` replayed the same, released, hold and the payment was sent with
+nothing held: the rail settled and the customer was never charged.
+
+Now `RecordHoldRefusal` writes `refused_reason` (`payee_not_screened`) and the
+hold's id on the `created` payment in one update, before `VoidHold`. The
+trigger of 00007 is replaced (MP015):
+
+- on a `created` payment a refusal is recorded only together with the hold
+  it is about to release, and the payment stays `created`;
+- a refused `created` payment moves only to `rejected`, for that reason: never
+  to `held`, so never to the rail; a refused `held` one only to `voided`, as
+  before.
+
+Two checks change: `payments_refused_shape` allows a refusal on a `created`
+or `rejected` payment that has a hold id, and `payments_hold_refused` allows
+a hold id on a `created` or `rejected` payment only with a refusal. The
+rejected payment keeps the hold's id (the API's `ledger_hold_id` shows it),
+so its history names the hold that was placed and released. The release's own
+id is not stored: by `payments_voided_has_void` only a voided payment has one,
+and the ledger has it under the payment's void key. The client's answer is
+unchanged: `FAILED_PRECONDITION PAYEE_NOT_SCREENED` (`screening: changed`),
+the key `failed`. Any later attempt (retry or recovery) finds the refusal,
+releases the hold again (idempotent) and finishes the rejection, asking
+nobody.
+
+What the database does not see: that a hold exists before it is recorded. A
+saga that released first would still pass the database; the order is the
+service's, and the tests and the model's control check it.
+
+Tested in `TestReleasedHoldOfAChangedPayeeIsNeverSent`
+(`refusal_integration_test.go`: the release's answer lost, finished by
+recovery or by the client's retry, and a crash before the release), the store
+test of 00008, and the saga model.
 
 ### A suspension racing the send (issue #169, item 2)
 
@@ -1282,8 +1331,8 @@ not yet expired; MP006 payee not usable; MP007 return not allowed; MP008
 set-once field; MP009, MP010, MP011 single, daily, monthly limit exceeded;
 MP012 approval not allowed, or an internal payment settled without one;
 MP014 fraud decision not allowed, or an approval without a fraud `allow`;
-MP015 a refused payment can only be voided, and a held one only once its
-refusal is recorded (or on RJCT).
+MP015 a refused payment can only be voided (held) or rejected (created, from
+00008), and a held one only once its refusal is recorded (or on RJCT).
 
 `payment_approvals` (00002): app SELECT and INSERT of the three limits only
 (customer, currency, amount, day and totals are set by the trigger); reader
@@ -1601,3 +1650,19 @@ and auditor SELECT (no personal data in it).
     that may have been sent is refused, keep its hold and move it to `unknown`
     instead of voiding it. `TestKnownRiskRefusedAfterACrashedSend` records
     today's behaviour.
+69. **A payment refused after its hold, because the payee changed, has its
+    refusal recorded before the hold is released** (follows the owner's
+    decision 67; applied by the same rule, not chosen separately). When the
+    database refuses `created -> held` because the payee's screening changed
+    after the check, `refused_reason` and the hold's id are written on the
+    `created` payment first, then the hold is released, then `rejected` is
+    recorded. From the first step on nobody is asked again and the database
+    lets the payment only be rejected (00008, MP015), so a lost release can no
+    longer let a later attempt send a payment whose hold is gone. The client's
+    answer and the final state (`rejected`, `payee_not_screened`) are as
+    before; the rejected payment now keeps its hold's id. The other option,
+    recording `held` and the refusal together and voiding as 00007 does,
+    would turn a refusal into `voided` and change what the client is told.
+    Tested in `TestReleasedHoldOfAChangedPayeeIsNeverSent`, by the store test
+    of 00008 and by the saga model (a payee screening step, six fixed
+    sequences, and a control).

@@ -521,6 +521,24 @@ func (s *Store) RecordRefusal(ctx context.Context, id db.Identity, paymentID uui
 	return out, err
 }
 
+// RecordHoldRefusal records that a created outbound payment is refused, and
+// why, together with the hold that was placed for it, before that hold is
+// released (00008): the database refused created -> held because the payee
+// changed after the check. From then on the database lets it only be
+// rejected, for that reason. ErrStaleState if it is no longer created or is
+// refused already: read it again.
+func (s *Store) RecordHoldRefusal(ctx context.Context, id db.Identity, paymentID, holdID uuid.UUID, reason string) (Payment, error) {
+	var out Payment
+	err := s.run(ctx, id, func(_ pgx.Tx, q *sqlcgen.Queries) (err error) {
+		out, err = q.RecordHoldRefusal(ctx, sqlcgen.RecordHoldRefusalParams{ID: paymentID, LedgerHoldID: holdID, RefusedReason: reason})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return ErrStaleState
+		}
+		return err
+	})
+	return out, err
+}
+
 // SetRailStatus records a pacs.002 status on an outbound payment that is
 // in state and not refused (ErrStaleState otherwise), without changing
 // state. Recording the status a payment already

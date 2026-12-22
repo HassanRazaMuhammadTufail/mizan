@@ -141,6 +141,16 @@ func (w *sagaWorld) do(o sagaOp) error {
 			return fmt.Errorf("recovery: %w", err)
 		}
 		return nil
+	case opScreen:
+		blocked := o.Status != "clear"
+		if blocked == m.payeeBlocked {
+			return nil
+		}
+		m.payeeBlocked = blocked
+		w.cover("payee screening changed to " + o.Status)
+		_, err := w.store.RecordPayeeScreening(w.ctx, db.Identity{Service: "payments", Actor: "system:screening"}, w.payee,
+			sqlcgen.PaymentsScreeningStatus(o.Status), "saga-model")
+		return err
 	}
 	// The rest act on a payment that exists, and the rail's messages on an
 	// outbound one.
@@ -472,6 +482,9 @@ func (w *sagaWorld) rest() error {
 			kind = "outbound "
 		}
 		w.cover("ended: " + kind + p.state)
+		if p.refused && p.state == "rejected" {
+			w.cover("ended: outbound rejected, refused after its hold (the payee changed)")
+		}
 	}
 	// Every ledger, not only this sequence's part of it.
 	var net int64
@@ -813,6 +826,31 @@ func TestSagaModel(t *testing.T) {
 		}
 	})
 
+	// The path of decision 69, which random sequences reach rarely: the
+	// payee changes after the hold, the release's answer is lost (or the
+	// process dies before it), and the payee is cleared again before the
+	// next attempt, by recovery or by the client's retry.
+	t.Run("the payee changes after the hold, then is cleared: the payment is rejected, never sent", func(t *testing.T) {
+		for _, lost := range []sagaOp{
+			{Kind: opRecover, Rail: railAccept, Ledger: ledgerVoidLost},
+			{Kind: opRecover, Rail: railAccept, Crash: "after_refusal"},
+			{Kind: opRetry, Rail: railAccept, Ledger: ledgerVoidLost},
+		} {
+			for _, finish := range []sagaOp{{Kind: opRecover, Rail: railAccept}, {Kind: opRetry, Rail: railAccept}} {
+				ops := []sagaOp{
+					{Kind: opOutbound, Amt: 100, Rail: railAccept, Crash: "after_hold"},
+					{Kind: opScreen, Status: "potential_match"},
+					{Kind: opAdvance}, lost,
+					{Kind: opScreen, Status: "clear"},
+					{Kind: opAdvance}, finish,
+				}
+				if err := y.runSaga(t, ops); err != nil {
+					t.Fatalf("%v\n%s", err, showSaga(ops))
+				}
+			}
+		}
+	})
+
 	// The second one: a saga that releases the hold of a refused payment
 	// without having recorded the refusal (decision 67).
 	t.Run("control: a release before its refusal is recorded is caught", func(t *testing.T) {
@@ -826,13 +864,40 @@ func TestSagaModel(t *testing.T) {
 			t.Logf("caught: %v", err)
 		}
 	})
+
+	// The third: the same, for a created payment whose payee changed after
+	// its hold (decision 69).
+	t.Run("control: a release after the hold before its refusal is recorded is caught", func(t *testing.T) {
+		stored := y.svc.store
+		y.svc.store = forgetfulStore{stored}
+		defer func() { y.svc.store = stored }()
+		ops := []sagaOp{
+			{Kind: opOutbound, Amt: 100, Rail: railAccept, Crash: "after_hold"},
+			{Kind: opScreen, Status: "potential_match"},
+			{Kind: opAdvance},
+			{Kind: opRecover, Rail: railAccept, Ledger: ledgerVoidLost},
+		}
+		if err := y.runSaga(t, ops); err == nil {
+			t.Fatal("not caught")
+		} else {
+			t.Logf("caught: %v", err)
+		}
+	})
 }
 
-// forgetfulStore answers RecordRefusal without recording anything.
+// forgetfulStore answers RecordRefusal and RecordHoldRefusal without
+// recording anything.
 type forgetfulStore struct{ Store }
 
 func (s forgetfulStore) RecordRefusal(ctx context.Context, id db.Identity, pid uuid.UUID, reason string) (store.Payment, error) {
 	p, err := s.GetPayment(ctx, id, pid)
 	p.RefusedReason = pgtype.Text{String: reason, Valid: true}
+	return p, err
+}
+
+func (s forgetfulStore) RecordHoldRefusal(ctx context.Context, id db.Identity, pid, holdID uuid.UUID, reason string) (store.Payment, error) {
+	p, err := s.GetPayment(ctx, id, pid)
+	p.RefusedReason = pgtype.Text{String: reason, Valid: true}
+	p.LedgerHoldID = pgtype.UUID{Bytes: holdID, Valid: true}
 	return p, err
 }

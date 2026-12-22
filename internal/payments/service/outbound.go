@@ -279,8 +279,14 @@ func (s *Service) runOutbound(ctx context.Context, id db.Identity, ref store.Key
 
 // holdOutbound decides a created outbound payment if it has no approval,
 // places the hold, and records it: created -> held. A refusal rejects the
-// payment (nothing held, nothing sent).
+// payment (nothing sent). A refusal after the hold is placed is recorded
+// with the hold before the hold is released (decision 69).
 func (s *Service) holdOutbound(ctx context.Context, id db.Identity, ref store.KeyRef, p store.Payment, su *stepUpIn) (store.Payment, error) {
+	if p.RefusedReason.Valid {
+		// Refused after its hold by an attempt that stopped before it was
+		// rejected. The hold may be gone, so nobody is asked again: finish.
+		return p, s.rejectHeldRefusal(ctx, id, ref, p)
+	}
 	if _, err := s.store.GetApproval(ctx, id, p.ID); errors.Is(err, store.ErrNotFound) {
 		r, err := s.decideOutbound(ctx, id, p, su)
 		if err != nil {
@@ -314,15 +320,65 @@ func (s *Service) holdOutbound(ctx context.Context, id db.Identity, ref store.Ke
 		return held, nil
 	case errors.Is(err, store.ErrPayeeNotUsable):
 		// The payee was deleted or its screening changed after the check:
-		// the database refuses the hold, so release it and refuse.
-		if _, verr := s.ledger.VoidHold(ctx, id.Actor, resolveOf(p, holdID)); verr != nil {
-			return p, s.ledgerFailed(ctx, p, "void", verr)
-		}
-		return p, s.reject(ctx, id, ref, p, payeeNotScreened("changed"))
+		// the database refuses the hold. The refusal is recorded with the
+		// hold first, and only then is the hold released (decision 69): a
+		// later attempt, even once the payee is clear again, only finishes
+		// the rejection and never sends a payment whose hold may be gone.
+		return s.refuseAfterHold(ctx, id, ref, p, holdID)
 	case errors.Is(err, store.ErrStaleState):
 		return s.reread(ctx, id, p)
 	}
 	return p, s.internal(ctx, "record hold", err)
+}
+
+// refuseAfterHold records that a created payment whose hold was placed is
+// refused because its payee changed, with the hold, and then releases the
+// hold and rejects the payment.
+func (s *Service) refuseAfterHold(ctx context.Context, id db.Identity, ref store.KeyRef, p store.Payment, holdID uuid.UUID) (store.Payment, error) {
+	r := payeeNotScreened("changed")
+	q, err := s.store.RecordHoldRefusal(ctx, id, p.ID, holdID, r.reason)
+	if errors.Is(err, store.ErrStaleState) {
+		// Another attempt came first: it refused the payment too, or the
+		// payee was cleared again and it held the payment, or it finished.
+		if q, err = s.reread(ctx, id, p); err != nil {
+			return q, err
+		}
+		if q.State == store.StateCreated && q.RefusedReason.Valid {
+			return q, s.rejectHeldRefusal(ctx, id, ref, q)
+		}
+		return q, nil
+	}
+	if err != nil {
+		return p, s.internal(ctx, "record refusal", err)
+	}
+	s.log.WarnContext(ctx, "payee changed after the hold; outbound payment refused, releasing the hold", "payment_id", p.ID.String(),
+		"ledger_hold_id", holdID.String(), "reason", r.reason)
+	if s.crashed("after_refusal") {
+		return q, errCrash()
+	}
+	return q, s.rejectHeldRefusal(ctx, id, ref, q)
+}
+
+// rejectHeldRefusal releases the hold of a created payment whose refusal is
+// recorded with its hold, and rejects the payment for that reason. Repeating
+// it is safe: the release is idempotent by payment.
+func (s *Service) rejectHeldRefusal(ctx context.Context, id db.Identity, ref store.KeyRef, p store.Payment) error {
+	if _, err := s.ledger.VoidHold(ctx, id.Actor, resolveOf(p, p.LedgerHoldID.Bytes)); err != nil {
+		return s.ledgerFailed(ctx, p, "void", err)
+	}
+	r, ok := refusalAfterHold(p.RefusedReason.String)
+	if !ok {
+		return s.internal(ctx, "reject refused payment", fmt.Errorf("payment %s: unknown refusal %q", p.ID, p.RefusedReason.String))
+	}
+	return s.reject(ctx, id, ref, p, r)
+}
+
+// refusalAfterHold is the client's answer for a refusal recorded on a
+// created payment with its hold. Only a payee that changed after the check
+// is refused there.
+func refusalAfterHold(reason string) (refusal, bool) {
+	r := payeeNotScreened("changed")
+	return r, reason == r.reason
 }
 
 // decideOutbound runs the internal transfer's debtor checks, checks the

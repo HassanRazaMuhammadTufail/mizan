@@ -12,7 +12,6 @@ import (
 	paymentsv1 "github.com/HassanRazaMuhammadTufail/mizan/gen/mizan/payments/v1"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/iso20022"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/payments/store/sqlcgen"
-	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 )
 
 // Reproductions of defects that are known and not fixed. They fail today,
@@ -21,44 +20,6 @@ func knownGap(t *testing.T, what string) {
 	t.Helper()
 	if os.Getenv("SAGA_KNOWN_GAPS") != "1" {
 		t.Skip("KNOWN GAP, not fixed yet: " + what + " Run with SAGA_KNOWN_GAPS=1 to see it fail.")
-	}
-}
-
-// TestReleasedHoldOfAChangedPayeeIsNeverSent: the payee's screening changes
-// between the ledger's hold and recording it, so holdOutbound releases the
-// hold and rejects the payment. If the ledger's answer to the release is
-// lost the payment stays created and approved; once the payee is clear
-// again the next attempt gets the same, released, hold back and sends it.
-// The same shape as decision 67, in the step before held.
-func TestReleasedHoldOfAChangedPayeeIsNeverSent(t *testing.T) {
-	knownGap(t, "a payment whose hold was released because its payee changed is sent if the payee is cleared again.")
-	y := newSagaSystem(t)
-	ctx := context.Background()
-	cid, acct := y.customer(t, true, 1000_00)
-	payee := y.payee(t, cid, sqlcgen.PaymentsScreeningStatusClear)
-	screen := func(st sqlcgen.PaymentsScreeningStatus) {
-		t.Helper()
-		if _, err := y.store.RecordPayeeScreening(ctx, db.Identity{Service: "payments", Actor: "system:screening"}, payee, st, "test"); err != nil {
-			t.Fatal(err)
-		}
-	}
-	point := "after_hold"
-	y.crashAt.Store(&point)
-	_, err := y.client.CreateOutboundPayment(asCustomer(cid), outReq("payee-gap", cid, acct, payee, 100_00))
-	y.crashAt.Store(nil)
-	wantReason(t, err, codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
-	pid := y.onlyPayment(t, cid)
-
-	screen(sqlcgen.PaymentsScreeningStatusPotentialMatch)
-	y.recoverWith(t, ledgerVoidLost)
-	if p := y.get(t, pid); p.GetState() != paymentsv1.PaymentState_PAYMENT_STATE_CREATED || y.ledgerTxns(t, pid, "void") != 1 {
-		t.Fatalf("setup: %s with %d voids, want created with its hold released", p.GetState(), y.ledgerTxns(t, pid, "void"))
-	}
-	screen(sqlcgen.PaymentsScreeningStatusClear)
-	y.recoverWith(t, ledgerOK)
-	if p := y.get(t, pid); y.script.holds(p.GetUetr()) {
-		posted, pending := y.balances(t, acct)
-		t.Errorf("at the rail with its hold released: %s, the customer has %d posted, %d held", p.GetState(), posted, pending)
 	}
 }
 

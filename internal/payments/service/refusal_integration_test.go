@@ -200,3 +200,86 @@ func TestReleasedHoldIsNeverSent(t *testing.T) {
 		}
 	})
 }
+
+// TestReleasedHoldOfAChangedPayeeIsNeverSent: the payee's screening changes
+// between the ledger's hold and recording it, so the database refuses
+// created -> held. The refusal is recorded with the hold before the hold is
+// released (decision 69, following decision 67). The ledger's answer to the
+// release is lost, or the process dies before it, so the payment is still
+// created; then the payee is cleared again. The next attempt must finish the
+// rejection and never send: CreateHold would give it the same, released,
+// hold back, and the rail would settle a payment the customer is not charged
+// for. Before decision 69 that is what happened.
+func TestReleasedHoldOfAChangedPayeeIsNeverSent(t *testing.T) {
+	y := newSagaSystem(t)
+	ctx := context.Background()
+	const fund, amount = 1000_00, 100_00
+	for _, c := range []struct {
+		name  string
+		stop  func(t *testing.T) // takes the refused payment to where it is still created
+		voids int                // releases in the ledger by then
+		retry bool               // the client's retry finishes, not recovery
+	}{
+		{"the release's answer is lost; recovery finishes", func(t *testing.T) { y.recoverWith(t, ledgerVoidLost) }, 1, false},
+		{"the release's answer is lost; the client's retry finishes", func(t *testing.T) { y.recoverWith(t, ledgerVoidLost) }, 1, true},
+		{"the process dies before the release; recovery finishes", func(t *testing.T) {
+			point := "after_refusal"
+			y.crashAt.Store(&point)
+			defer y.crashAt.Store(nil)
+			y.recoverWith(t, ledgerOK)
+		}, 0, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			cid, acct := y.customer(t, true, fund)
+			payee := y.payee(t, cid, sqlcgen.PaymentsScreeningStatusClear)
+			screen := func(st sqlcgen.PaymentsScreeningStatus) {
+				t.Helper()
+				if _, err := y.store.RecordPayeeScreening(ctx, db.Identity{Service: "payments", Actor: "system:screening"}, payee, st, "test"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			key := "payee-gap-" + cid.String()
+			point := "after_hold"
+			y.crashAt.Store(&point)
+			_, err := y.client.CreateOutboundPayment(asCustomer(cid), outReq(key, cid, acct, payee, amount))
+			y.crashAt.Store(nil)
+			wantReason(t, err, codes.Unavailable, paymentsv1.ErrorReason_ERROR_REASON_DEPENDENCY_UNAVAILABLE)
+			pid := y.onlyPayment(t, cid)
+
+			screen(sqlcgen.PaymentsScreeningStatusPotentialMatch)
+			c.stop(t)
+			sp, err := y.store.GetPayment(ctx, db.Identity{Service: "payments", Actor: RecoveryActor}, uuid.MustParse(pid))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sp.State != store.StateCreated || sp.RefusedReason.String != "payee_not_screened" || !sp.LedgerHoldID.Valid ||
+				y.ledgerTxns(t, pid, "void") != c.voids {
+				t.Fatalf("setup: %s, refused %q, hold %v, %d voids; want created, refused with its hold, %d voids", sp.State,
+					sp.RefusedReason.String, sp.LedgerHoldID.Valid, y.ledgerTxns(t, pid, "void"), c.voids)
+			}
+
+			screen(sqlcgen.PaymentsScreeningStatusClear)
+			if c.retry {
+				if err := y.passLease(ctx); err != nil {
+					t.Fatal(err)
+				}
+				_, err := y.client.CreateOutboundPayment(asCustomer(cid), outReq(key, cid, acct, payee, amount))
+				wantReason(t, err, codes.FailedPrecondition, paymentsv1.ErrorReason_ERROR_REASON_PAYEE_NOT_SCREENED)
+			} else {
+				y.recoverWith(t, ledgerOK)
+			}
+			p := y.get(t, pid)
+			posted, pending := y.balances(t, acct)
+			if p.GetState() != paymentsv1.PaymentState_PAYMENT_STATE_REJECTED || p.GetRejectReason() != "payee_not_screened" ||
+				p.GetLedgerHoldId() != sp.LedgerHoldID.String() || y.script.holds(p.GetUetr()) ||
+				y.ledgerTxns(t, pid, "hold") != 1 || y.ledgerTxns(t, pid, "void") != 1 || posted != fund || pending != 0 {
+				t.Errorf("%s (%s), at the rail: %v, %d holds, %d voids, %d posted, %d held; want rejected (payee_not_screened) "+
+					"with its hold released once, never sent, nothing charged", p.GetState(), p.GetRejectReason(), y.script.holds(p.GetUetr()),
+					y.ledgerTxns(t, pid, "hold"), y.ledgerTxns(t, pid, "void"), posted, pending)
+			}
+			// The key failed with the refusal, and replays it.
+			_, err = y.client.CreateOutboundPayment(asCustomer(cid), outReq(key, cid, acct, payee, amount))
+			wantReason(t, err, codes.FailedPrecondition, paymentsv1.ErrorReason_ERROR_REASON_PAYEE_NOT_SCREENED)
+		})
+	}
+}

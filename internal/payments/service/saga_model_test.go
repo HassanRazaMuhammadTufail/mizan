@@ -35,6 +35,7 @@ const (
 	opAdvance  sagaKind = "advance"  // the clock passes every lease
 	opRecover  sagaKind = "recover"  // one recovery pass
 	opRace     sagaKind = "race"     // a recovery pass while an ACSC arrives
+	opScreen   sagaKind = "screen"   // the payee's screening changes (Status: potential_match or clear)
 )
 
 // sagaOp is one step. Pay picks a payment counting back from the newest,
@@ -50,7 +51,7 @@ type sagaOp struct {
 	Crash      string // a saga point the process dies at
 	CustDown   bool   // customers does not answer the originator read
 	CustRefuse bool   // customers refuses the originator
-	Status     string // opReport, opDecide
+	Status     string // opReport, opDecide, opScreen
 	Copies     int    // identical requests at once (0 or 1: one)
 }
 
@@ -107,7 +108,9 @@ type mPay struct {
 	hold     mHold // outbound
 	posted   bool  // internal: in the ledger
 	rail     string
-	refused  bool // held, its refusal recorded: it can only be voided
+	// refused: its refusal is recorded. Held, it can only be voided; created,
+	// refused after its hold because the payee changed, only rejected.
+	refused bool
 	// risk219: refused although the rail has it, which a crash right after
 	// the send makes possible. The design accepts it (decision 68, issue
 	// #219): the payment is voided, the rail may settle it, and the customer
@@ -138,6 +141,10 @@ func (p *mPay) final() bool {
 type sagaModel struct {
 	pays  []*mPay
 	clock int
+	// payeeBlocked: the payee of customer A's outbound payments is not
+	// screened clear. It is checked before approval, and again by the
+	// database when the hold is recorded.
+	payeeBlocked bool
 }
 
 // Answers of a create or a retry.
@@ -148,6 +155,7 @@ const (
 	ansReused      = "IDEMPOTENCY_KEY_REUSED"
 	ansLimit       = "LIMIT_EXCEEDED"
 	ansFunds       = "INSUFFICIENT_FUNDS"
+	ansPayee       = "PAYEE_NOT_SCREENED"
 )
 
 func (m *sagaModel) touched(p *mPay) { m.clock++; p.touch, p.stale = m.clock, false }
@@ -206,8 +214,18 @@ func (m *sagaModel) refuse(p *mPay, reason string) string {
 // itself, a retry after the lease, or recovery. It returns the answer.
 func (m *sagaModel) attempt(p *mPay, o sagaOp) string {
 	if p.state == "created" {
+		if p.refused {
+			// Refused after its hold by an earlier attempt: nobody is asked
+			// again, even if the payee is clear by now (decision 69).
+			if !m.release(p, o.Ledger) {
+				return ansUnavailable
+			}
+			return m.refuse(p, ansPayee)
+		}
 		if !p.approved {
 			switch {
+			case p.outbound && m.payeeBlocked:
+				return m.refuse(p, ansPayee) // checked before the limits
 			case !p.outbound && o.Ledger == ledgerDown:
 				return ansUnavailable // the creditor account is read first
 			case p.amt > sagaSingleLimit:
@@ -240,6 +258,16 @@ func (m *sagaModel) attempt(p *mPay, o sagaOp) string {
 		}
 		if o.Ledger == ledgerLost || o.Crash == "after_hold" {
 			return ansUnavailable
+		}
+		if m.payeeBlocked {
+			// The payee changed after the approval: the hold is not recorded.
+			// The refusal is, with the hold, before the hold is released.
+			p.refused = true
+			m.touched(p)
+			if o.Crash == "after_refusal" || !m.release(p, o.Ledger) {
+				return ansUnavailable
+			}
+			return m.refuse(p, ansPayee)
 		}
 		m.move(p, "held")
 	}
@@ -325,7 +353,7 @@ func (m *sagaModel) release(p *mPay, f ledgerFault) bool {
 		return false
 	}
 	p.hold = holdVoid
-	return f != ledgerLost
+	return f != ledgerLost && f != ledgerVoidLost
 }
 
 // finish acts on the rail's recorded final status.
@@ -524,7 +552,7 @@ func genSaga(r *rand.Rand, n int) []sagaOp {
 		if r.IntN(4) > 0 {
 			return ledgerOK
 		}
-		return pick(r, ledgerDown, ledgerNoWrites, ledgerLost)
+		return pick(r, ledgerDown, ledgerNoWrites, ledgerLost, ledgerVoidLost)
 	}
 	mode := func() railMode {
 		if r.IntN(2) == 0 {
@@ -550,7 +578,7 @@ func genSaga(r *rand.Rand, n int) []sagaOp {
 		case 2:
 			o.CustDown = true
 		case 3, 4:
-			o.Ledger = pick(r, ledgerDown, ledgerNoWrites, ledgerLost)
+			o.Ledger = pick(r, ledgerDown, ledgerNoWrites, ledgerLost, ledgerVoidLost)
 		}
 		if !o.CustDown && r.IntN(6) == 0 {
 			o.CustRefuse = true // on its own or with a fault above
@@ -558,6 +586,7 @@ func genSaga(r *rand.Rand, n int) []sagaOp {
 		return o
 	}
 	ops := make([]sagaOp, 0, n)
+	blocked := false // the payee, as the steps so far left it
 	for len(ops) < n {
 		o := sagaOp{Pay: r.IntN(4)} // mostly the newest, which still move
 		if r.IntN(5) == 0 {
@@ -577,8 +606,14 @@ func genSaga(r *rand.Rand, n int) []sagaOp {
 		case w < 38:
 			o.Kind = opRetry
 			o = saga(o)
-		case w < 42:
+		case w < 40:
 			o.Kind = opReuse
+		case w < 42:
+			blocked = !blocked
+			o = sagaOp{Kind: opScreen, Status: "clear"}
+			if blocked {
+				o.Status = "potential_match"
+			}
 		case w < 62:
 			o.Kind, o.Status, o.Ledger = opReport, pick(r, "ACSC", "ACSC", "RJCT", "PDNG", "ACCP"), fault()
 			if o.Ledger == "" && r.IntN(4) == 0 {
