@@ -53,13 +53,24 @@ UPDATE aml.movements SET state = sqlc.arg(state)
 WHERE id = ANY(sqlc.arg(ids)::text[]) AND state = 'pending';
 
 -- name: UpsertAlert :execrows
--- Raises the alert, or applies a newer version of it. An older or equal
--- version changes nothing, so applying an update twice is harmless.
+-- Raises the alert, or extends it. Applying an update twice, or an older one
+-- late, changes nothing. An engine restarted with other thresholds may count
+-- fewer versions of an alert than are stored, or hold less of its evidence;
+-- so new evidence or a later end counts as an extension whatever its
+-- version, the stored version always moves forward, and stored evidence is
+-- added to, never dropped.
 INSERT INTO aml.alerts (id, rule, customer_id, customer_ids, window_start, window_end, evidence_ids,
   evidence_truncated, reason, version)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
 ON CONFLICT (id) DO UPDATE
-SET customer_ids = EXCLUDED.customer_ids, window_start = EXCLUDED.window_start,
-    window_end = EXCLUDED.window_end, evidence_ids = EXCLUDED.evidence_ids,
-    evidence_truncated = EXCLUDED.evidence_truncated, reason = EXCLUDED.reason, version = EXCLUDED.version
-WHERE aml.alerts.version < EXCLUDED.version;
+SET customer_ids = ARRAY(SELECT DISTINCT c COLLATE "C" FROM unnest(aml.alerts.customer_ids || EXCLUDED.customer_ids) AS u(c) ORDER BY 1),
+    window_start = least(aml.alerts.window_start, EXCLUDED.window_start),
+    window_end = greatest(aml.alerts.window_end, EXCLUDED.window_end),
+    evidence_ids = aml.alerts.evidence_ids || ARRAY(SELECT n.e FROM unnest(EXCLUDED.evidence_ids) WITH ORDINALITY AS n(e, i)
+      WHERE n.e <> ALL (aml.alerts.evidence_ids) ORDER BY n.i),
+    evidence_truncated = aml.alerts.evidence_truncated OR EXCLUDED.evidence_truncated,
+    reason = EXCLUDED.reason,
+    version = greatest(aml.alerts.version + 1, EXCLUDED.version)
+WHERE aml.alerts.version < EXCLUDED.version
+   OR aml.alerts.window_end < EXCLUDED.window_end
+   OR NOT EXCLUDED.evidence_ids <@ aml.alerts.evidence_ids;
