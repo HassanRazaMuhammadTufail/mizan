@@ -17,8 +17,7 @@ CI's proof harness job passed on the same tree (PR #194's final run), with
 `p8-4-eod-crash-rerun` PASS. `make smoke` passed on GitHub's Linux runners
 on the same tree (`.github/workflows/stack.yml`, PR #194): its eod job
 reported `complete=true not built=[] blocked=[]` and `profit accrued on
-2026-12-23: 0.89 AED ... as expected`. It runs nightly on develop once
-stack.yml is on `main` ([how these were checked](README.md#how-these-were-checked)).
+2026-12-23: 0.89 AED ... as expected`. It runs nightly on develop ([how these were checked](README.md#how-these-were-checked)).
 
 Tasks: P8.1 to P8.4 (issues #60 to #63). Design:
 [end-of-day.md](../design/end-of-day.md), [statements.md](../design/statements.md).
