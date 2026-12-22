@@ -26,6 +26,11 @@
 //	TRIAGE_DAILY_TOKENS      tokens per UTC day, default 2000000
 //	TRIAGE_BREAKER_FAILURES  failures in a row that open the breaker, default 5
 //	TRIAGE_BREAKER_COOLDOWN  default 2m
+//	TRACING_ENDPOINT         OTLP/gRPC collector host:port; empty (default) = tracing off, see
+//	                         docs/design/tracing.md. No trace header goes to the model provider.
+//	TLS_CERT_FILE, TLS_KEY_FILE, TLS_CA_FILE
+//	                         the certificate spans are exported with; required only with
+//	                         TRACING_ENDPOINT (and not TRACING_INSECURE_FOR_TESTS)
 //	LOG_LEVEL                debug, info, warn or error, default info
 //	SHUTDOWN_TIMEOUT         default 20s
 package main
@@ -46,6 +51,8 @@ import (
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/db"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/lifecycle"
 	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/logging"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/mtls"
+	"github.com/HassanRazaMuhammadTufail/mizan/internal/platform/otel"
 )
 
 // secret hides its value from every fmt verb.
@@ -65,6 +72,9 @@ type triageConfig struct {
 	Interval, CallTimeout, BreakerCooldown     time.Duration
 	DailyCalls                                 int32
 	DailyTokens                                int64
+
+	Tracing otel.Config // off unless TRACING_ENDPOINT is set (docs/design/tracing.md)
+	TLS     mtls.Files  // for the trace exporter only; empty otherwise
 }
 
 func loadTriageConfig(lookup func(string) (string, bool), readFile func(string) ([]byte, error)) (triageConfig, error) {
@@ -90,6 +100,14 @@ func loadTriageConfig(lookup func(string) (string, bool), readFile func(string) 
 	}
 	if err := c.LogLevel.UnmarshalText([]byte(l.Optional("LOG_LEVEL", "info"))); err != nil {
 		problems = append(problems, errors.New("LOG_LEVEL (want debug, info, warn or error)"))
+	}
+	tc, err := otel.LoadConfig(l)
+	if err != nil {
+		problems = append(problems, err)
+	}
+	c.Tracing = tc
+	if tc.Endpoint != "" && !tc.InsecureForTests {
+		c.TLS = mtls.LoadFiles(l)
 	}
 	c.Batch = int(integer("TRIAGE_BATCH", 20, 1, 500))
 	c.Retries = int(integer("TRIAGE_RETRIES", 2, 0, 5))
@@ -134,7 +152,11 @@ func run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	log := logging.New(os.Stdout, cfg.Name, tc.LogLevel)
+	tracing, err := otel.Setup(ctx, cfg.Name, tc.Tracing, tc.TLS)
+	if err != nil {
+		return err
+	}
+	log := logging.WithTrace(logging.New(os.Stdout, cfg.Name, tc.LogLevel))
 	slog.SetDefault(log)
 	m, err := model(tc)
 	if err != nil {
@@ -159,7 +181,7 @@ func run(ctx context.Context) error {
 	w, err := triage.New(triage.Options{Store: st, Model: m, Identity: db.Identity{Service: cfg.Name, Actor: triage.Actor},
 		Batch: tc.Batch, Interval: tc.Interval, CallTimeout: tc.CallTimeout, Retries: retries, MaxTokens: tc.MaxTokens,
 		BreakerThreshold: tc.BreakerFailures, BreakerCooldown: tc.BreakerCooldown, DailyCalls: tc.DailyCalls,
-		DailyTokens: tc.DailyTokens, Logger: log})
+		DailyTokens: tc.DailyTokens, Logger: log, TracerProvider: tracing.TracerProvider()})
 	if err != nil {
 		pool.Close()
 		return err
@@ -173,6 +195,6 @@ func run(ctx context.Context) error {
 		Logger:          log,
 		Checks:          []lifecycle.Check{{Name: "postgres", Fn: pool.Ping}},
 		Serve:           w.Run,
-		OnShutdown:      []func(context.Context) error{func(context.Context) error { pool.Close(); return nil }},
+		OnShutdown:      []func(context.Context) error{func(context.Context) error { pool.Close(); return nil }, tracing.Shutdown},
 	})
 }
